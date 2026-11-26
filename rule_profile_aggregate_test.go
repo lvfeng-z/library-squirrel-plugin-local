@@ -188,10 +188,11 @@ func wsMultiEntryRule() RuleEntry {
 	}
 }
 
-// wsProfileData 把规则序列化为单条档案 JSON（走生产写档形态）。
+// wsProfileData 把规则序列化为单条档案 JSON（走生产写档形态）；夹具档案带行间
+// 「且」点名提醒的已办记录——点名告警由专项测试覆盖，不混入载入告警断言。
 func wsProfileData(t *testing.T, rule RuleEntry) []byte {
 	t.Helper()
-	data, err := json.Marshal(&RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{rule}})
+	data, err := json.Marshal(&RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: []RuleEntry{rule}})
 	if err != nil {
 		t.Fatalf("序列化测试档案失败: %v", err)
 	}
@@ -491,10 +492,11 @@ func TestWorkSetAggFieldAbsence(t *testing.T) {
 // 分组绑定 ——
 
 // rjProfileData 把规则中间结构序列化为档案 JSON（不经生产写档校验，可表达存量
-// 落档形态）。
+// 落档形态）；夹具档案带行间「且」点名提醒的已办记录（与 wsProfileData 同键序，
+// 字节等价断言两侧同源）。
 func rjProfileData(t *testing.T, rules ...ruleEntryJSON) []byte {
 	t.Helper()
-	data, err := json.Marshal(&ruleProfileJSON{SchemaVersion: CurrentSchemaVersion, Rules: rules})
+	data, err := json.Marshal(&ruleProfileJSON{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: rules})
 	if err != nil {
 		t.Fatalf("序列化测试档案失败: %v", err)
 	}
@@ -958,7 +960,7 @@ func presetImageCompanionSeed(t *testing.T) RuleEntry {
 
 // TestPresetImageCompanionPairingShape 配对形态落档锚：5 行=3 条图片行
 // （{作品}+jpg/png/webp）+2 条说明行（带点行 {作品}.{任意} 在前、不带点行 {作品}
-// 在后，皆 .txt），非首行显式带连接词；无聚合产出、无标识声明；「元数据文件」
+// 在后，皆 .txt），非首行连接词显式落 or；无聚合产出、无标识声明；「元数据文件」
 // 产出绑标识分组（单部分、行 1、捕获 {作品}=work，不落产生行 row）、两条说明行
 // 各一条内容绑定→描述。经载入校验零告警、写读往返字节等价。
 func TestPresetImageCompanionPairingShape(t *testing.T) {
@@ -982,8 +984,8 @@ func TestPresetImageCompanionPairingShape(t *testing.T) {
 			cond.Attach[0].Kind != CondxAttachFileExt || cond.Attach[0].Value != want.ext {
 			t.Fatalf("第 %d 行应为文件行 %q+%q: %+v", i+1, want.tpl, want.ext, rows[i])
 		}
-		if i > 0 && rows[i].Connector != "and" {
-			t.Fatalf("非首行应显式带连接词（行式底盘落档语法）: 第 %d 行 %q", i+1, rows[i].Connector)
+		if i > 0 && rows[i].Connector != "or" {
+			t.Fatalf("非首行连接词应显式落 or: 第 %d 行 %q", i+1, rows[i].Connector)
 		}
 	}
 	if !strings.Contains(rows[3].Condition.Format.Tpl, ".") || strings.Contains(rows[4].Condition.Format.Tpl, ".") {
@@ -1081,33 +1083,39 @@ func TestPresetImageCompanionPairingFanout(t *testing.T) {
 	}
 }
 
-// TestPresetImageCompanionPairingWhenArticleSeedOff 收编边界反面锚：图文种子停用
-// 时，同名图片+文本对不再被聚合收编，改由配对形态的「单图+说明文本」种子配
-// 对——txt 为元数据源扇出到图片作品，图片维持独立图片作品（非 article 内嵌
-// 图轨）。
-func TestPresetImageCompanionPairingWhenArticleSeedOff(t *testing.T) {
-	var rules []RuleEntry
-	for _, seed := range PresetAggregateRules() {
-		if seed.ID == presetAggArticleImageTextID {
-			seed.Enabled = false
+// TestPresetSeedRowConnectorsAllOr 预置种子表锚：恰两条（按稳定 ID），两条种子
+// 的首行不带连接词、非首行连接词全部显式落 or——行间「或」，任一行命中即成员。
+func TestPresetSeedRowConnectorsAllOr(t *testing.T) {
+	seeds := PresetAggregateRules()
+	if len(seeds) != 2 {
+		t.Fatalf("预置种子表应恰两条: %d", len(seeds))
+	}
+	wantIDs := map[string]bool{presetAggVideoSubtitleID: false, presetAggImageCompanionTextID: false}
+	for _, seed := range seeds {
+		seen, known := wantIDs[seed.ID]
+		if !known {
+			t.Fatalf("预置种子表出现未知 ID: %q", seed.ID)
 		}
-		rules = append(rules, seed)
+		if seen {
+			t.Fatalf("预置种子表出现重复 ID: %q", seed.ID)
+		}
+		wantIDs[seed.ID] = true
+		for i, row := range seed.Conditions {
+			if i == 0 {
+				if row.Connector != "" {
+					t.Fatalf("%s 首行不应带连接词: %q", seed.ID, row.Connector)
+				}
+				continue
+			}
+			if row.Connector != "or" {
+				t.Fatalf("%s 非首行连接词应显式落 or: 第 %d 行 %q", seed.ID, i+1, row.Connector)
+			}
+		}
 	}
-	files := aggScanFiles("q/cover.jpg", "q/cover.txt")
-	effective := EffectiveRules(&RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: rules})
-	conclusions := MergedRecognition(files, effective, nil, nil)
-	runAggregationOnConclusions(conclusions, files, files, effective, nil, testAggTypeIndex(), nil)
-
-	txt := aggConclusionOf(t, conclusions, "q/cover.txt")
-	if txt.AggWorkKey != "" || txt.AggTrackRole != "" || !txt.AggCompanion ||
-		!reflect.DeepEqual(fanoutKeysOf(txt), []string{"f:q/cover.jpg"}) {
-		t.Fatalf("图文种子停用时同名 txt 应由配对形态种子收为元数据源并扇出到图片作品: key=%q role=%q companion=%v fanout=%v",
-			txt.AggWorkKey, txt.AggTrackRole, txt.AggCompanion, txt.FanoutWorkKeys)
-	}
-	jpg := aggConclusionOf(t, conclusions, "q/cover.jpg")
-	if jpg.AggWorkKey != "" || jpg.AggTrackRole != "" || jpg.AggCompanion || len(fanoutKeysOf(jpg)) != 0 {
-		t.Fatalf("图文种子停用时同名图片应维持独立图片作品: key=%q role=%q companion=%v fanout=%v",
-			jpg.AggWorkKey, jpg.AggTrackRole, jpg.AggCompanion, jpg.FanoutWorkKeys)
+	for id, seen := range wantIDs {
+		if !seen {
+			t.Fatalf("预置种子表缺 %q", id)
+		}
 	}
 }
 
@@ -1141,9 +1149,8 @@ func legacyImageCompanionEntry() *ruleEntryJSON {
 	}
 }
 
-// storeWithLegacyImageCompanionPreset 写出「三条预置 ID 皆在场、图伴条目为旧形
-// 态」的档案（模拟升级前首次初始化落盘、此后未动过的用户库），返回内存存储
-// 与写出的档案字节。
+// storeWithLegacyImageCompanionPreset 写出「预置 ID 皆在场、图伴条目为旧形态」
+// 的档案（模拟旧库），返回内存存储与写出的档案字节。
 func storeWithLegacyImageCompanionPreset(t *testing.T) (*fakeProfileStore, string) {
 	t.Helper()
 	entries := []ruleEntryJSON{*legacyImageCompanionEntry()}
@@ -1210,7 +1217,7 @@ func TestPresetLegacyImageCompanionLoadHintAndRestore(t *testing.T) {
 			t.Fatalf("补 0 条时档案不应被改写\n原有: %s\n现有: %s", data, got.Value)
 		}
 		profile, errs := LoadProfile(store)
-		if profile == nil || len(profile.Rules) != 3 || len(errs) != 1 || !strings.Contains(errs[0].Error(), disposal) {
+		if profile == nil || len(profile.Rules) != 2 || len(errs) != 1 || !strings.Contains(errs[0].Error(), disposal) {
 			t.Fatalf("在场的旧形态条目应原样留存并再现处置指引告警: rules=%d errs=%v", len(profile.Rules), errs)
 		}
 		for _, rule := range profile.Rules {
@@ -1236,8 +1243,8 @@ func TestPresetLegacyImageCompanionLoadHintAndRestore(t *testing.T) {
 			t.Fatalf("删除后恢复预置应补回 1 条: added=%d err=%v", added, err)
 		}
 		restored, errs := LoadProfile(store)
-		if restored == nil || len(errs) != 0 || len(restored.Rules) != 3 {
-			t.Fatalf("恢复后档案应回到三条种子且零告警: rules=%d errs=%v", len(restored.Rules), errs)
+		if restored == nil || len(errs) != 0 || len(restored.Rules) != 2 {
+			t.Fatalf("恢复后档案应回到两条种子且零告警: rules=%d errs=%v", len(restored.Rules), errs)
 		}
 		var seed *RuleEntry
 		for i := range restored.Rules {

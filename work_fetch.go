@@ -1367,22 +1367,23 @@ func snapshotSetNameOf(snapFileByPath map[string]*SnapFile, relPath string) stri
 	return ""
 }
 
-// workHashFaceOf 创建链的作品哈希面：按说明成员标记（AggCompanion——其
-// 语义即「不导入、只作元数据来源」的文件标记）剔除两类成员——扇出归属段
-// 标记的元数据源文件（仅绑定行命中、组内有落点：不导入、不独立成件，内容
-// 按扇出键集并入各目标作品）与聚合段标记的绑定行说明成员（并用形态归进
-// 聚合作品、无轨）。两者文件本体都不哈希、不核对、不导子行（不进轨道清单
-// 与集序素材）；轨道成员（含被内容绑定的双重身份成员）照常保留（绑定只
-// 叠加内容产出，不改写导入身份）。无说明成员的作品原样返回（零拷贝，含
-// 全部单文件作品——既有路径零变化）；主导文件恒为轨道成员/扇出目标，
-// 过滤不触及 Files 首位。
+// workHashFaceOf 创建链的作品哈希面：按说明成员落点（snapFileIsCompanionIn
+// ——「不导入、只作元数据来源」的成员关系判定）剔除两类说明成员——不带轨
+// 道角色的说明成员（扇出归属段标记的元数据源文件：仅绑定行命中、组内有落
+// 点，内容按扇出键集并入各目标作品；聚合段标记的绑定行说明成员：并用形态
+// 归进聚合作品、无轨）与带轨道角色的双身份成员在其它作品里的说明位（本作
+// 品键≠其归属键——文件本体只随归属作品导入）。两者文件本体都不哈希、不核
+// 对、不导子行（不进轨道清单与集序素材）；轨道成员（含被内容绑定的双重身
+// 份成员）在其归属作品里照常保留（绑定只叠加内容产出，不改写导入身份）。
+// 无说明成员的作品原样返回（零拷贝，含全部单文件作品——既有路径零变化）；
+// 主导文件恒为轨道成员/扇出目标，过滤不触及 Files 首位。
 func workHashFaceOf(fileByPath map[string]*SnapFile, work *SelectableWork) *SelectableWork {
 	if len(work.Files) == 0 {
 		return work
 	}
 	hasCompanion := false
 	for _, rel := range work.Files {
-		if rec := fileByPath[rel]; rec != nil && rec.AggCompanion {
+		if rec := fileByPath[rel]; rec != nil && snapFileIsCompanionIn(rec, work.WorkID) {
 			hasCompanion = true
 			break
 		}
@@ -1392,7 +1393,7 @@ func workHashFaceOf(fileByPath map[string]*SnapFile, work *SelectableWork) *Sele
 	}
 	kept := make([]string, 0, len(work.Files))
 	for _, rel := range work.Files {
-		if rec := fileByPath[rel]; rec != nil && rec.AggCompanion {
+		if rec := fileByPath[rel]; rec != nil && snapFileIsCompanionIn(rec, work.WorkID) {
 			continue
 		}
 		kept = append(kept, rel)

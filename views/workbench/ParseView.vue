@@ -240,9 +240,10 @@
                   <span class="li-ws-row-state" :class="`is-${row.state}`" :title="stateLabel(row.state)">{{ stateDot(row.state) }}</span>
                   <span class="li-ws-row-path" :title="row.relPath">{{ row.relPath }}</span>
                   <span v-if="aggTrackLabel(row.aggTrackRole)" class="li-ws-row-track">{{ aggTrackLabel(row.aggTrackRole) }}</span>
-                  <!-- 说明徽章（伴随说明成员行·剧本1 帧3）：aggCompanion 身份位
-                       （与 contentState 无关）——归进作品、无轨、不导入 -->
-                  <span v-if="row.aggCompanion" class="li-ws-row-track is-companion">说明</span>
+                  <!-- 说明徽章：按成员关系推导——文件在任一作品里是说明成员位即
+                       显示（带轨道角色的双身份成员在其被说明作品里也在场，未
+                       收编的独立作品不带）；纯说明成员即原伴随说明位 -->
+                  <span v-if="isCompanionSomewhere(row.relPath)" class="li-ws-row-track is-companion">说明</span>
                   <span v-if="diffMark(row.relPath)" class="li-ws-row-diff" :class="`is-${diffMark(row.relPath)}`">{{ diffMark(row.relPath) === 'changed' ? 'Δ变更' : diffMark(row.relPath) === 'added' ? '＋新增' : '－消失' }}</span>
                   <span class="li-ws-row-meta">
                     <!-- 所属作品集标签（交互剧本「规则名跳转与资源列表集标签」帧4=标签组
@@ -315,8 +316,8 @@
                     <span class="li-ws-row-state" :class="`is-${row.file.state}`" :title="stateLabel(row.file.state)">{{ stateDot(row.file.state) }}</span>
                     <span class="li-ws-tree-fname" :title="row.file.relPath">{{ row.file.fileName }}</span>
                     <span v-if="aggTrackLabel(row.file.aggTrackRole)" class="li-ws-row-track">{{ aggTrackLabel(row.file.aggTrackRole) }}</span>
-                    <!-- 说明徽章（伴随说明成员行·剧本1 帧3）：与平铺行同款 -->
-                    <span v-if="row.file.aggCompanion" class="li-ws-row-track is-companion">说明</span>
+                    <!-- 说明徽章：与平铺行同款（成员关系推导） -->
+                    <span v-if="isCompanionSomewhere(row.file.relPath)" class="li-ws-row-track is-companion">说明</span>
                     <span v-if="diffMark(row.file.relPath)" class="li-ws-row-diff" :class="`is-${diffMark(row.file.relPath)}`">{{ diffMark(row.file.relPath) === 'changed' ? 'Δ变更' : diffMark(row.file.relPath) === 'added' ? '＋新增' : '－消失' }}</span>
                     <span class="li-ws-row-meta">
                       <!-- 所属作品集标签（交互剧本「规则名跳转与资源列表集标签」帧4=标签组
@@ -823,11 +824,11 @@
       <p class="li-ws-create-dialog-note">
         <!-- 选择集含聚合作品（帧5 形态，聚合作品=一个子任务）：帧式首行 + 逐件明细；
              纯单文件选择集保持原说明文案（单文件作品行为零变化）。说明成员不导入
-             ——首行文件数剔除说明成员、另附「另有说明文件 N」（剧本1 帧6/剧本2 帧5/
-             剧本3 帧4）；无说明成员维持「N 个文件」现状形态（剧本2 帧2「2 个文件」
-             无附注承诺） -->
+             ——首行文件数=导入作品在被选集内的文件数（纯说明成员不计、双身份成
+             员计）、另附「另有说明文件 N」（剧本1 帧6/剧本2 帧5/剧本3 帧4）；无
+             说明成员维持「N 个文件」现状形态（剧本2 帧2「2 个文件」无附注承诺） -->
         <template v-if="aggregatedSelectedWorks.length > 0">将创建 {{ selectedWorks.size }} 件作品（{{ createDialogFileText }}）为 {{ selectedWorks.size }} 个子任务：</template>
-        <template v-else>一次创建为一个父任务，包含全部 {{ selectedWorks.size }} 件作品（{{ selectedFileCount }} 个文件）；识别出站点归属的文件按站点分组为额外父行（罕见）。创建前经磁盘对账核验；创建后任务为 Created 状态，由任务管理手动开始</template>
+        <template v-else>一次创建为一个父任务，包含全部 {{ selectedWorks.size }} 件作品（{{ selectedImportedFileCount }} 个文件）；识别出站点归属的文件按站点分组为额外父行（罕见）。创建前经磁盘对账核验；创建后任务为 Created 状态，由任务管理手动开始</template>
       </p>
       <ul v-if="aggregatedSelectedWorks.length > 0" class="li-ws-create-dialog-tracks">
         <li v-for="w in aggregatedSelectedWorks" :key="w.workId">{{ aggregatedWorkLabel(w) }}（{{ aggregatedTrackSummary(w) }}）</li>
@@ -978,6 +979,10 @@ interface SnapFile {
   // 文件（未分配轨道）而归进聚合作品——无轨、不导入、不独立成作品；清单行挂
   // 「说明」徽章（与 contentState 无关的身份位）、同作品悬停/复选联动照常。
   aggCompanion?: boolean
+  // 内容扇出键集（扇出归属段落定，json 驼峰逐字对齐识别快照同名字段）：本文件
+  // 的内容声明按键集扇出到各作品；带轨道角色的双身份成员据它推导「其余作品里
+  // 的说明」位形（说明徽章、悬停提示件数与计数附注的成员关系判定）
+  fanoutWorkKeys?: string[]
   // 集归属（产出四「作品集聚合」求值结论，快照 v4 起在场）：组键+集名+产出
   // 规则 ID+条目序，四字段同空=不入集；集名非空即文件已被声明归入某作品集——
   // 「隐藏已识别」口径的集维度事实位（成员可能未在本文件复现集维度终选声明）。
@@ -1618,29 +1623,36 @@ const contentPendingItems = computed<SnapPending[]>(() =>
   selectedPending.value.filter((p) => (p.candidates || []).some((c) => c && c.source === 'content'))
 )
 
-// 内容声明来源成员的查找（originName→文件记录）：同聚合作品内按文件名对位
-//（跨目录同名兜底首个；文件自身产出=originName 空→选中文件自身）
+// 内容声明来源成员的查找：按所选文件所在的作品对位（作品成员表按相对路径
+// 携带成员——来源成员必与所选文件共作品；不再跨目录同名兜底）
 function contentOriginFile(originName?: string): SnapFile | null {
   const name = originName || (selectedFile.value ? selectedFile.value.fileName : '')
   if (!name) return null
-  const workKey = selectedFile.value ? selectedFile.value.aggWorkKey || '' : ''
-  const files = (snapshot.value && snapshot.value.files) || []
-  let fallback: SnapFile | null = null
-  for (const f of files) {
-    if (!f || f.fileName !== name) continue
-    if (workKey && f.aggWorkKey === workKey) return f
-    if (!fallback) fallback = f
+  const sel = selectedFile.value
+  for (const w of worksByRel.value.get(sel ? sel.relPath : '') || []) {
+    for (const rel of w.files || []) {
+      const f = fileByRel.value.get(rel)
+      if (f && f.fileName === name) return f
+    }
   }
-  return fallback
+  return null
 }
 
 // 内容来源词（帧2 剧本2「（来源：正文轨 002.txt）」/帧5 剧本1「（来源：说明文件
-// ep01.txt）」）：来源成员为轨道成员→其轨道名（正文轨/视频轨…）；否则=说明文件
+// ep01.txt）」）：按所选文件所在的作品判定——来源成员在该作品里是导入成员位
+// →其轨道名（正文轨/视频轨…）；是说明成员位（含双身份成员在被说明作品的
+// 位形）→说明文件
 function contentOriginWord(originName?: string): string {
   const member = contentOriginFile(originName)
-  if (member && member.aggTrackRole) {
-    const label = AGG_TRACK_LABELS[member.aggTrackRole]
-    if (label) return label
+  if (member) {
+    const sel = selectedFile.value
+    for (const w of worksByRel.value.get(sel ? sel.relPath : '') || []) {
+      if ((w.files || []).indexOf(member.relPath) < 0) continue
+      if (workPlacementOf(member.relPath, w.workId) === 'member' && member.aggTrackRole) {
+        const label = AGG_TRACK_LABELS[member.aggTrackRole]
+        if (label) return label
+      }
+    }
   }
   return '说明文件'
 }
@@ -2595,8 +2607,8 @@ const workIndex = computed<Map<string, SelectableWorkView>>(() => {
 })
 
 // 文件相对路径 → 所属作品列表（多数文件恰属一件作品——单文件作品键=前缀+
-// 相对路径、聚合成员属其聚合作品；扇出到多作品的元数据源文件属多件——内容
-// 各带一份、清单行随每件目标作品联动，按域序保序）
+// 相对路径、聚合成员属其聚合作品；扇出到多作品的元数据源文件与双身份成员
+// 属多件——说明成员随各说明作品联动，按域序保序）
 const worksByRel = computed<Map<string, SelectableWorkView[]>>(() => {
   const index = new Map<string, SelectableWorkView[]>()
   for (const w of allWorks.value) {
@@ -2609,25 +2621,66 @@ const worksByRel = computed<Map<string, SelectableWorkView[]>>(() => {
   return index
 })
 
+// 行的作品位形（说明成员按成员关系判定的单一实现，分两类）：'member'=导入
+// 成员位；'companion'=说明成员位。带轨道角色的成员（双身份）在归属作品里是
+// 导入成员、在内容键集的其余作品里是说明；不带轨道角色的说明成员
+//（aggCompanion 标记）恒为说明位。
+const workPlacementOf = (rel: string, workId: string): 'member' | 'companion' => {
+  const f = fileByRel.value.get(rel)
+  if (!f) return 'member'
+  if (f.aggCompanion) return 'companion'
+  if (f.aggTrackRole && f.aggWorkKey && workId !== f.aggWorkKey) return 'companion'
+  return 'member'
+}
+
+// 「说明」徽章判定：文件在任一所属作品里是说明成员位即显示。
+const isCompanionSomewhere = (rel: string): boolean => {
+  for (const w of worksByRel.value.get(rel) || []) {
+    if (workPlacementOf(rel, w.workId) === 'companion') return true
+  }
+  return false
+}
+
 // 行复选显示态：任一所属作品在选即亮——扇出说明文件勾选任一目标作品即随该
-// 作品任务并入（每件各计说明×1）；单属作品退化为所属作品在选与否，与单值
-// 寻址同值。
+// 作品任务并入（每件各计说明×1）；双身份成员的所属作品或被说明作品在选也
+// 亮；单属作品退化为所属作品在选与否，与单值寻址同值。
 const isRelSelected = (rel: string): boolean => {
   for (const w of worksByRel.value.get(rel) || []) {
     if (selectedWorks.value.has(w.workId)) return true
   }
   return false
 }
-// 行复选可点态：单属作品沿用作品可选性；多属（扇出说明文件）不可点——无独立
-// 成件资格，勾选经其目标作品行进行。
+// 行的导入作品（导入成员位所在作品，至多一件；纯说明成员无导入位→undefined）
+const importWorkOf = (rel: string): SelectableWorkView | undefined => {
+  for (const w of worksByRel.value.get(rel) || []) {
+    if (workPlacementOf(rel, w.workId) === 'member') return w
+  }
+  return undefined
+}
+// 行复选可点态按导入作品处理：双身份成员勾选其所属作品（多属行不再整体不
+// 可点）；无导入位的纯说明成员维持现状——单目标作品可点、多目标不可点（勾
+// 选经目标作品行进行）。
 const isRelSelectable = (rel: string): boolean => {
+  const imported = importWorkOf(rel)
+  if (imported) return imported.selectable
   const list = worksByRel.value.get(rel)
   return !!list && list.length === 1 && list[0].selectable
 }
+// 行复选悬停提示：双身份成员=轨名成员；同时是 N 件作品的说明文件（勾选所在
+// 作品即随任务并入）——轨名取该文件的轨道标签、件数取被说明的作品数；纯说
+// 明成员=扇出形态既有文案；其余=不可选原因或空
 const workHintOf = (rel: string): string => {
   const list = worksByRel.value.get(rel)
   if (!list || list.length === 0) return '不在可选作品域'
-  if (list.length > 1) return `说明文件·扇出到 ${list.length} 件作品（勾选任一目标作品即随任务并入）`
+  const companions = list.filter((w) => workPlacementOf(rel, w.workId) === 'companion').length
+  if (companions > 0) {
+    const f = fileByRel.value.get(rel)
+    const role = f && f.aggTrackRole ? AGG_TRACK_LABELS[f.aggTrackRole] || f.aggTrackRole : ''
+    if (role) return `${role}成员；同时是 ${companions} 件作品的说明文件（勾选所在作品即随任务并入）`
+    if (list.length > 1) return `说明文件·扇出到 ${companions} 件作品（勾选任一目标作品即随任务并入）`
+  }
+  const imported = importWorkOf(rel)
+  if (imported) return imported.selectable ? '' : `${workStateLabel(imported.state)}（整体不可选）`
   return list[0].selectable ? '' : `${workStateLabel(list[0].state)}（整体不可选）`
 }
 
@@ -2751,7 +2804,10 @@ const aggregatedWorkLabel = (w: SelectableWorkView): string => {
 // 说明×1」——companionCount 数据位）
 const aggregatedTrackSummary = (w: SelectableWorkView): string => {
   const files = w.files || []
+  // 轨别按成员关系取：文件在本作品里是导入成员位才计轨（双身份成员在被说明
+  // 作品的成员表里是说明、不计轨——由尾缀「说明×N」承载）
   const roleOf = (rel: string): string => {
+    if (workPlacementOf(rel, w.workId) !== 'member') return ''
     const f = fileByRel.value.get(rel)
     return f && f.aggTrackRole ? f.aggTrackRole : ''
   }
@@ -2794,7 +2850,13 @@ function toggleWork(id: string): void {
 }
 
 function toggleWorkAt(rel: string): void {
-  // 多属行（扇出说明文件）不可点（isRelSelectable=false），此处 no-op 兜底
+  // 按导入作品切换（双身份成员勾选所属作品即随任务并入）；无导入位的纯说
+  // 明成员兜底单目标作品——多目标不可点（见 isRelSelectable），此处 no-op
+  const imported = importWorkOf(rel)
+  if (imported) {
+    toggleWork(imported.workId)
+    return
+  }
   const list = worksByRel.value.get(rel)
   if (list && list.length === 1) toggleWork(list[0].workId)
 }
@@ -3212,19 +3274,34 @@ const selectedFileCount = computed<number>(() => {
 // —— 伴随说明计数附注（伴随说明文件内容解析·剧本1 帧3/剧本2 帧1/剧本3 帧2） ——
 
 // 选择集说明成员合计（已选>0 形态：「（M 个文件，含说明 N）」——按物理说明
-// 文件去重：扇出说明文件并入 N 件目标作品计一份，与创建确认「另有说明文件
-// N」同口径；各作品的「说明×N」明细行仍按作品各自的 companionCount 计）
+// 文件去重：说明成员按成员关系判定——文件在任一已选作品里是说明成员位即计
+// 一份（双身份文件在归属作品与被说明作品同时被选也只计一份）；各作品的
+// 「说明×N」明细行仍按作品各自的 companionCount 计）
 const selectedCompanionCount = computed<number>(() => {
   const companions = new Set<string>()
   for (const id of selectedWorks.value) {
     const work = workIndex.value.get(id)
     if (!work) continue
     for (const rel of work.files || []) {
-      const f = fileByRel.value.get(rel)
-      if (f && f.aggCompanion) companions.add(rel)
+      if (workPlacementOf(rel, id) === 'companion') companions.add(rel)
     }
   }
   return companions.size
+})
+
+// 选择集导入文件合计（创建确认首行文件数的数据面）：导入作品在被选集内的文
+// 件数——纯说明成员不计（不进创建链）、双身份成员按其所属作品计一次（在被
+// 说明作品里是说明、文件本体不随其导入）
+const selectedImportedFileCount = computed<number>(() => {
+  const rels = new Set<string>()
+  for (const id of selectedWorks.value) {
+    const work = workIndex.value.get(id)
+    if (!work) continue
+    for (const rel of work.files || []) {
+      if (workPlacementOf(rel, id) === 'member') rels.add(rel)
+    }
+  }
+  return rels.size
 })
 
 // 含说明成员的作品件数（未选形态：「（可选 X / 共 Y，K 件含说明）」）
@@ -3233,11 +3310,12 @@ const worksCompanionCount = computed<number>(() =>
 )
 
 // 创建确认首行文件计数（剧本1 帧6/剧本2 帧5/剧本3 帧4）：说明成员不导入——
-// 文件数剔除说明成员、另附「另有说明文件 N」；无说明成员维持「N 个文件」
-// 现状形态（剧本2 帧2「2 个文件」无附注承诺）
+// 文件数=导入作品在被选集内的文件数（纯说明成员不计、双身份成员计）、另附
+// 「另有说明文件 N」；无说明成员维持「N 个文件」现状形态（剧本2 帧2
+// 「2 个文件」无附注承诺）
 const createDialogFileText = computed<string>(() => {
   const companions = selectedCompanionCount.value
-  if (companions > 0) return `${selectedFileCount.value - companions} 个文件，另有说明文件 ${companions}`
+  if (companions > 0) return `${selectedImportedFileCount.value} 个文件，另有说明文件 ${companions}`
   return `${selectedFileCount.value} 个文件`
 })
 
@@ -4058,8 +4136,9 @@ onUnmounted(() => {
   color: var(--app-text-regular);
 }
 
-/* 说明徽章（伴随说明成员行·剧本1 帧3/剧本3 帧2）：aggCompanion 身份位——归进
-   作品、无轨、不导入、不独立成作品；警示色与轨道标分野 */
+/* 说明徽章（说明成员行·剧本1 帧3/剧本3 帧2）：按成员关系判定的说明成员位——
+   归进作品或被说明作品、不计轨、不导入（纯说明成员不独立成作品）；警示色与
+   轨道标分野 */
 .li-ws-row-track.is-companion {
   background: var(--app-tag-warning-bg);
   color: var(--app-tag-warning-text);

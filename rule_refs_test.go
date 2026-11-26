@@ -27,10 +27,10 @@ func refsTestRule(t *testing.T, id string, actions []ExtractionAction) RuleEntry
 }
 
 // refsTestProfileJSON 把规则列表序列化为当前版本档案 JSON（与真档案同款多态
-// 序列化）。
+// 序列化）；夹具档案带行间「且」点名提醒的已办记录——点名告警由专项测试覆盖。
 func refsTestProfileJSON(t *testing.T, rules ...RuleEntry) []byte {
 	t.Helper()
-	data, err := json.Marshal(RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: rules})
+	data, err := json.Marshal(RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: rules})
 	if err != nil {
 		t.Fatalf("构造测试档案失败: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestRefsRepeatWordReferenceForbidden(t *testing.T) {
 }
 
 // multiOccurRepeatMember 构造位次分立的重复段成员规则：模板 {标签}_[{标签+}]
-//（位1 单值 tag、位2 重复段 tag__2），供三面禁引按位锚定用例消费。
+// （位1 单值 tag、位2 重复段 tag__2），供三面禁引按位锚定用例消费。
 func multiOccurRepeatMember(t *testing.T, id string) RuleEntry {
 	t.Helper()
 	rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标签}_[{标签+}]")}}}
@@ -306,7 +306,7 @@ func multiOccurRepeatMember(t *testing.T, id string) RuleEntry {
 // 同占位词多次出现表达方案·阶段2 锚④）：位2 为重复段（组名 tag__2）时——生效
 // 条件引用自有位2、作用域接线 refCapture 引用供给方位2、作用域接线 when 限定名
 // 引用供给方位2 三路一律拒载，统一文案对位次名 r1.tag__2 经词根剥离按「标签」渲染
-//（condxRepeatEnOfCapture 扩展）；位2 为单值词时三面照常放行（按位判定）；
+// （condxRepeatEnOfCapture 扩展）；位2 为单值词时三面照常放行（按位判定）；
 // 求值面防御语义——位2 重复段 0+ 缺席＝零绑定，引用取不到值＝条件不成立、
 // 提取零产出，不报错。
 func TestMultiOccurRepeatThreeFaceForbidden(t *testing.T) {

@@ -24,6 +24,14 @@ func contentFileRow(tpl, ext string) CondxRow {
 	return row
 }
 
+// contentDescRow 构造非首行说明文件条件行（行前连接词 or——说明行与轨行平行，
+// 任一行命中即成员）。
+func contentDescRow(tpl, ext string) CondxRow {
+	row := contentFileRow(tpl, ext)
+	row.Connector = "or"
+	return row
+}
+
 // contentAggregateEntryJSON 构造带内容绑定的聚合规则中间形态（两行：图片轨行
 // + 文本行，绑定文本行内容→描述；绑定住规则级「元数据文件」产出落档位）。
 func contentAggregateEntryJSON(bindings []ContentBinding) *ruleEntryJSON {
@@ -34,7 +42,7 @@ func contentAggregateEntryJSON(bindings []ContentBinding) *ruleEntryJSON {
 		Category:    RuleCategoryAggregate,
 		Conditions: []CondxRow{
 			contentFileRow("{作品}", ".jpg"),
-			contentFileRow("{作品}", ".txt"),
+			contentDescRow("{作品}", ".txt"),
 		},
 		Identity: []IdentityPart{{Row: 1, Capture: "work"}},
 		Aggregate: &AggregateProduction{
@@ -148,7 +156,7 @@ func TestContentSourceHitSetSupply(t *testing.T) {
 		Category:    RuleCategoryAggregate,
 		Conditions: []CondxRow{
 			contentFileRow("{作品}", ".jpg"),
-			contentFileRow("{作品}", ".txt"),
+			contentDescRow("{作品}", ".txt"),
 		},
 		Identity: []IdentityPart{{Row: 1, Capture: "work"}},
 		Aggregate: &AggregateProduction{
@@ -196,7 +204,7 @@ func TestContentSourceDeclarationProduction(t *testing.T) {
 			Category:    RuleCategoryAggregate,
 			Conditions: []CondxRow{
 				contentFileRow("{作品}", ".jpg"),
-				contentFileRow("{作品}", ".txt"),
+				contentDescRow("{作品}", ".txt"),
 			},
 			Identity: []IdentityPart{{Row: 1, Capture: "work"}},
 			Aggregate: &AggregateProduction{

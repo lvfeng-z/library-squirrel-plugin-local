@@ -61,9 +61,10 @@ func (s contextProfileStore) SetValue(key string, value string) error {
 	return s.ctx.SetValue(key, value)
 }
 
-// emptyProfile 返回空档案：结构版本为当前版本、规则列表为空。
+// emptyProfile 返回空档案：结构版本为当前版本、规则列表为空，并已携带行间
+// 「且」点名提醒的已办记录——空档案无规则，无可点名的行间写法。
 func emptyProfile() *RuleProfile {
-	return &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: make([]RuleEntry, 0)}
+	return &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: make([]RuleEntry, 0), ConnectorLiteralNoticed: true}
 }
 
 // LoadProfile 从 KV 读取规则档案：键不存在（存储值为 nil 或明文为空）时返回空
@@ -282,10 +283,12 @@ func ProfileBackupExists(store ProfileStore) bool {
 
 // rawProfileEntriesJSON 档案原文的最小条目数组形态：rules 逐条保留原文字节
 // （json.RawMessage），删除手术只移除目标条目、不改写未涉及条目——载入跳过
-// 的死条目与未来版本未知字段零损失。
+// 的死条目与未来版本未知字段零损失；顶层已提醒记录（connectorLiteralNoticed）
+// 随读入值原样保留——跳过条目回写与按原文删除两处重序列化不丢记录。
 type rawProfileEntriesJSON struct {
-	SchemaVersion int               `json:"schemaVersion"`
-	Rules         []json.RawMessage `json:"rules"`
+	SchemaVersion           int               `json:"schemaVersion"`
+	ConnectorLiteralNoticed bool              `json:"connectorLiteralNoticed,omitempty"`
+	Rules                   []json.RawMessage `json:"rules"`
 }
 
 // deleteRuleEntryFromStore 按规则 ID 在档案原文层删除条目并落库：载入跳过的

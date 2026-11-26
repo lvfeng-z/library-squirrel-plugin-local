@@ -265,7 +265,11 @@ func TestContentSourceFanoutMappingFullChain(t *testing.T) {
 		Enabled:     true,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}_{序号}", ".png"),
-			fanoutFileRow("{作品}_{序号}", ".txt"),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}_{序号}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
 		},
 		MetadataFile: &MetadataFileProduction{
 			Grouping: &GroupingBinding{Mode: GroupingModeIdentity, Identity: []IdentityPart{

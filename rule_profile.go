@@ -809,6 +809,11 @@ type RuleProfile struct {
 	SchemaVersion int `json:"schemaVersion"`
 	// Rules 为档案内的规则列表。
 	Rules []RuleEntry `json:"rules"`
+	// ConnectorLiteralNoticed 为行间「且」点名提醒的档案级已办记录（缺省视为
+	// 未提醒）：未带记录的档案载入时逐条检查已载入规则，行间写「且」且会实际
+	// 参与聚合类成员判定者各出一条点名告警，检查后置真、随下次保存落盘——带
+	// 记录的档案载入不再点名。
+	ConnectorLiteralNoticed bool `json:"connectorLiteralNoticed,omitempty"`
 	// preservedSkipRaw 为载入跳过条目的原文字节（逐条 json.RawMessage）——写档
 	// 保真通道（写档往返不物理丢弃跳过条目）：跳过条目不回填 Rules（不复活、
 	// 不参与求值），凭此字段随档案内存对象存续，SaveProfile 时原样回写档案，
@@ -887,8 +892,9 @@ type ruleEntryJSON struct {
 
 // ruleProfileJSON 为 RuleProfile 的序列化中间结构。
 type ruleProfileJSON struct {
-	SchemaVersion int             `json:"schemaVersion"`
-	Rules         []ruleEntryJSON `json:"rules"`
+	SchemaVersion           int             `json:"schemaVersion"`
+	ConnectorLiteralNoticed bool            `json:"connectorLiteralNoticed,omitempty"`
+	Rules                   []ruleEntryJSON `json:"rules"`
 }
 
 // patternToJSON 把模式树递归转为多态中间表示；nil 模式转为 nil。
@@ -1438,14 +1444,6 @@ func validateAggregateEntry(rj *ruleEntryJSON) error {
 	if len(rj.Conditions) == 0 {
 		return fmt.Errorf("聚合规则 %q 的条件行非法: 条件行列表不能为空", rj.ID)
 	}
-	// 行前连接词缺省归一：行式底盘的落档语法要求（非首行须带连接词）；平行
-	// 行（存量聚合规则的现状形态）的连接词不参与成员判定——命中集接线见
-	// aggregation.go 的 aggregateBooleanGate（括号/行级非在场才设门）。
-	for i := range rj.Conditions {
-		if i > 0 && rj.Conditions[i].Connector == "" {
-			rj.Conditions[i].Connector = "and"
-		}
-	}
 	// 条件行布尔自由（决策10）：括号子组/行级非放开，行号=先序展平（叶子行
 	// 逐行编号，组行占组内首行号）。仍禁两类构造：作用域附件（聚合段不跑
 	// 门段通道，附件无处求值——载入即拒，不留静默死形态）与跨行相等值校验
@@ -1591,7 +1589,7 @@ func isRowLessDirectoryBinding(binding *GroupingBinding) bool {
 // 可恢复，处置仍是补目录行或改用配对分组。
 func legacyPresetDisposalHint(ruleID string) string {
 	switch ruleID {
-	case presetAggVideoSubtitleID, presetAggImageCompanionTextID, presetAggArticleImageTextID:
+	case presetAggVideoSubtitleID, presetAggImageCompanionTextID:
 		return "——该预置规则是旧形态，已停用：删除它后点「恢复预置」即得新形态"
 	}
 	return ""
@@ -2285,6 +2283,7 @@ func collectPatternCaptures(p Pattern, out map[string]bool) {
 func (p RuleProfile) MarshalJSON() ([]byte, error) {
 	out := ruleProfileJSON{
 		SchemaVersion: p.SchemaVersion, Rules: make([]ruleEntryJSON, 0, len(p.Rules)),
+		ConnectorLiteralNoticed: p.ConnectorLiteralNoticed,
 	}
 	for _, rule := range p.Rules {
 		rj, err := ruleToJSON(rule)
@@ -2305,6 +2304,7 @@ func (p *RuleProfile) UnmarshalJSON(data []byte) error {
 	}
 	profile := RuleProfile{
 		SchemaVersion: in.SchemaVersion, Rules: make([]RuleEntry, 0, len(in.Rules)),
+		ConnectorLiteralNoticed: in.ConnectorLiteralNoticed,
 	}
 	for i := range in.Rules {
 		rule, err := ruleFromJSON(&in.Rules[i])
@@ -2381,6 +2381,7 @@ func parseProfile(data []byte) (*RuleProfile, []*skippedRuleEntry, []error) {
 	}
 	profile := &RuleProfile{
 		SchemaVersion: CurrentSchemaVersion, Rules: make([]RuleEntry, 0, len(in.Rules)),
+		ConnectorLiteralNoticed: in.ConnectorLiteralNoticed,
 	}
 	// 存量剥壳字段迁移（反序列化后、规则构造校验前逐条过）：可等价改写者
 	// 行模板改写为字面括号形态，其余丢弃并留描述注记——改写产物随正常
@@ -2475,7 +2476,161 @@ func parseProfile(data []byte) (*RuleProfile, []*skippedRuleEntry, []error) {
 			}
 		}
 	}
+	// 行间「且」点名提醒：档案未带已提醒记录时逐条检查已载入规则，命中者各出
+	// 一条告警（随既有告警通道呈现），随后在档案对象上置记录、随下次保存落盘。
+	if !profile.ConnectorLiteralNoticed {
+		for i := range profile.Rules {
+			if legacyConnectorNoticeNeeded(&profile.Rules[i]) {
+				errs = append(errs, fmt.Errorf(
+					legacyConnectorNoticeFormat,
+					profile.Rules[i].ID, profile.Rules[i].Description))
+			}
+		}
+		profile.ConnectorLiteralNoticed = true
+	}
 	return profile, skips, errs
+}
+
+// legacyConnectorNoticeFormat 为行间「且」点名提醒的告警文案：点名规则 ID 与
+// 描述，说明行间「且」对聚合成作品、元数据文件、作品集聚合三类产出的现行读法
+// 并给出改法。
+const legacyConnectorNoticeFormat = "规则 %q（%s）：条件行之间是「且（都命中）」。以前这个「且」对聚合成作品、元数据文件、作品集聚合不起作用（各行按「或」算），现在按字面生效——文件要同时命中各行才算命中。如非本意，请把连接词改为「或（任一命中）」。"
+
+// legacyConnectorNoticeNeeded 报告单条规则是否为行间「且」点名提醒的对象：来源
+// 非预置的自写规则，行间为字面且形态（无括号子组、无行级非、非首行连接词含
+// and），并且会实际参与聚合类成员判定。停用规则同样计入：提醒面向档案写法，
+// 与启用开关无关。
+func legacyConnectorNoticeNeeded(rule *RuleEntry) bool {
+	if rule == nil || rule.Source == RuleSourcePreset {
+		return false
+	}
+	if !condxLiteralAndRows(rule.Conditions) {
+		return false
+	}
+	return ruleJoinsAggregatingMembership(rule)
+}
+
+// condxLiteralAndRows 报告条件行列表是否为字面且形态：全部是条件行（无括号
+// 子组）、无行级非，且非首行连接词含 and——该形态的行间「且」直接约束聚合类
+// 成员判定（与 condxPlainOrRows 的纯或形态互斥）。
+func condxLiteralAndRows(rows []CondxRow) bool {
+	hasAnd := false
+	for i := range rows {
+		row := &rows[i]
+		if row.Condition == nil || row.Negated {
+			return false
+		}
+		if i > 0 && row.Connector == "and" {
+			hasAnd = true
+		}
+	}
+	return hasAnd
+}
+
+// ruleJoinsAggregatingMembership 报告规则是否会实际参与聚合类成员判定：聚合类
+// 别规则，或带「元数据文件」产出且内容绑定非空，或带「作品集聚合」产出且至少
+// 一条条目同时有分组绑定与集名来源——仅有产出外壳（无内容绑定、无完整条目）
+// 的规则无成员判定参与面。
+func ruleJoinsAggregatingMembership(rule *RuleEntry) bool {
+	if rule.Category == RuleCategoryAggregate {
+		return true
+	}
+	if rule.MetadataFile != nil && len(rule.MetadataFile.ContentBindings) > 0 {
+		return true
+	}
+	for i := range rule.WorkSetAggregation {
+		entry := &rule.WorkSetAggregation[i]
+		if entry.Grouping != nil && entry.NameExtraction != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// condxAndSegmentExtConflictFormat 为「且」段内两行扩展名不同的报错文案：点名
+// 规则 ID 与描述、两行行号（先序展平，1 起）与双方归一扩展名，指路把后行连接
+// 词改为「或（任一命中）」。
+const condxAndSegmentExtConflictFormat = "规则 %q（%s）的第 %d 行与第 %d 行以「且（都命中）」连接，但扩展名不同（%s / %s）：没有文件能同时命中这两行，请把第 %d 行的连接词改为「或（任一命中）」。"
+
+// condxAndSegmentExtConflictError 检查条件行树内没有「且」段内扩展名不同的恒
+// 不命中形态：同一层、同一个「且」段内（以 or 行分段）存在两个未被行级非包裹
+// 的文件名行，各自带且只带一个「扩展名是」附加条件且归一值（小写带点）不同
+// 时，没有文件能同时命中两行，返回点名两行的错误。括号子组内按同样规则递归；
+// 被行级非包裹的括号子组整体不进入。该检查接在保存与预览两个入口的构造成功
+// 之后（连接词、括号形态等既有构造错误先报），载入不经此路。
+func condxAndSegmentExtConflictError(ruleID, description string, rows []CondxRow) error {
+	return condxAndSegmentExtConflictAt(ruleID, description, rows, 0)
+}
+
+// condxAndSegmentExtConflictAt 在先序行号偏移 base 上递归检查一层行列表：行号
+// 沿先序展平推进（与 condxLeafRowsOf 同口径），以 or 行分段收集段内可比较的
+// 文件名行，段内相邻两行归一扩展名不同即报错（逐相邻对相同则整段相同，相邻
+// 比对即可覆盖段内全部冲突）。
+func condxAndSegmentExtConflictAt(ruleID, description string, rows []CondxRow, base int) error {
+	type extRow struct {
+		no  int
+		ext string
+	}
+	var seg []extRow
+	flush := func() error {
+		for k := 1; k < len(seg); k++ {
+			if seg[k].ext == seg[k-1].ext {
+				continue
+			}
+			return fmt.Errorf(condxAndSegmentExtConflictFormat, ruleID, description,
+				seg[k-1].no, seg[k].no, seg[k-1].ext, seg[k].ext, seg[k].no)
+		}
+		return nil
+	}
+	no := base
+	for i := range rows {
+		row := &rows[i]
+		if i > 0 && row.Connector == "or" {
+			if err := flush(); err != nil {
+				return err
+			}
+			seg = seg[:0]
+		}
+		if row.Condition != nil {
+			if !row.Negated {
+				if ext, ok := condxSoleFileExtAttach(row.Condition); ok {
+					seg = append(seg, extRow{no: no + 1, ext: ext})
+				}
+			}
+			no++
+			continue
+		}
+		if !row.Negated {
+			if err := condxAndSegmentExtConflictAt(ruleID, description, row.Group, no); err != nil {
+				return err
+			}
+		}
+		no += countCondxRows(row.Group)
+	}
+	return flush()
+}
+
+// condxSoleFileExtAttach 返回条件恰带一个「扩展名是」附加条件时的归一扩展名
+// （小写带点）：不带时无扩展名约束、带多条时扩展名承载不唯一，两类均不参与
+// 「且」段比较（第二返回值为 false）。
+func condxSoleFileExtAttach(c *Condx) (string, bool) {
+	ext := ""
+	count := 0
+	for i := range c.Attach {
+		if c.Attach[i].Kind != CondxAttachFileExt {
+			continue
+		}
+		count++
+		ext = c.Attach[i].Value
+	}
+	if count != 1 {
+		return "", false
+	}
+	ext = strings.ToLower(ext)
+	if !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	return ext, true
 }
 
 // legacyRefSchemaVersion 为读入保留的历史结构版本（升级用户自身存量档案的
@@ -2919,27 +3074,20 @@ func presetAggFileRow(tpl, ext string) CondxRow {
 const (
 	presetAggVideoSubtitleID        = "preset-agg-video-subtitle"
 	presetAggImageCompanionTextID   = "preset-agg-image-companion-text"
-	presetAggArticleImageTextID     = "preset-agg-article-image-text"
 	presetAggVideoDesc              = "视频+字幕聚合为 video 作品（预置）"
 	presetAggImageCompanionTextDesc = "单图+说明文本→图片作品元数据（预置）"
-	presetAggArticleDesc            = "一图一文本聚合为 article 作品（预置）"
 )
 
-// PresetAggregateRules 预置种子规则（三条，无特权机制——就是普通规则）：
+// PresetAggregateRules 预置种子规则（两条，无特权机制——就是普通规则）：
 //
 //   - 种子一「视频+字幕→video」：各视频扩展与各字幕扩展各一行（视频轨行的
 //     作业名模板不含扩展名——扩展名由谓词承载；字幕轨行用「{作品}.{任意}」
 //     带锚形态吞掉语言段，如 ep01.zh.srt 的标识取 ep01）；
-//   - 种子三「单图+说明文本→图片作品元数据」：配对形态——jpg/png/webp 图片
+//   - 种子二「单图+说明文本→图片作品元数据」：配对形态——jpg/png/webp 图片
 //     行不聚合（各自成作品），txt 说明行两条（带点行在前）捕获 {作品}，分组
 //     绑定=标识分组 {作品}：说明文件与同名图片同键配对，说明内容扇出→描述
 //     （001.jpg+001.txt、001.jpg+001.zh.txt 皆配对；说明文件不导入；无同名图
-//     片时说明文件按独立作品导入——孤文件回退）。与图文种子的收编边界：聚合
-//     归属优先（聚合段在先、扇出不夺已归属成员）——同名图片+文本对
-//     （002.jpg+002.txt）归图文种子聚合收编为 article 作品，孤立 txt（无同名
-//     图片对）在图文种子正文行命中下同样先行聚合收编为单正文作品；图文种子
-//     停用时同名对才走本种子的配对扇出（收编边界以正反例测试锚定）；
-//   - 种子二「一图一文本→article」：txt 正文行 + jpg/png/webp 内嵌图行。
+//     片时说明文件按独立作品导入——孤文件回退）。
 //
 // 首次档案初始化写入（来源=预置），此后与用户条目同权——规则管理面可见、可
 // 启停、可编辑、可复制；「恢复预置」入口兜底（见 RestorePresetRules）。
@@ -2949,26 +3097,22 @@ func PresetAggregateRules() []RuleEntry {
 	videoTracks := make([]TrackAssign, 0, len(videoExts)+len(subtitleExts))
 	rows := make([]CondxRow, 0, len(videoExts)+len(subtitleExts))
 	for _, ext := range videoExts {
-		rows = append(rows, presetAggFileRow("{作品}", ext))
+		row := presetAggFileRow("{作品}", ext)
+		if len(rows) > 0 {
+			row.Connector = "or"
+		}
+		rows = append(rows, row)
 		videoTracks = append(videoTracks, TrackAssign{Row: len(rows), Role: contract.StoreTypeVideoMain})
 	}
 	for _, ext := range subtitleExts {
-		rows = append(rows, presetAggFileRow("{作品}.{任意}", ext))
+		row := presetAggFileRow("{作品}.{任意}", ext)
+		if len(rows) > 0 {
+			row.Connector = "or"
+		}
+		rows = append(rows, row)
 		videoTracks = append(videoTracks, TrackAssign{Row: len(rows), Role: contract.StoreTypeSubtitle})
 	}
-	articleExts := []struct {
-		ext  string
-		role string
-	}{
-		{".txt", contract.StoreTypeDocument},
-		{".jpg", contract.StoreTypeImage}, {".png", contract.StoreTypeImage}, {".webp", contract.StoreTypeImage},
-	}
-	articleRows := make([]CondxRow, 0, len(articleExts))
-	articleTracks := make([]TrackAssign, 0, len(articleExts))
-	for _, e := range articleExts {
-		articleRows = append(articleRows, presetAggFileRow("{作品}", e.ext))
-		articleTracks = append(articleTracks, TrackAssign{Row: len(articleRows), Role: e.role})
-	}
+	imageCompanionExts := []string{".jpg", ".png", ".webp"}
 	// 单图+说明文本（配对形态）：图片行各扩展一行（作品承载方，各自成作品），
 	// txt 说明行两条且带点行在前——说明行以 {作品} 捕获与同名图片配对：
 	// 001.zh.txt 由带点行命中、001.txt 由不带点行命中，作品皆取 001。带点行
@@ -2977,20 +3121,19 @@ func PresetAggregateRules() []RuleEntry {
 	// 配对失败。两条说明行都内容绑定→描述，按标识分组 {作品} 把说明内容扇出
 	// 给同名图片各自成的作品（说明文件不导入不独立成件；无同名图片时说明文
 	// 件按独立作品导入——孤文件回退），无聚合产出。
-	// 行前连接词显式落 and：聚合规则的空连接词归一是聚合校验的特权（轨行
-	// 平行选择器），元数据类别行式底盘要求非首行显式携带。
-	imageCompanionExts := []string{".jpg", ".png", ".webp"}
+	// 行前连接词显式落 or（任一行命中即成员）：各行扩展名互斥，没有文件能
+	// 同时命中两行。
 	imageCompanionRows := make([]CondxRow, 0, len(imageCompanionExts)+2)
 	for _, ext := range imageCompanionExts {
 		row := presetAggFileRow("{作品}", ext)
 		if len(imageCompanionRows) > 0 {
-			row.Connector = "and"
+			row.Connector = "or"
 		}
 		imageCompanionRows = append(imageCompanionRows, row)
 	}
 	for _, tpl := range []string{"{作品}.{任意}", "{作品}"} {
 		row := presetAggFileRow(tpl, ".txt")
-		row.Connector = "and"
+		row.Connector = "or"
 		imageCompanionRows = append(imageCompanionRows, row)
 	}
 	return []RuleEntry{
@@ -3025,20 +3168,6 @@ func PresetAggregateRules() []RuleEntry {
 					{Row: len(imageCompanionRows) - 1, Dimension: DimDescription},
 					{Row: len(imageCompanionRows), Dimension: DimDescription},
 				},
-			},
-		},
-		{
-			ID:          presetAggArticleImageTextID,
-			Description: presetAggArticleDesc,
-			Source:      RuleSourcePreset,
-			Enabled:     true,
-			Category:    RuleCategoryAggregate,
-			Conditions:  articleRows,
-			Identity:    []IdentityPart{{Row: 1, Capture: "work"}},
-			Aggregate: &AggregateProduction{
-				WorkType:     sdkdto.ResourceTypeArticle,
-				Tracks:       articleTracks,
-				CompanionUse: CompanionUseTrack,
 			},
 		},
 	}

@@ -24,7 +24,11 @@ func invariantMappingRule(id string, pairWithAggregate bool) RuleEntry {
 		Enabled:     true,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}", ".png"),
-			fanoutFileRow("{作品}", ".txt"),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
 		},
 		MetadataFile: &MetadataFileProduction{
 			Grouping: &GroupingBinding{Mode: GroupingModeIdentity, Identity: []IdentityPart{
@@ -116,7 +120,7 @@ func TestInvariantFanoutKeySetDrivesContent(t *testing.T) {
 func TestInvariantMetadataSourceNoWorkKey(t *testing.T) {
 	newRule := func() RuleEntry {
 		txtRow := fanoutFileRow("{标签}", ".txt")
-		txtRow.Connector = "and"
+		txtRow.Connector = "or"
 		return RuleEntry{
 			ID:          "inv-nokey",
 			Description: "测试：元数据源零归属键",
@@ -187,7 +191,7 @@ func TestInvariantSeqGroupFanoutSource(t *testing.T) {
 		workKey = "f:" + pngRel
 	)
 	txtRow := fanoutFileRow("{作品标识}]{序号}", ".txt")
-	txtRow.Connector = "and"
+	txtRow.Connector = "or"
 	rule := RuleEntry{
 		ID:          "inv-seq-fanout",
 		Description: "测试：序列群聚合+共享捕获分组",

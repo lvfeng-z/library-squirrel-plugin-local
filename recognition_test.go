@@ -3783,9 +3783,9 @@ func TestAggregationDirectoryCaptureGrouping(t *testing.T) {
 		Category: RuleCategoryAggregate,
 		Conditions: []CondxRow{
 			{Condition: &Condx{Target: CondxTargetDir, Format: condxTpl("{作品}")}},
-			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}}}},
-			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}}}},
 		},
 		Identity: []IdentityPart{{Row: 1, Capture: "work"}},
@@ -3825,7 +3825,7 @@ func TestAggregationScopeConstrainedRow(t *testing.T) {
 		Conditions: []CondxRow{
 			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".mp4"}}}},
-			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
 				Attach: []CondxAttach{
 					{Kind: CondxAttachFileExt, Value: ".srt"},
 					{Kind: CondxAttachParentContains, Word: "subs"},
@@ -3950,27 +3950,24 @@ func TestAggregationTypeDanglingAnchor(t *testing.T) {
 		{ResourceType: sdkdto.ResourceTypeVideo},
 	})
 	warns := AnchorAggregateRules(profile, videoOnly)
-	if len(warns) != 1 {
-		t.Fatalf("悬空的 article 聚合种子应产生一条告警（单图说明种子已改纯映射、无类型引用）: %v", warns)
+	if len(warns) != 0 {
+		t.Fatalf("在册的 video 聚合种子与无类型引用的配对种子不应产生告警: %v", warns)
 	}
-	if !strings.Contains(warns[0].Error(), "article") {
-		t.Fatalf("悬空告警应点名对应作品类型: %v", warns)
-	}
-	if profile.Rules[0].Enabled != true || profile.Rules[1].Enabled != true || profile.Rules[2].Enabled != false {
-		t.Fatalf("悬空条目应停用、在册条目与纯映射种子不受影响: video=%v map=%v article=%v",
-			profile.Rules[0].Enabled, profile.Rules[1].Enabled, profile.Rules[2].Enabled)
+	if profile.Rules[0].Enabled != true || profile.Rules[1].Enabled != true {
+		t.Fatalf("在册聚合种子与无类型引用的配对种子不受锚定影响: video=%v pair=%v",
+			profile.Rules[0].Enabled, profile.Rules[1].Enabled)
 	}
 
 	noIndex := &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: PresetAggregateRules()}
-	if warns := AnchorAggregateRules(noIndex, nil); len(warns) != 2 {
-		t.Fatalf("索引缺席时全部聚合种子应按悬空停用（纯映射种子无类型引用不计入）: %d 条告警", len(warns))
+	if warns := AnchorAggregateRules(noIndex, nil); len(warns) != 1 {
+		t.Fatalf("索引缺席时聚合种子应按悬空停用（配对种子无类型引用不计入）: %d 条告警", len(warns))
 	}
 
-	// 求值跳过：悬空停用后 EffectiveRules 出局——article 形态文件零聚合轨道
-	// 归属（启用中的纯映射种子对 a.txt 的所在目录分组扇出正当在场——元数据源
-	// 无轨无类型，与聚合归属零冲突）。
+	// 求值跳过：悬空停用后 EffectiveRules 出局——video 聚合种子出局后
+	// w/ 下文件零聚合轨道归属（启用中的配对种子把 a.txt 收为元数据源、扇
+	// 出到同名图片作品——元数据源无轨无类型，与聚合归属零冲突）。
 	files := aggScanFiles("w/a.txt", "w/a.jpg")
-	decisions := RunPipelineWithTypes(files, EffectiveRules(profile), nil, videoOnly)
+	decisions := RunPipelineWithTypes(files, EffectiveRules(noIndex), nil, videoOnly)
 	for _, rel := range []string{"w/a.txt", "w/a.jpg"} {
 		if got := aggDecisionOf(t, decisions, rel); got.AggTrackRole != "" || got.AggWorkType != "" {
 			t.Fatalf("悬空停用的聚合规则不应产出聚合轨道归属: %s → role=%q type=%q", rel, got.AggTrackRole, got.AggWorkType)
@@ -3991,21 +3988,20 @@ func TestAggregationPresetSeedFirstInitToggleRestore(t *testing.T) {
 		t.Fatalf("空档案首次初始化应写入预置种子: seeded=%v err=%v", seeded, err)
 	}
 	profile, errs := LoadProfile(store)
-	if len(errs) != 0 || len(profile.Rules) != 3 {
-		t.Fatalf("初始化后档案应含三条预置种子: errs=%v rules=%d", errs, len(profile.Rules))
+	if len(errs) != 0 || len(profile.Rules) != 2 {
+		t.Fatalf("初始化后档案应含两条预置种子: errs=%v rules=%d", errs, len(profile.Rules))
 	}
 	for _, rule := range profile.Rules {
 		if rule.Source != RuleSourcePreset || !rule.Enabled {
 			t.Fatalf("预置种子应以预置来源入档并与用户条目同权: %+v", rule)
 		}
-		// 种子三改纯映射形态（决策4 甲）：类别=metadata（无聚合产出、所在
-		// 目录分组）；其余两条聚合种子类别不变。
+		// 配对种子为元数据类别（无聚合产出）；聚合种子为聚合类别。
 		wantCategory := RuleCategoryAggregate
 		if rule.ID == presetAggImageCompanionTextID {
 			wantCategory = RuleCategoryMetadata
 		}
 		if rule.Category != wantCategory {
-			t.Fatalf("预置种子类别不符（纯映射种子=metadata、聚合种子=aggregate）: %+v", rule)
+			t.Fatalf("预置种子类别不符（配对种子=metadata、聚合种子=aggregate）: %+v", rule)
 		}
 	}
 
@@ -4027,8 +4023,9 @@ func TestAggregationPresetSeedFirstInitToggleRestore(t *testing.T) {
 		}
 	}
 
-	// 恢复预置：删除视频种子后按 ID 补回（单图说明与图文种子在场不动）。
-	trimmed := &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{disabled.Rules[1], disabled.Rules[2]}}
+	// 恢复预置：删除视频种子后按 ID 补回（配对种子在场不动）；种子表恰两条
+	// ——已退役的「一图一文本」ID 不在表内，恢复不补回它。
+	trimmed := &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{disabled.Rules[1]}}
 	if err := SaveProfile(store, trimmed); err != nil {
 		t.Fatalf("保存删减档案失败: %v", err)
 	}
@@ -4037,8 +4034,13 @@ func TestAggregationPresetSeedFirstInitToggleRestore(t *testing.T) {
 		t.Fatalf("恢复预置应补回 1 条缺席种子: added=%d err=%v", added, err)
 	}
 	restored, _ := LoadProfile(store)
-	if len(restored.Rules) != 3 {
-		t.Fatalf("恢复后档案应回到三条种子: %d", len(restored.Rules))
+	if len(restored.Rules) != 2 {
+		t.Fatalf("恢复后档案应回到两条种子: %d", len(restored.Rules))
+	}
+	for _, rule := range restored.Rules {
+		if rule.ID == "preset-agg-article-image-text" {
+			t.Fatalf("已退役的种子 ID 不应被恢复预置补回: %+v", rule)
+		}
 	}
 
 	// 已有档案不再重复初始化。
@@ -4193,11 +4195,11 @@ func TestAggregationCompanionRowGrouping(t *testing.T) {
 		Conditions: []CondxRow{
 			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".mp4"}}}},
-			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".srt"}}}},
-			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".nfo"}}}},
-			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".log"}}}},
 		},
 		Identity: []IdentityPart{{Row: 1, Capture: "work"}},
@@ -4275,7 +4277,7 @@ func TestAggregationTrackRowBindingDualIdentity(t *testing.T) {
 		Conditions: []CondxRow{
 			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}}}},
-			{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}}}},
 		},
 		Identity: []IdentityPart{{Row: 1, Capture: "work"}},
@@ -4350,43 +4352,55 @@ func TestAggregationCompanionSnapshotMark(t *testing.T) {
 	}
 }
 
-// TestAggregationPresetImageCompanionSeed 预置种子「单图+说明文本」收编边界锚
-// （配对形态）：聚合归属优先——同名图片+文本对与孤立 txt 均由图文种子聚合收编
-// （图文种子正文行 {作品} 模板吞任意主干名，孤立 txt 单必含轨成组为单正文
-// article 作品，配对扇出不夺已归属成员；同名对=正文轨主导+内嵌图轨，与「一图
-// 一文本」种子现状行为一致——聚合段在先）；聚合竞争缺席（仅该种子在场）时
-// 按同名键配对：异名说明文件（说明.txt≠cover）与图片不同键、所在组无目标行
-// 命中，按孤文件回退（同名配对扇出见 TestPresetImageCompanionPairingFanout）。
+// TestAggregationPresetImageCompanionSeed 预置种子集内同名「图片＋文本」的收口
+// 锚（场景8）：同名对由「单图+说明文本」配成「图片作品＋描述」——txt 是元数
+// 据源（零归属键+说明成员标记、内容扇出到同名图片作品的描述），jpg 维持独立图
+// 片作品；没有同名图片的 txt 不并入任何作品（孤文件回退，独立作品、无扇出）。
+// 异名说明文件的孤文件回退（仅配对种子在场）见 TestPresetImageCompanionPairingFanout。
 func TestAggregationPresetImageCompanionSeed(t *testing.T) {
 	files := aggScanFiles("img/cover.jpg", "img/cover.txt", "img/notes.txt")
+	files[1].CompanionText = "简述：封面说明"
 	rules := PresetAggregateRules()
 	conclusions := MergedRecognition(files, rules, nil, nil)
 	runAggregationOnConclusions(conclusions, files, files, rules, nil, testAggTypeIndex(), nil)
 
-	// 同名对：图文种子聚合收编（正文轨主导+内嵌图轨，配对种子不夺）。
+	// 同名对：txt=元数据源（不导入、说明成员标记），扇出键集=同名图片作品键。
 	coverTxt := aggConclusionOf(t, conclusions, "img/cover.txt")
-	if coverTxt.AggWorkKey != "f:img/cover.txt" || coverTxt.AggTrackRole != sdkdto.StoreRoleDocument ||
-		coverTxt.AggWorkType != sdkdto.ResourceTypeArticle || coverTxt.AggCompanion {
-		t.Fatalf("同名对的 txt 应由图文种子聚合收编为正文轨主导: key=%q role=%q type=%q companion=%v",
-			coverTxt.AggWorkKey, coverTxt.AggTrackRole, coverTxt.AggWorkType, coverTxt.AggCompanion)
+	if coverTxt.AggWorkKey != "" || coverTxt.AggTrackRole != "" || !coverTxt.AggCompanion ||
+		!reflect.DeepEqual(fanoutKeysOf(coverTxt), []string{"f:img/cover.jpg"}) {
+		t.Fatalf("同名 txt 应为元数据源并扇出到同名图片作品: key=%q role=%q companion=%v fanout=%v",
+			coverTxt.AggWorkKey, coverTxt.AggTrackRole, coverTxt.AggCompanion, coverTxt.FanoutWorkKeys)
 	}
+	// jpg：独立图片作品（扇出不并作品）——「图片作品＋描述」的图片侧。
 	coverJpg := aggConclusionOf(t, conclusions, "img/cover.jpg")
-	if coverJpg.AggWorkKey != "f:img/cover.txt" || coverJpg.AggTrackRole != contract.StoreTypeImage || coverJpg.AggCompanion {
-		t.Fatalf("同名对的 jpg 应为图文种子内嵌图轨: key=%q role=%q companion=%v",
-			coverJpg.AggWorkKey, coverJpg.AggTrackRole, coverJpg.AggCompanion)
+	if coverJpg.AggWorkKey != "" || coverJpg.AggTrackRole != "" || coverJpg.AggCompanion ||
+		len(fanoutKeysOf(coverJpg)) != 0 {
+		t.Fatalf("同名 jpg 应维持独立图片作品: key=%q role=%q companion=%v fanout=%v",
+			coverJpg.AggWorkKey, coverJpg.AggTrackRole, coverJpg.AggCompanion, coverJpg.FanoutWorkKeys)
 	}
-	// 孤立 txt：图文种子单正文成组收编（聚合在前，配对扇出不夺已归属成员
-	// ——现状行为锚定，收编边界实测结论）。
+	// 无同名图片的 txt：不并入任何作品（孤文件回退，独立作品、无扇出）。
 	lone := aggConclusionOf(t, conclusions, "img/notes.txt")
-	if lone.AggWorkKey != "f:img/notes.txt" || lone.AggTrackRole != sdkdto.StoreRoleDocument || lone.AggCompanion {
-		t.Fatalf("孤立 txt 应由图文种子聚合收编为单正文作品: key=%q role=%q companion=%v",
-			lone.AggWorkKey, lone.AggTrackRole, lone.AggCompanion)
+	if lone.AggWorkKey != "" || lone.AggTrackRole != "" || lone.AggCompanion || len(fanoutKeysOf(lone)) != 0 {
+		t.Fatalf("无同名图片的 txt 不并入任何作品: key=%q role=%q companion=%v fanout=%v",
+			lone.AggWorkKey, lone.AggTrackRole, lone.AggCompanion, lone.FanoutWorkKeys)
 	}
 
-	// 聚合竞争缺席（仅该种子在场）：配对形态按 {作品} 同名键配对——说明.txt
-	// 与 cover.jpg 不同键，说明文件所在组无目标行命中，不扇出、与图片各自按
-	// 独立作品导入（孤文件回退）。同名配对扇出见
-	// TestPresetImageCompanionPairingFanout。
+	// 「图片作品＋描述」：txt 的内容经扇出面落进同名图片作品的描述。
+	applyCompanionContentDeclarations(conclusions, files, rules, nil)
+	assignIdx := newAssignmentDirIndex(nil, nil)
+	snap := &RecognitionSnapshot{SchemaVersion: recognitionSnapshotSchemaVersion}
+	for i := range conclusions {
+		snap.Files = append(snap.Files, snapFileOf(&conclusions[i], nil, assignIdx))
+	}
+	decls := workContentDeclsByWork(snap)["f:img/cover.jpg"]
+	if len(decls) != 1 || decls[0].Dimension != string(DimDescription) ||
+		decls[0].Value != "简述：封面说明" || decls[0].OriginName != "cover.txt" {
+		t.Fatalf("同名图片作品应得到 txt 的描述声明: %+v", decls)
+	}
+
+	// 异名说明文件（仅配对种子在场）：说明.txt 与 cover.jpg 不同键、所在组无
+	// 目标行命中，不扇出、与图片各自按独立作品导入（孤文件回退）。同名配对
+	// 扇出见 TestPresetImageCompanionPairingFanout。
 	solo := aggScanFiles("solo/cover.jpg", "solo/说明.txt")
 	soloRules := []RuleEntry{rules[1]}
 	soloConclusions := MergedRecognition(solo, soloRules, nil, nil)
@@ -4408,11 +4422,12 @@ func TestAggregationPresetImageCompanionSeed(t *testing.T) {
 
 // aggRowGroupImageRule 构造显式绑目录分组的聚合成作品规则（image 作品）：行 1=
 // 目录行 `{集名}卷`（所在目录分组的产生行）、行 2=图片行 `{任意}`+`.jpg`（必含
-// 轨 image）；分组绑定指向行 1——键集=行 1 命中文件的所在目录，成员=键集内目
-// 录的命中文件。
+// 轨 image，行间连接词 or——目录行与图片行平行）；分组绑定指向行 1——键集=行
+// 1 命中文件的所在目录，成员=键集内目录的命中文件。
 func aggRowGroupImageRule(id string) RuleEntry {
 	row := CondxRow{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{任意}")}}
 	row.Condition.Attach = []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}}
+	row.Connector = "or"
 	return RuleEntry{
 		ID:          id,
 		Description: "测试：聚合成作品绑目录分组 " + id,
@@ -4496,9 +4511,14 @@ func TestAggregationRowGroupFanoutDefaultFollowsDirectoryBinding(t *testing.T) {
 		Category:    RuleCategoryAggregate,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}", ".mp4"),
-			fanoutFileRow("{作品}.{任意}", ".srt"),
-			{Condition: &Condx{Target: CondxTargetDir, Format: condxTpl("{集名}卷")}},
-			fanoutFileRow("{任意}", ".nfo"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".srt"}}}},
+			{Connector: "or", Condition: &Condx{Target: CondxTargetDir, Format: condxTpl("{集名}卷")}},
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: condxTpl("{任意}"),
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".nfo"}},
+			}},
 		},
 		Aggregate: &AggregateProduction{
 			WorkType: sdkdto.ResourceTypeVideo,
@@ -4708,7 +4728,7 @@ func workMergeConflictRules(t *testing.T) []RuleEntry {
 	rows := []CondxRow{
 		{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 			Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}}}},
-		{Connector: "and", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
+		{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 			Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}}}},
 	}
 	aggPat, err := CompileRuleConditions(rows)

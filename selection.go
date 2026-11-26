@@ -307,17 +307,20 @@ func DeriveWorkDomain(snap *RecognitionSnapshot, ignored map[string]bool) *WorkD
 		domain.byWork[work.WorkID] = work
 		addSetMember(work, f)
 	}
-	// 第二遍：元数据源文件（扇出面说明成员）按扇出键集并入各目标作品——
-	// 文件行追加在末位（主导恒居 Files 首位）、说明计数随作品累计（作品级
-	// 「含说明 N」/创建「另有说明文件 N」的数据面）；一份说明文件扇出到
-	// 多作品时每件各计一次（各带一份内容）。扇出键无对位作品（键源文件已
-	// 被移出本快照的异常形态）静默跳过。
+	// 第二遍：说明成员按成员关系落点（companionWorkKeysOf）并入各说明作品
+	// ——带轨道角色的成员（双身份）在内容键集的其余作品里是说明（文件自己
+	// 的归属作品键一律跳过：键集含自身作品键，不跳过会在归属作品成员表里
+	// 重复出现）；扇出面元数据源在键集内每件作品里是说明。文件行追加在末位
+	//（主导恒居 Files 首位）、说明计数随作品累计（作品级「含说明 N」/创建
+	// 「另有说明文件 N」的数据面）；一份说明文件扇出到多作品时每件各计一次
+	//（各带一份内容）。扇出键无对位作品（键源文件已被移出本快照的异常形态）
+	// 静默跳过。
 	for i := range snap.Files {
 		f := &snap.Files[i]
-		if f.AggWorkKey != "" || !f.AggCompanion || len(f.FanoutWorkKeys) == 0 {
-			continue
-		}
-		for _, key := range f.FanoutWorkKeys {
+		for _, key := range companionWorkKeysOf(f) {
+			if key == f.AggWorkKey {
+				continue
+			}
 			work := aggByWork[key]
 			if work == nil {
 				continue

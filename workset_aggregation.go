@@ -46,9 +46,9 @@ type workSetEntryPlan struct {
 }
 
 // workSetRulePlan 单条产出四规则的归集求值预案：条件行（先序展平叶子行）编译
-// 为独立求值的行包装模式（规则命中面供该规则全部条目共用），布尔组合形态另
-// 编译整条求值门（gate，与聚合段同一接线；纯平行行不设门=行命中池 OR 汇聚即
-// 命中面）。seq 为规则在规则表中的下标（档案序先到先得的凭据）；entries 为按
+// 为独立求值的行包装模式（规则命中面供该规则全部条目共用），非纯「或」行另
+// 编译整条求值门（gate，与聚合段同一接线；纯「或」行不设门=行命中池 OR 汇聚
+// 即命中面）。seq 为规则在规则表中的下标（档案序先到先得的凭据）；entries 为按
 // 声明序的条目预案（每条自带分组绑定与集名来源）。
 type workSetRulePlan struct {
 	rule    *RuleEntry
@@ -198,7 +198,7 @@ func workSetAggregation(surface *aggEvalSurface, rules []RuleEntry, pred *Librar
 			file := files[i]
 			in := surface.matchInputOf(file)
 			if plan.gate != nil {
-				// 布尔组合形态：门不过=文件不在本规则命中集（行求值跳过）。
+				// 非纯「或」行：门不过=文件不在本规则命中集（行求值跳过）。
 				gateCtx := &ParseContext{DirNames: file.DirNames, Depth: len(file.DirNames)}
 				if !plan.gate.Evaluate(in, pred, gateCtx) {
 					continue
@@ -216,8 +216,8 @@ func workSetAggregation(surface *aggEvalSurface, rules []RuleEntry, pred *Librar
 				// 全部行不中而文件仍属命中集）。
 				matched[i] = true
 			} else {
-				// 纯平行行：行命中池 OR 汇聚即命中面（连接词不参与成员判定，
-				// 与聚合段同语义）。
+				// 纯「或」行：行命中池 OR 汇聚即命中面（整条式子恒等于各行
+				// 之或，与聚合段同语义）。
 				for j := range rowHits {
 					if rowHits[j] != nil {
 						matched[i] = true

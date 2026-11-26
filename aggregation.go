@@ -154,8 +154,8 @@ const identityGroupKeyCapture = "groupKey"
 
 // aggRulePlan 单条聚合规则的并组求值预案：各条件行（先序展平叶子行——括号
 // 子组内层行照常逐行寻址）编译为独立求值的行包装模式，加上标识声明、分轨
-// 入口与按类型规约判定的必含轨行集合；布尔组合形态（括号子组/行级非在场）
-// 另编译整条求值门（gate）——成员判定消费规则完整求值的命中集（决策10）。
+// 入口与按类型规约判定的必含轨行集合；非纯「或」行另编译整条求值门（gate）
+// ——成员判定消费规则完整求值的命中集。
 type aggRulePlan struct {
 	// rule 为源规则（引用传入规则序列的条目）。
 	rule *RuleEntry
@@ -164,9 +164,8 @@ type aggRulePlan struct {
 	// rowIsSeq 为各条件行是否序列目标行（集合轨：整序列组=N 存储位，必含轨
 	// 计数按相异群键计 1 单位）。
 	rowIsSeq []bool
-	// gate 为布尔组合形态的整条求值门（括号子组/行级非在场才非 nil——见
-	// aggregateBooleanGate；纯平行行 nil=不设门，行命中池 OR 汇聚即命中面，
-	// 存量聚合规则的既有语义逐字节等值）。
+	// gate 为整条求值门（非纯「或」行才非 nil——见 aggregateBooleanGate；
+	// 纯「或」行 nil=不设门，行命中池 OR 汇聚即命中面）。
 	gate Pattern
 	// tracks 为分轨入口（条件行→角色分配）。
 	tracks []TrackAssign
@@ -187,32 +186,24 @@ type aggRulePlan struct {
 	seq int
 }
 
-// aggregateBooleanGate 布尔组合形态的整条求值门（决策10：成员判定消费规则
-// 完整求值的命中集）：条件行含括号子组或行级非时，把整行编译为完整布尔树
-// （且连接紧于或连接——与提取段同一行式底盘语义；平行余留的空连接词按
-// 「或」归一，平行=行命中池 OR）；纯平行行（无括号无行级非——存量聚合/
-// 映射规则的现状形态）返回 nil 不设门——行命中池 OR 汇聚即命中面，既有
-// 行为逐字节等值（连接词不参与成员判定）。编译失败返回错误（调用方按宁缺
-// 勿错整条跳过——与载入侧校验互补的双保险）。
+// aggregateBooleanGate 成员判定的整条求值门：非纯「或」行的规则经
+// compileCondxRows 编译整条布尔树为门（且连接紧于或连接——与提取段同一行式
+// 底盘语义；括号子组最紧，行级非包裹整行），有门则门先裁、门不过的文件不在
+// 规则命中集；纯「或」行返回 nil 不设门——整条式子恒等于各行之或，行命中池
+// OR 汇聚即命中面。编译失败返回错误（连接词非法等形态整条不参与——调用方
+// 按宁缺勿错整条跳过，与载入侧校验互补的双保险）。
 func aggregateBooleanGate(rule *RuleEntry) (Pattern, error) {
-	if len(rule.Conditions) == 0 || !condxHasBooleanShape(rule.Conditions) {
+	if len(rule.Conditions) == 0 || condxPlainOrRows(rule.Conditions) {
 		return nil, nil
 	}
-	rows := make([]CondxRow, len(rule.Conditions))
-	copy(rows, rule.Conditions)
-	for i := range rows {
-		if i > 0 && rows[i].Connector == "" {
-			rows[i].Connector = "or"
-		}
-	}
-	return compileCondxRows(rows)
+	return compileCondxRows(rule.Conditions)
 }
 
 // buildAggregationPlans 过滤启用聚合规则并编译预案。跳过形态（求值侧的宁缺
 // 勿错，与档案载入侧的停用+告警互补——载入已拦的形态在此双保险）：
 //   - 类型悬空（WorkType 不在投影，含索引缺席）——识别求值同样跳过；
-//   - 行编译失败或布尔门编译失败（括号子组/行级非行照常入预案——决策10
-//     放开行结构限制，行级命中按行、整条求值进门）；
+//   - 行编译失败或门编译失败（行照常入预案——行级命中按行，非纯「或」行的
+//     整条式子进门先裁）；
 //   - 分轨入口未覆盖任何必含角色（类型规约无 Min≥1 角色被引用）——主导文件
 //     无从判定，不产出聚合归属。
 func buildAggregationPlans(rules []RuleEntry, types *resourceTypeIndex) []*aggRulePlan {
@@ -609,10 +600,9 @@ type aggAssignment struct {
 //   - 条件行按既有行求值机制逐文件求命中（捕获绑定、目录命中、序列群组分析全部
 //     走同一 Pattern.Evaluate——目录捕获的目录间共享与序列群键的组内共享由此
 //     自然成立：同目录文件解析出同名目录捕获值、同群组成员解析出同群键）；
-//     布尔组合形态（括号子组/行级非在场）另在行命中面之上加整条布尔求值门
-//     （gate，见 aggregateBooleanGate）——门不过的文件不入命中面（分组
-//     作用于匹配求值后的命中集）；纯平行行不设门，行命中池 OR 汇聚即
-//     命中面（存量聚合规则的既有语义逐字节等值）；
+//     非纯「或」行另在行命中面之上加整条布尔求值门（gate，见
+//     aggregateBooleanGate）——门不过的文件不入命中面（分组作用于匹配求值
+//     后的命中集）；纯「或」行不设门，行命中池 OR 汇聚即命中面；
 //   - 成员判定=命中分轨行（轨道行，导入为资源；兼有内容绑定的轨行=双重
 //     身份，照常导入+内容来源，导入身份不受绑定影响）或命中绑定行（仅绑定
 //     未分轨=说明成员——归进作品、无轨、不计必含轨单位）；
@@ -631,17 +621,11 @@ type aggAssignment struct {
 // 非必含轨行零命中=该轨缺席、作品仍成立（单轨形态）；角色基数由类型规约定、
 // 并组不按 Max 截断（聚合表达力不被消费面拖住）。聚合段之后接扇出归属段
 // （一切含「元数据文件」产出与绑定的启用规则的内容扇出与元数据源标记——
-// 单用/并用同通道，见 fanoutAttribution）：聚合归属优先（扇出不夺已归属
-// 成员）、扇出不并作品。
+// 单用/并用同通道，见 fanoutAttribution）：已被聚合收编的成员照常被认领为
+// 内容源（聚合归属原样保留）、扇出不并作品。
 func aggregateGrouping(surface *aggEvalSurface, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, warnf func(string, ...any)) []aggAssignment {
 	n := len(surface.files)
 	out := make([]aggAssignment, n)
-	// owner 为各文件的归属赋与规则下标（-1=未归属）：扇出归属段辨认「归属
-	// 是否本规则聚合段所赋」的凭据（先到先得的竞争面=归属与内容源认领）。
-	owner := make([]int, n)
-	for i := range owner {
-		owner[i] = -1
-	}
 	for _, plan := range buildAggregationPlans(rules, types) {
 		// 逐文件逐条件行求命中（每行独立作用域，捕获与群组产物留在本行上下文）；
 		// 布尔门先裁（门不过=该文件不在本规则命中集，行求值跳过）。
@@ -734,11 +718,10 @@ func aggregateGrouping(surface *aggEvalSurface, rules []RuleEntry, lib *LibraryI
 				// 不计必含轨单位——说明成员标记承载处置）。
 				role := hits[i].trackRoleOf(plan.tracks)
 				out[i] = aggAssignment{WorkKey: workKey, TrackRole: role, WorkType: workType, Companion: role == ""}
-				owner[i] = plan.seq
 			}
 		}
 	}
-	fanoutAttribution(surface, rules, lib, out, owner, warnf)
+	fanoutAttribution(surface, rules, lib, out, warnf)
 	return out
 }
 
@@ -850,7 +833,7 @@ func buildFanoutPlans(rules []RuleEntry) []*fanoutRulePlan {
 // fanoutAttribution 扇出归属段的解析主算法（聚合段之后逐预案执行，预案按
 // 档案序；warnf 为运行期告警回调，nil=不告警）：
 //
-//   - 参与判定：布尔组合形态（括号子组/行级非在场）先过整条求值门——门不过
+//   - 参与判定：非纯「或」行先过整条求值门——门不过
 //     =不在本规则命中集；命中绑定行或目标行的文件参与归组；分组带键集（目录
 //     分组、单序列群键分组）时规则命中的文件一律参与——成员＝规则命中 ∧ 自身
 //     键 ∈ 键集，目录行对目录下所有文件成立，只命中目录行的资源文件也是容器
@@ -871,16 +854,17 @@ func buildFanoutPlans(rules []RuleEntry) []*fanoutRulePlan {
 //     作品（各自成件=各带一份、被聚合成一件=那件带一份；轨行兼绑定的双重
 //     身份文件内容同样扇出，作品承载身份不受影响）。仅绑定行命中的未收编
 //     文件=元数据源（不导入、不独立成件、带说明成员标记）；归属竞争按先
-//     到先得：已被在先规则认领为内容源（扇出键集在场）或被他规则聚合收编
-//     的文件不再改判；本规则聚合段所赋的归属（并用绑定行成员=聚合成作品
+//     到先得：已被在先规则认领为内容源（扇出键集在场）的文件不再改判；
+//     已被聚合收编的文件照常认领（聚合归属原样保留、不置说明成员标记，
+//     只补扇出键集）；本规则聚合段所赋的归属（并用绑定行成员=聚合成作品
 //     组成员、无轨成员）照常保留，只补扇出键集。
-func fanoutAttribution(surface *aggEvalSurface, rules []RuleEntry, lib *LibraryIndex, out []aggAssignment, owner []int, warnf func(string, ...any)) {
+func fanoutAttribution(surface *aggEvalSurface, rules []RuleEntry, lib *LibraryIndex, out []aggAssignment, warnf func(string, ...any)) {
 	for _, plan := range buildFanoutPlans(rules) {
 		// 逐文件逐行求命中（每行独立作用域，捕获与群组产物留在本行上下文）；
 		// 布尔门先裁（门不过=该文件不在本规则命中集，行求值跳过）。
 		hits := make([]aggFileRowHits, len(surface.files))
-		// ruleHit 为各文件是否命中所绑规则（分组求值内核的规则命中口径：布尔
-		// 门通过即命中；纯平行行任一行命中即命中）。
+		// ruleHit 为各文件是否命中所绑规则（分组求值内核的规则命中口径：门过
+		// 即命中；纯「或」行任一行命中即命中）。
 		ruleHit := make([]bool, len(surface.files))
 		for i := range surface.files {
 			file := surface.files[i]
@@ -959,9 +943,9 @@ func fanoutAttribution(surface *aggEvalSurface, rules []RuleEntry, lib *LibraryI
 				if !hits[i].hitsAnyRow(plan.bindingRows) {
 					continue
 				}
-				if len(out[i].FanoutWorkKeys) > 0 || (out[i].WorkKey != "" && owner[i] != plan.seq) {
-					// 已被在先规则认领为内容源或被他规则聚合收编——先到
-					// 先得，不再改判。
+				if len(out[i].FanoutWorkKeys) > 0 {
+					// 已被在先说明规则认领为内容源——先到先得，不再改判；
+					// 已有聚合归属的文件照常认领（键集只叠加内容流向）。
 					continue
 				}
 				out[i].FanoutWorkKeys = keys
@@ -969,7 +953,6 @@ func fanoutAttribution(surface *aggEvalSurface, rules []RuleEntry, lib *LibraryI
 					// 仅绑定行命中的未收编文件=元数据源：不导入、不独立成件
 					//（说明成员标记承载处置）；双重身份文件照常承载作品。
 					out[i].Companion = true
-					owner[i] = plan.seq
 				}
 			}
 		}

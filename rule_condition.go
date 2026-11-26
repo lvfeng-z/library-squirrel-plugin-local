@@ -1302,17 +1302,17 @@ func condxLeafRowsOf(rows []CondxRow) []condxLeafRow {
 	return out
 }
 
-// condxHasBooleanShape 报告条件行树是否含括号子组或行级非（决策10 放开的
-// 布尔组合形态）：在场时聚合/扇出段的成员判定在行命中池之上加整条布尔求值
-// 门（命中集消费）；纯平行行（无括号无行级非——存量聚合/映射规则的现状
-// 形态）不设门，维持行命中池 OR 汇聚的既有语义（连接词不参与成员判定）。
-func condxHasBooleanShape(rows []CondxRow) bool {
+// condxPlainOrRows 报告条件行树是否为纯「或」行：全部是条件行（无括号子组），
+// 且非首行连接词均为 or。纯「或」行的整条式子恒等于各行之或——按行编译的行
+// 模式已含行级非（Not 包整行），行命中池 OR 汇聚与整条式子逐文件等值；其余
+// 形态以整条式子为成员判定的命中门（且连接紧于或连接，括号子组最紧）。
+func condxPlainOrRows(rows []CondxRow) bool {
 	for i := range rows {
-		if rows[i].Negated || len(rows[i].Group) > 0 {
-			return true
+		if rows[i].Condition == nil || (i > 0 && rows[i].Connector != "or") {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // compileCondxRows 把行列表编译为模式树：且连接紧于或连接（或分支=按 or 切段，

@@ -446,14 +446,15 @@ func (c *adminAggTypesCtx) ListResourceTypes() (*sdkdto.ListResourceTypesRespons
 }
 
 // adminAggregateRuleJSON 构造一条聚合规则条目的 JSON（轨行 {作品}.mp4 /
-// {作品}.{任意}.srt + 标识 {作品} + 分轨 video），workType 可指定悬空类型。
+// {作品}.{任意}.srt，行间「或（任一命中）」——各行扩展名互斥 + 标识 {作品} +
+// 分轨 video），workType 可指定悬空类型。
 func adminAggregateRuleJSON(id, workType string) []byte {
 	return []byte(`{
 		"id": "` + id + `", "description": "视频+字幕（手写）", "source": "manual", "enabled": true,
 		"category": "aggregate",
 		"conditions": [
 			{"condition": {"target": "file", "format": {"mode": "template", "tpl": "{作品}"}, "attach": [{"kind": "fileExt", "value": ".mp4"}]}},
-			{"connector": "and", "condition": {"target": "file", "format": {"mode": "template", "tpl": "{作品}.{任意}"}, "attach": [{"kind": "fileExt", "value": ".srt"}]}}
+			{"connector": "or", "condition": {"target": "file", "format": {"mode": "template", "tpl": "{作品}.{任意}"}, "attach": [{"kind": "fileExt", "value": ".srt"}]}}
 		],
 		"identity": [{"row": 1, "capture": "work"}],
 		"aggregate": {"workType": "` + workType + `", "tracks": [{"row": 1, "role": "videoMain"}, {"row": 2, "role": "subtitle"}]},
@@ -544,7 +545,7 @@ func TestAggregateRulesAdminAnchoringAndPreset(t *testing.T) {
 		t.Fatalf("预置来源条目编辑保存应被接受（与用户条目同权）: %v", err)
 	}
 
-	// 恢复预置：删除种子后补回（档案此前无种子——三条预置均缺席，一次补 3 条；
+	// 恢复预置：删除种子后补回（档案此前无种子——两条预置均缺席，一次补 2 条；
 	// 在场条目不覆写）
 	if _, err := mgr.ApplyDeleteRule(presetAggVideoSubtitleID); err != nil {
 		t.Fatalf("删除预置种子失败: %v", err)
@@ -553,10 +554,10 @@ func TestAggregateRulesAdminAnchoringAndPreset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("恢复预置失败: %v", err)
 	}
-	if added != 3 {
-		t.Fatalf("应补回 3 条预置种子，实际 %d", added)
+	if added != 2 {
+		t.Fatalf("应补回 2 条预置种子，实际 %d", added)
 	}
-	for _, want := range []string{presetAggVideoSubtitleID, presetAggImageCompanionTextID, presetAggArticleImageTextID} {
+	for _, want := range []string{presetAggVideoSubtitleID, presetAggImageCompanionTextID} {
 		found := false
 		for _, r := range view.Rules {
 			if r.ID == want {
@@ -686,7 +687,7 @@ func mustApplySaveRuleJSON(t *testing.T, r ruleEntryJSON) []byte {
 // TestRefScopeSaveCycleRejected 保存通路环拒：先以合法链入档（dir-a ← dir-b），
 // 再编辑 dir-a 改挂 dir-b——替换后视图 dir-a→dir-b→dir-a 成环，保存被拒且
 // 错误文案与载入期构造管线逐字一致（点名环路路径、无包装前缀），档案不落盘
-//（条数不变、dir-a 保持原样、载入零告警）。
+// （条数不变、dir-a 保持原样、载入零告警）。
 func TestRefScopeSaveCycleRejected(t *testing.T) {
 	store := newFakeSessionStore()
 	mgr, _ := newTestManager(t, store)
@@ -721,7 +722,7 @@ func TestRefScopeSaveCycleRejected(t *testing.T) {
 }
 
 // TestRefScopeSaveNestedChain 合法嵌套链保存锚（防矫枉过正）：三级供给链
-//（middle 自身携带附件、tail 挂 middle）逐条经保存通路入档——全部接受、
+// （middle 自身携带附件、tail 挂 middle）逐条经保存通路入档——全部接受、
 // 档案载入零告警、三条均在档。
 func TestRefScopeSaveNestedChain(t *testing.T) {
 	store := newFakeSessionStore()

@@ -1,8 +1,8 @@
 // 决策10（终审重梳轮）的内核释放锚：解除提取×聚合互斥（聚合规则携提取动作
 // 照常逐文件求值、声明挂各命中文件、经主导文件结论并入聚合作品元数据）+
 // 聚合/扇出段放开行结构限制（括号子组/行级非——成员判定消费规则完整求值的
-// 命中集，行级命中照常按行）+ 平行行等值回归（存量聚合/映射规则的现状形态
-// 行命中池 OR 汇聚逐字节等值，连接词不参与成员判定）。
+// 命中集，行级命中照常按行）+ 纯「或」行等值回归（整条式子恒等于各行之或，
+// 行命中池 OR 汇聚与整条式子逐文件等值；行间含 and 的规则按字面判命中）。
 package main
 
 import (
@@ -202,16 +202,17 @@ func TestFanoutBooleanShapeGate(t *testing.T) {
 	}
 }
 
-// TestGroupParallelRowsEquivalenceAnchor 平行行为等值回归锚（关键回归约束）：
-// 纯平行行（无括号无行级非——存量聚合/映射规则的现状形态）的成员判定=行
-// 命中池 OR 汇聚，行前连接词（空串/and/or）不参与成员判定——三种连接词
-// 书写的同构规则产出逐字节等值的聚合/扇出结论（求值器接线不改变平行语义）。
-func TestGroupParallelRowsEquivalenceAnchor(t *testing.T) {
+// TestPlainOrRowsEquivalenceAnchor 纯「或」行等值回归锚（关键回归约束）：
+// 纯「或」行（全部条件行、非首行连接词均为 or）的成员判定走行命中池 OR 汇聚
+// ——整条式子恒等于各行之或，结论与逐文件整条求值等值；行间 and 的同构规则
+// 按字面判命中——没有文件能同时命中 mp4 行与 srt 行，整条式子恒假，不产生
+// 任何归属，结论必须不同于「或」基准。
+func TestPlainOrRowsEquivalenceAnchor(t *testing.T) {
 	files := aggScanFiles("x/a.mp4", "x/a.zh.srt", "x/b.mp4")
 	build := func(id, secondConnector string) RuleEntry {
 		return RuleEntry{
 			ID:          id,
-			Description: "测试：平行行等值",
+			Description: "测试：纯「或」行等值",
 			Source:      RuleSourceManual,
 			Enabled:     true,
 			Category:    RuleCategoryAggregate,
@@ -238,16 +239,19 @@ func TestGroupParallelRowsEquivalenceAnchor(t *testing.T) {
 		}
 		return sb.String()
 	}
-	want := snapshotOf(build("agg-parallel-empty", ""))
-	// 形态前提：a 组成立（主导 a.mp4 + 字幕轨）、b 单视频成立——与既有行为一致。
+	want := snapshotOf(build("agg-plain-or", "or"))
+	// 形态前提：a 组成立（主导 a.mp4 + 字幕轨）、b 单视频成立。
 	if !strings.Contains(want, "x/a.mp4|f:x/a.mp4|"+sdkdto.StoreRoleVideoMain+"|"+sdkdto.ResourceTypeVideo) ||
 		!strings.Contains(want, "x/a.zh.srt|f:x/a.mp4|"+contract.StoreTypeSubtitle) ||
 		!strings.Contains(want, "x/b.mp4|f:x/b.mp4|") {
-		t.Fatalf("平行形态基准结论不符（应与既有行为一致）: %s", want)
+		t.Fatalf("纯「或」基准结论不符（任一行命中即成员）: %s", want)
 	}
-	for _, connector := range []string{"and", "or"} {
-		if got := snapshotOf(build("agg-parallel-"+connector, connector)); got != want {
-			t.Fatalf("连接词 %q 与空串形态的平行行结论应逐字节等值:\n%s\n---\n%s", connector, got, want)
-		}
+	// 行间 and：整条式子恒假（扩展名互斥）——无任何归属，结论不同于基准。
+	andSnap := snapshotOf(build("agg-plain-and", "and"))
+	if andSnap == want {
+		t.Fatalf("行间 and 的结论应不同于「或」基准（连接词按字面判命中）:\n%s\n---\n%s", andSnap, want)
+	}
+	if strings.Contains(andSnap, "f:x/") {
+		t.Fatalf("行间 and 的规则不应产生任何聚合归属（无文件同时命中两行）: %s", andSnap)
 	}
 }

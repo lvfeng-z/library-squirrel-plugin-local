@@ -517,7 +517,8 @@ func TestIsolatedFileConditionStrategyJSON(t *testing.T) {
 func TestCondExprProfileRoundTrip(t *testing.T) {
 	num := func(v float64) *float64 { return &v }
 	profile := RuleProfile{
-		SchemaVersion: CurrentSchemaVersion,
+		SchemaVersion:           CurrentSchemaVersion,
+		ConnectorLiteralNoticed: true,
 		Rules: []RuleEntry{{
 			ID: "expr-rt", Description: "表达式往返", Source: RuleSourceManual, Enabled: true,
 			Pattern: mustRegex(t, string(TargetFileName), `^(?P<author>[^_]+)_(?P<seq>\d+)\.jpg$`, []string{"author", "seq"}),
@@ -564,7 +565,7 @@ func TestCondExprProfileRoundTrip(t *testing.T) {
 // —— 阶段2 重复段绑定扇出与提取多值 ——
 
 // TestBindRepeatFanoutChain 重复段端到端扇出链路：命中 → 同名 N 绑定 → N 条声明
-//（ApplyDeclarations）。包裹 1+ 三标签名三声明（区间含整段偏移复原）；0+ 段
+// （ApplyDeclarations）。包裹 1+ 三标签名三声明（区间含整段偏移复原）；0+ 段
 // 零组零绑定→零声明零报错；显式分隔按分隔拆、无分隔不拆；普通词一名一绑定
 // 单声明、Apply 末值语义回归。
 func TestBindRepeatFanoutChain(t *testing.T) {
@@ -662,7 +663,7 @@ func TestBindRepeatFanoutChain(t *testing.T) {
 }
 
 // TestExtractRepeatFanoutPipeline 管线层扇出锚定：重复段模板经真实提取段
-//（runExtractionStage，含门段）产 N 条声明——[{标签+}] 对 [a][b][c].png 三条
+// （runExtractionStage，含门段）产 N 条声明——[{标签+}] 对 [a][b][c].png 三条
 // 标签声明 a/b/c 且命中登记单次；普通词模板同管线各维单声明回归（扇出面恒
 // 单条=管线行为不变）。
 func TestExtractRepeatFanoutPipeline(t *testing.T) {

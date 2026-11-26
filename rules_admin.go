@@ -233,6 +233,9 @@ func (m *SessionManager) ApplySaveRule(ruleJSON []byte) (*rulesAdminView, error)
 	if err != nil {
 		return nil, err
 	}
+	if err := condxAndSegmentExtConflictError(rj.ID, rj.Description, rj.Conditions); err != nil {
+		return nil, err
+	}
 	if err := validateCaptureExtractionDeclared(entry); err != nil {
 		return nil, err
 	}

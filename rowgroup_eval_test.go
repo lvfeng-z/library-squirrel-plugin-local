@@ -91,8 +91,16 @@ func TestFanoutRowGroupDirectoryOnlyResourceBesideAggregate(t *testing.T) {
 		Category:    RuleCategoryAggregate,
 		Conditions: []CondxRow{
 			{Condition: &Condx{Target: CondxTargetDir, Format: condxTpl("[{作者}] {标题}")}},
-			fanoutFileRow("{任意}", ".jpg"),
-			fanoutFileRow("{作品}", ".txt"),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: condxTpl("{任意}"),
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}},
+			}},
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: condxTpl("{作品}"),
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
 		},
 		Aggregate: &AggregateProduction{
 			WorkType:     sdkdto.ResourceTypeImage,
@@ -129,15 +137,15 @@ func TestFanoutRowGroupDirectoryOnlyResourceBesideAggregate(t *testing.T) {
 	}
 }
 
-// uiHandwrittenMetadataRuleJSON 界面造出的「手写声明＋元数据文件」规则落档原文
-// （实机净室库 rule-profile 条目逐字）：行 1 `{作品标识}`、行 2 `{作品标识}.{任意}`
-// （连接词 and）、行 3 `{作品标识}`（连接词 and），元数据文件与作品集聚合都绑
+// uiHandwrittenMetadataRuleJSON 界面造出的「手写声明＋元数据文件」规则落档形
+// 态：行 1 `{作品标识}`、行 2 `{作品标识}.{任意}`、行 3 `{作品标识}`（行间连接
+// 词 or——说明行与图片行平行，任一行命中即成员），元数据文件与作品集聚合都绑
 // 手写声明 {第 1 行作品标识}，行 2、行 3 内容绑定→描述。三个占位标记是各行
 // 的扩展名附加条件落点（落档原文为空串——该条目每一行都没有扩展名）。
 const uiHandwrittenMetadataRuleJSON = `{"schemaVersion":5,"rules":[{"id":"manual-p6-m1","description":"手写声明配对 元数据文件绑手写声明","source":"manual","enabled":true,"workSetAggregation":[{"grouping":{"mode":"identity","identity":[{"row":1,"capture":"work"}]},"nameExtraction":{"row":1,"capture":"work"}}],"metadataFile":{"grouping":{"mode":"identity","identity":[{"row":1,"capture":"work"}]},"contentBindings":[{"row":2,"dimension":"description"},{"row":3,"dimension":"description"}]},"conditions":[
 {"condition":{"target":"file","format":{"mode":"template","tpl":"{作品标识}"}@@ROW1EXT@@}},
-{"connector":"and","condition":{"target":"file","format":{"mode":"template","tpl":"{作品标识}.{任意}"}@@ROW2EXT@@}},
-{"connector":"and","condition":{"target":"file","format":{"mode":"template","tpl":"{作品标识}"}@@ROW3EXT@@}}
+{"connector":"or","condition":{"target":"file","format":{"mode":"template","tpl":"{作品标识}.{任意}"}@@ROW2EXT@@}},
+{"connector":"or","condition":{"target":"file","format":{"mode":"template","tpl":"{作品标识}"}@@ROW3EXT@@}}
 ],"extractions":[],"synthesis":{"dimPolicies":[],"roles":[]}}]}`
 
 // uiHandwrittenMetadataRule 按 given 扩展名（依次行 1/2/3，空串=不带扩展名）装
@@ -209,11 +217,46 @@ func TestFanoutRowGroupHandwrittenMetadataArchiveShape(t *testing.T) {
 	})
 }
 
+// aggArticleImageTextRule 构造「txt 正文＋同名图片并组」的聚合规则夹具：行 1=
+// txt 行（article 文档轨，必含）、行 2-4=jpg/png/webp 行（image 轨），非首行
+// 连接词 or（各行扩展名互斥、任一行命中即成员），标识声明取行 1 捕获 {作品}——
+// 同名文件同标识并组，文档轨缺席的组不成立。
+func aggArticleImageTextRule(id string) RuleEntry {
+	rows := []CondxRow{fanoutFileRow("{作品}", ".txt")}
+	for _, ext := range []string{".jpg", ".png", ".webp"} {
+		rows = append(rows, fanoutFileRow("{作品}", ext))
+	}
+	for i := range rows {
+		if i > 0 {
+			rows[i].Connector = "or"
+		}
+	}
+	return RuleEntry{
+		ID:          id,
+		Description: "测试：txt 正文＋同名图片并组 " + id,
+		Source:      RuleSourceManual,
+		Enabled:     true,
+		Category:    RuleCategoryAggregate,
+		Conditions:  rows,
+		Identity:    []IdentityPart{{Row: 1, Capture: "work"}},
+		Aggregate: &AggregateProduction{
+			WorkType: sdkdto.ResourceTypeArticle,
+			Tracks: []TrackAssign{
+				{Row: 1, Role: contract.StoreTypeDocument},
+				{Row: 2, Role: contract.StoreTypeImage},
+				{Row: 3, Role: contract.StoreTypeImage},
+				{Row: 4, Role: contract.StoreTypeImage},
+			},
+			CompanionUse: CompanionUseTrack,
+		},
+	}
+}
+
 // TestAggregationRowGroupRequiredTrackZeroUnitsSilent 必含轨零命中静默锚：组内
-// 没有文件命中必含轨行（纯图片文件落在「一图一文本」的标识分组里，正文轨缺席）
+// 没有文件命中必含轨行（纯图片文件落在图文聚合规则的标识分组里，正文轨缺席）
 // 是必含轨对该组不适用的正常形态——该组不落件、不告警；正文轨在场的组照常成件。
 func TestAggregationRowGroupRequiredTrackZeroUnitsSilent(t *testing.T) {
-	rules := []RuleEntry{PresetAggregateRules()[2]}
+	rules := []RuleEntry{aggArticleImageTextRule("agg-required-track-zero")}
 	files := aggScanFiles("配对甲/001.jpg", "配对甲/001.txt", "散图丙/002.jpg")
 	conclusions := MergedRecognition(files, rules, nil, nil)
 	var warns []string
@@ -256,8 +299,8 @@ func TestAggregationRowGroupRequiredTrackMultiUnitsWarns(t *testing.T) {
 
 // TestWorkSetAggRowGroupMemberRequiresRuleHit 作品集聚合成员面边界锚：成员必须是
 // 所绑规则的命中文件——未命中任何条件行的文件即使带库级群键也不入集；命中平行
-// 文件行（非产生行）且带库级群键的文件是规则命中、键落在键集内，入集（连接词
-// 不参与聚合面的命中判定，与聚合成作品同一口径）。
+// 文件行（非产生行）且带库级群键的文件是规则命中、键落在键集内，入集（命中判
+// 读=条件行的整条式子，与聚合成作品同一口径）。
 func TestWorkSetAggRowGroupMemberRequiresRuleHit(t *testing.T) {
 	rule := RuleEntry{
 		ID:          "ws-seq-key-parallel-file-row",
@@ -266,7 +309,7 @@ func TestWorkSetAggRowGroupMemberRequiresRuleHit(t *testing.T) {
 		Enabled:     true,
 		Conditions: []CondxRow{
 			{Condition: &Condx{Target: CondxTargetSeq, Format: condxTpl("{作品标识}_{序号}")}},
-			{Connector: "and", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{任意}"),
+			{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{任意}"),
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}}}},
 		},
 		WorkSetAggregation: []WorkSetAggregationProduction{{

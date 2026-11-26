@@ -1,10 +1,11 @@
 // 元数据文件扇出归属的单元测试：映射单用（无聚合产出）按分组绑定求值分组，
 // 组内目标行命中文件推出作品键集，绑定行文件=元数据源（内容声明扇出到键集
 // 全部作品、不导入不独立成件），孤文件回退（组内无落点按独立作品导入）、
-// 聚合归属优先（扇出不夺已归属成员）、并用形态（聚合成员面=轨行∪绑定行、
-// 双重身份内容同样扇出）、分组绑定的载入校验、旧档归一（aggregate.
-// contentBindings 与 metadataFile.pairing 两形态）载入零迁移零拒绝与往返
-// 等值、验收1 形态（前缀分组键两 png+txt：两 png 各得描述声明）。
+// 跨规则双身份（聚合收编的文件照常被认领为内容源；说明规则间的认领按档案
+// 序先到先得）、并用形态（聚合成员面=轨行∪绑定行、双重身份内容同样扇出）、
+// 分组绑定的载入校验、旧档归一（aggregate.contentBindings 与
+// metadataFile.pairing 两形态）载入零迁移零拒绝与往返等值、验收1 形态（前缀
+// 分组键两 png+txt：两 png 各得描述声明）。
 package main
 
 import (
@@ -51,7 +52,11 @@ func fanoutMappingRule(id string, grouping *GroupingBinding, bindings ...Content
 		Enabled:     true,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}_{序号}", ".png"),
-			fanoutFileRow("{作品}_{序号}", ".txt"),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}_{序号}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
 		},
 		MetadataFile: &MetadataFileProduction{
 			Grouping:        grouping,
@@ -148,7 +153,7 @@ func TestFanoutDoubleIdentityMultiTarget(t *testing.T) {
 		Enabled:     true,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}_{序号}", ".png"),
-			{Connector: "and", Condition: &Condx{
+			{Connector: "or", Condition: &Condx{
 				Target: CondxTargetFile,
 				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}_{序号}"},
 			}},
@@ -197,8 +202,15 @@ func TestFanoutDirectoryGrouping(t *testing.T) {
 		Enabled:     true,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}", ".jpg"),
-			fanoutFileRow("{任意}", ".txt"),
-			fanoutAnyDirRow(),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{任意}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetDir,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{任意}"},
+			}},
 		},
 		MetadataFile: &MetadataFileProduction{
 			Grouping:        &GroupingBinding{Mode: GroupingModeDirectory, Row: 3},
@@ -249,8 +261,15 @@ func TestFanoutNoTargetGroupFallsBack(t *testing.T) {
 		Enabled:     true,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}", ".jpg"),
-			fanoutFileRow("{任意}", ".txt"),
-			fanoutAnyDirRow(),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{任意}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetDir,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{任意}"},
+			}},
 		},
 		MetadataFile: &MetadataFileProduction{
 			Grouping:        &GroupingBinding{Mode: GroupingModeDirectory, Row: 3},
@@ -280,8 +299,16 @@ func TestFanoutRowGroupPairingFanout(t *testing.T) {
 		Enabled:     true,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}", ".jpg"),
-			fanoutFileRow("{作品}.{任意}", ".txt"),
-			fanoutFileRow("{作品}", ".txt"),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}.{任意}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
 		},
 		MetadataFile: &MetadataFileProduction{
 			Grouping: &GroupingBinding{Mode: GroupingModeIdentity, Identity: []IdentityPart{
@@ -320,10 +347,11 @@ func TestFanoutRowGroupPairingFanout(t *testing.T) {
 
 // —— 与聚合段的次序与并用 ——
 
-// TestFanoutAggregatePriorityOverMapping 聚合归属优先锚：聚合规则先归属
-// （聚合段在前），扇出归属不夺已归属成员——即便映射规则在档案序居前，已被
-// 聚合收编的文件（含其绑定行命中的说明文件）不再被认领为元数据源，聚合
-// 结论原样保持、零扇出键集。
+// TestFanoutAggregatePriorityOverMapping 跨规则双身份与说明规则先到先得锚：
+// 聚合规则先归属（聚合段在前），已被聚合收编的文件照常被映射规则认领为内容
+// 源（双身份——归属键+轨道角色原样、无说明成员标记、只补扇出键集）；已被
+// 在先说明规则认领为内容源的文件不再被后位说明规则改判（说明规则之间按档
+// 案序先到先得）。
 func TestFanoutAggregatePriorityOverMapping(t *testing.T) {
 	mapping := RuleEntry{
 		ID:          "map-first",
@@ -331,15 +359,25 @@ func TestFanoutAggregatePriorityOverMapping(t *testing.T) {
 		Source:      RuleSourceManual,
 		Enabled:     true,
 		Conditions: []CondxRow{
-			fanoutFileRow("{作品}", ".jpg"),
-			fanoutFileRow("{任意}", ".txt"),
-			fanoutAnyDirRow(),
+			fanoutFileRow("{作品}", ".png"),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{任意}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},
+			}},
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetDir,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{任意}"},
+			}},
 		},
 		MetadataFile: &MetadataFileProduction{
 			Grouping:        &GroupingBinding{Mode: GroupingModeDirectory, Row: 3},
 			ContentBindings: []ContentBinding{{Row: 2, Dimension: DimDescription}},
 		},
 	}
+	mappingLater := mapping
+	mappingLater.ID = "map-second"
+	mappingLater.Description = "测试：档案序居后的映射规则"
 	article := RuleEntry{
 		ID:          "agg-article",
 		Description: "测试：图文聚合",
@@ -348,7 +386,11 @@ func TestFanoutAggregatePriorityOverMapping(t *testing.T) {
 		Category:    RuleCategoryAggregate,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}", ".txt"),
-			fanoutFileRow("{作品}", ".jpg"),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}},
+			}},
 		},
 		Identity: []IdentityPart{{Row: 1, Capture: "work"}},
 		Aggregate: &AggregateProduction{
@@ -359,19 +401,27 @@ func TestFanoutAggregatePriorityOverMapping(t *testing.T) {
 			},
 		},
 	}
-	files := aggScanFiles("d/x.jpg", "d/x.txt")
-	conclusions := fanoutRun(t, files, []RuleEntry{mapping, article})
+	files := aggScanFiles("d/x.jpg", "d/x.txt", "d/p.png")
+	conclusions := fanoutRun(t, files, []RuleEntry{mapping, mappingLater, article})
 
+	// 双身份：正文轨照常归图文作品导入，内容扇出键集=目录组内落点作品键
+	//（同名图所在的图文作品+未收编的 png 自身作品键）；在先说明规则认领
+	// 后，后位映射规则不再改判（键集保持两键）。
 	txt := aggConclusionOf(t, conclusions, "d/x.txt")
 	if txt.AggWorkKey != "f:d/x.txt" || txt.AggTrackRole != sdkdto.StoreRoleDocument || txt.AggCompanion ||
-		len(fanoutKeysOf(txt)) != 0 {
-		t.Fatalf("同名对应由聚合归属优先收编（正文轨、零扇出——扇出不夺已归属成员）: key=%q role=%q companion=%v fanout=%v",
+		!reflect.DeepEqual(fanoutKeysOf(txt), []string{"f:d/x.txt", "f:d/p.png"}) {
+		t.Fatalf("同名对应双身份（正文轨照常导入+内容扇出组内落点作品）: key=%q role=%q companion=%v fanout=%v",
 			txt.AggWorkKey, txt.AggTrackRole, txt.AggCompanion, txt.FanoutWorkKeys)
 	}
 	jpg := aggConclusionOf(t, conclusions, "d/x.jpg")
 	if jpg.AggWorkKey != "f:d/x.txt" || jpg.AggTrackRole != contract.StoreTypeImage || jpg.AggCompanion {
 		t.Fatalf("同名对的图片应由聚合收编（内嵌图轨）: key=%q role=%q companion=%v",
 			jpg.AggWorkKey, jpg.AggTrackRole, jpg.AggCompanion)
+	}
+	png := aggConclusionOf(t, conclusions, "d/p.png")
+	if png.AggWorkKey != "" || png.AggCompanion || len(fanoutKeysOf(png)) != 0 {
+		t.Fatalf("目录内容源落点应独立成件、不参与内容扇出: key=%q companion=%v fanout=%v",
+			png.AggWorkKey, png.AggCompanion, png.FanoutWorkKeys)
 	}
 }
 
@@ -389,8 +439,15 @@ func TestFanoutAlongsideAggregateFanoutAcrossWorks(t *testing.T) {
 		Category:    RuleCategoryAggregate,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}", ".mp4"),
-			fanoutFileRow("{作品}.{任意}", ".srt"),
-			fanoutAnyDirRow(),
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetFile,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}.{任意}"},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".srt"}},
+			}},
+			{Connector: "or", Condition: &Condx{
+				Target: CondxTargetDir,
+				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{任意}"},
+			}},
 		},
 		Identity: []IdentityPart{{Row: 1, Capture: "work"}},
 		Aggregate: &AggregateProduction{
@@ -437,7 +494,7 @@ func TestFanoutAlongsideAggregateFanoutAcrossWorks(t *testing.T) {
 // 绑定→描述），分组绑定按入参。
 func fanoutRuleJSON(id string, grouping *GroupingBinding) *ruleEntryJSON {
 	row2 := fanoutFileRow("{作品}_{序号}", ".txt")
-	row2.Connector = "and"
+	row2.Connector = "or"
 	return &ruleEntryJSON{
 		ID:          id,
 		Description: "测试：映射单用条目",
@@ -550,7 +607,7 @@ const legacyBindingProfileJSON = `{"schemaVersion":5,"rules":[
 {"id":"legacy-agg","description":"旧档并用规则","source":"manual","enabled":true,"category":"aggregate",
  "conditions":[
   {"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".jpg"}]}},
-  {"condition":{"connector":"and","target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],
+  {"connector":"or","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],
  "identity":[{"row":1,"capture":"work"}],
  "aggregate":{"workType":"image","tracks":[{"row":1,"role":"image"}],
   "contentBindings":[{"row":2,"dimension":"description"}]}}]}`
@@ -561,7 +618,7 @@ const legacyPairingProfileJSON = `{"schemaVersion":5,"rules":[
 {"id":"legacy-pairing","description":"旧档配对键规则","source":"manual","enabled":true,
  "conditions":[
   {"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}_{序号}"},"attach":[{"kind":"fileExt","value":".png"}]}},
-  {"connector":"and","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}_{序号}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],
+  {"connector":"or","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}_{序号}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],
  "metadataFile":{"pairing":{"mode":"identity","identity":[{"row":1,"capture":"work"},{"row":1,"capture":"seq"}]},
   "contentBindings":[{"row":2,"dimension":"description"}]}}]}`
 
@@ -715,7 +772,7 @@ func TestFanoutAcceptanceOnePrefixGroupContent(t *testing.T) {
 		Enabled:     true,
 		Conditions: []CondxRow{
 			fanoutFileRow("{作品}_{序号}", ".png"),
-			{Connector: "and", Condition: &Condx{
+			{Connector: "or", Condition: &Condx{
 				Target: CondxTargetFile,
 				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{作品}"},
 				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}},

@@ -126,7 +126,7 @@ const fanoutReplaySingleWorkGroupJSON = `{"schemaVersion":5,"rules":[
 {"id":"replay-single","description":"回放锚：单作品组一 txt 一作品","source":"manual","enabled":true,
  "conditions":[
   {"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}_{序号}"},"attach":[{"kind":"fileExt","value":".png"}]}},
-  {"connector":"and","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}_{序号}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],
+  {"connector":"or","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}_{序号}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],
  "metadataFile":{"pairing":{"mode":"identity","identity":[{"row":1,"capture":"work"},{"row":1,"capture":"seq"}]},
   "contentBindings":[{"row":2,"dimension":"description"}]}}]}`
 
@@ -201,8 +201,8 @@ const fanoutReplayCombinedMemberJSON = `{"schemaVersion":5,"rules":[
 {"id":"replay-combined","description":"回放锚：并用成员视频+字幕+说明","source":"manual","enabled":true,"category":"aggregate",
  "conditions":[
   {"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".mp4"}]}},
-  {"connector":"and","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}.{任意}"},"attach":[{"kind":"fileExt","value":".srt"}]}},
-  {"connector":"and","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".nfo"}]}}],
+  {"connector":"or","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}.{任意}"},"attach":[{"kind":"fileExt","value":".srt"}]}},
+  {"connector":"or","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".nfo"}]}}],
  "identity":[{"row":1,"capture":"work"}],
  "aggregate":{"workType":"video","tracks":[{"row":1,"role":"videoMain"},{"row":2,"role":"subtitle"}],
   "contentBindings":[{"row":3,"dimension":"description"}]}}]}`
@@ -267,7 +267,7 @@ const fanoutReplayMultiWorkGroupJSON = `{"schemaVersion":5,"rules":[
 {"id":"replay-multi","description":"回放锚：分组内多作品（旧守卫拒绝形态）","source":"manual","enabled":true,
  "conditions":[
   {"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}_{序号}"},"attach":[{"kind":"fileExt","value":".png"}]}},
-  {"connector":"and","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],
+  {"connector":"or","condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],
  "metadataFile":{"pairing":{"mode":"identity","identity":[{"row":1,"capture":"work"}]},
   "contentBindings":[{"row":2,"dimension":"description"}]}}]}`
 
@@ -364,9 +364,9 @@ func TestFanoutCombinedConsumerSurfaceAnchor(t *testing.T) {
 			Conditions: []CondxRow{
 				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".mp4"}}}},
-				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
+				{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
 					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".srt"}}}},
-				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
+				{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".nfo"}}}},
 			},
 			Identity: []IdentityPart{{Row: 1, Capture: "work"}},
@@ -440,7 +440,7 @@ func TestFanoutCombinedConsumerSurfaceAnchor(t *testing.T) {
 			Conditions: []CondxRow{
 				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}}}},
-				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}_{序号}"),
+				{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}_{序号}"),
 					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}}}},
 			},
 			Identity: []IdentityPart{{Row: 1, Capture: "work"}},
@@ -508,9 +508,9 @@ func TestFanoutCombinedConsumerSurfaceAnchor(t *testing.T) {
 			Conditions: []CondxRow{
 				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}_{任意}"),
 					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".mp4"}}}},
-				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
+				{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}.{任意}"),
 					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".srt"}}}},
-				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
+				{Connector: "or", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
 					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".nfo"}}}},
 			},
 			Identity: []IdentityPart{{Row: 1, Capture: "work"}},

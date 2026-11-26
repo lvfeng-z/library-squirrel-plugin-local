@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2638,6 +2639,36 @@ const (
 	snapCompanionContentUncollected = "uncollected"
 )
 
+// companionWorkKeysOf 文件按成员关系的说明成员落点键集（「说明」判定的单一
+// 实现，分两类）：带轨道角色的成员（AggTrackRole 非空）在内容键集的其余作品
+// 里是说明——自身归属键不在列（键集含自身作品键，不剔除会在归属作品里重复
+// 计入）；不带轨道角色的说明成员（AggCompanion 标记）维持归属面现状——聚合
+// 段产出的说明成员只在归属作品里是说明、扇出面的元数据源在键集内每件作品里
+// 是说明。返回空=文件不是任何作品的说明成员（导入成员或独立作品）。
+func companionWorkKeysOf(f *SnapFile) []string {
+	switch {
+	case f.AggTrackRole != "":
+		var keys []string
+		for _, key := range f.FanoutWorkKeys {
+			if key != f.AggWorkKey {
+				keys = append(keys, key)
+			}
+		}
+		return keys
+	case f.AggCompanion && f.AggWorkKey != "":
+		return []string{f.AggWorkKey}
+	case f.AggCompanion:
+		return f.FanoutWorkKeys
+	}
+	return nil
+}
+
+// snapFileIsCompanionIn 文件在 workKey 作品里是否按说明成员处置（说明成员
+// 落点键集的成员判定，见 companionWorkKeysOf）。
+func snapFileIsCompanionIn(f *SnapFile, workKey string) bool {
+	return slices.Contains(companionWorkKeysOf(f), workKey)
+}
+
 // workContentDeclsByWork 按聚合作品键归集成员的伴随说明内容声明（投影层一次
 // 遍历的共用基座）：取各成员终选中来源=内容的声明、附来源成员文件名（详情
 // 来源标注的数据位），成员按快照文件序；主导文件自身的内容声明已在其终选中，
@@ -2657,25 +2688,25 @@ func workPayloadContentDeclsByWork(snap *RecognitionSnapshot) map[string][]SnapD
 }
 
 // contentDeclsByWork 内容声明归集的唯一实现：includeLead 控制是否收录主导
-// 文件自身的内容声明（投影并入=只补其他成员；创建载荷=全成员收齐）。内容
-// 声明按分组扇出键集流动：携带扇出键集的文件（元数据源文件与被内容绑定的
-// 双重身份文件）其内容声明归集到键集内每个作品键（键集=分组内全部作品的
-// 键——已被聚合收编=聚合作品键、未收编=自身路径键），投影口径跳过自身
-// 对位键（未收编文件的自身作品键——其终选已在主导位呈现，不双收），载荷
-// 口径全收。
+// 文件自身的内容声明（投影并入=只补其他成员；创建载荷=全成员收齐）。携带
+// 扇出键集的文件（元数据源文件与被内容绑定的成员）其内容声明归集到键集内
+// 每个作品键（键集=分组内全部作品的键——已被聚合收编=聚合作品键、未收编
+// =自身路径键）；带轨道角色的成员（双身份）内容同时流向它的导入作品——
+// 导入键已在键集内不重复加，导入键在键集外才补入。导入作品在投影口径下
+// 是自身主导位（归属键=自身路径键）时照旧不双收（其终选已在主导位呈现），
+// 载荷口径照收——与成员归属口径（下方无键集分支）对导入作品的表现逐项
+// 一致。
 //
 // 无扇出键集而携带内容声明的文件走成员归属口径（AggWorkKey）——这不是
 // 内容按作品归属键流动的旧形态，而是聚合产出的成员内容并入本职（作品元
 // 数据=主导终选 ∪ 成员内容声明）在扇出面之外的承载：其可达群体=被聚合段
-// 收编而未被扇出面标记的成员，即被他规则聚合收编的绑定行文件（聚合归属
-// 优先、扇出不夺已归属成员——其内容声明作为该聚合作品的成员声明并入）与
-// 并用形态下扇出组内无目标行（组内无落点）而聚合已收编的成员。同规则并用
-// 的绑定行成员恒被扇出面标记（键集含其所属聚合作品键），扇出面与成员面在
-// 此重叠且落点一致——两通道对并用形态的归集结果逐键等值。无归属文件按自
-// 身路径键寻址、仅当该键落在归属键全集内才参与归集：现行求值里聚合段对
-// 每个成员（含主导）都赋归属键，本分支不可达，专为承接成员化退役前的旧
-// 快照（说明成员按归并目标键携带归属、主导无归属）在重识别前经会话恢复
-// 消费时的同形回放。
+// 收编而未被扇出面标记的成员，即并用形态下扇出组内无目标行（组内无落点）
+// 而聚合已收编的成员。同规则并用的绑定行成员恒被扇出面标记（键集含其所属
+// 聚合作品键），扇出面与成员面在此重叠且落点一致——两通道对并用形态的归集
+// 结果逐键等值。无归属文件按自身路径键寻址、仅当该键落在归属键全集内才参
+// 与归集：现行求值里聚合段对每个成员（含主导）都赋归属键，本分支不可达，
+// 专为承接成员化退役前的旧快照（说明成员按归并目标键携带归属、主导无归属）
+// 在重识别前经会话恢复消费时的同形回放。
 func contentDeclsByWork(snap *RecognitionSnapshot, includeLead bool) map[string][]SnapDecl {
 	if snap == nil {
 		return nil
@@ -2690,20 +2721,26 @@ func contentDeclsByWork(snap *RecognitionSnapshot, includeLead bool) map[string]
 	for i := range snap.Files {
 		f := &snap.Files[i]
 		if keys := f.FanoutWorkKeys; len(keys) > 0 {
-			// 扇出面：内容声明只按分组扇出键集流动（键集内每键各收一份，
-			// 来源成员文件名随声明附注）。
+			// 扇出面：内容声明按键集流动（键集内每键各收一份，来源成员
+			// 文件名随声明附注）；带轨道角色的成员（双身份）另补它的导入
+			// 作品键——已在键集内不重复加。
 			own := f.AggWorkKey
 			if own == "" {
 				own = workKeyPrefixFile + f.RelPath
+			}
+			flow := keys
+			if f.AggTrackRole != "" && f.AggWorkKey != "" && !slices.Contains(keys, f.AggWorkKey) {
+				flow = append(slices.Clip(keys), f.AggWorkKey)
 			}
 			for _, decl := range f.Final {
 				if decl.Source != string(SourceContent) {
 					continue
 				}
-				for _, key := range keys {
+				for _, key := range flow {
 					if !includeLead && key == own && key == workKeyPrefixFile+f.RelPath {
-						// 未收编文件的对位键=自身作品：投影口径其终选已在
-						// 主导位呈现，不双收；载荷口径照收。
+						// 投影口径下自身主导位作品（未收编文件的对位键、
+						// 双身份成员的归属键对位自身）不双收——其终选已在
+						// 主导位呈现；载荷口径照收。
 						continue
 					}
 					if out == nil {
@@ -2871,7 +2908,7 @@ func leadDimAssigned(leadFinal []SnapDecl, leadIdx []int) bool {
 // 说明成员行另附内容采集状态位（行详情可见原因）。非主导文件仅补状态位，其余
 // 原样返回（普通单文件无指向声明零并入）。
 func projectWorkMergedFile(f SnapFile, contentDecls map[string][]SnapDecl) SnapFile {
-	if f.AggCompanion {
+	if len(companionWorkKeysOf(&f)) > 0 {
 		f.ContentState = companionContentStateOf(f)
 	}
 	leadKey := workKeyPrefixFile + f.RelPath

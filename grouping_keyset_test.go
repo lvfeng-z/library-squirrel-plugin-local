@@ -42,8 +42,14 @@ func keySetSeqRow(tpl string) CondxRow {
 	}}
 }
 
-// keySetRule 构造启用规则（纯平行条件行）。
+// keySetRule 构造启用规则（纯「或」平行行：非首行连接词补 or——行命中池任一
+// 行命中即命中规则的夹具形态）。
 func keySetRule(id string, rows ...CondxRow) RuleEntry {
+	for i := range rows {
+		if i > 0 {
+			rows[i].Connector = "or"
+		}
+	}
 	return RuleEntry{ID: id, Enabled: true, Conditions: rows}
 }
 
@@ -56,13 +62,16 @@ func keySetAssertLegalBinding(t *testing.T, rule RuleEntry, binding *GroupingBin
 	}
 }
 
-// keySetEvalFace 对一条纯平行行规则在文件面上逐文件逐行求命中（与各产出的
+// keySetEvalFace 对一条纯「或」行规则在文件面上逐文件逐行求命中（与各产出的
 // 命中面同一口径：每行独立作用域、行模式按先序展平行号编译），返回命中面与
-// 规则命中集（行命中池任一行命中即命中规则）。
+// 规则命中集（纯「或」行=行命中池任一行命中即命中规则）。
 func keySetEvalFace(t *testing.T, rule RuleEntry, files []ScanFile) ([]aggFileRowHits, []bool) {
 	t.Helper()
-	if condxHasBooleanShape(rule.Conditions) {
-		t.Fatalf("规则 %q 的夹具须为纯平行条件行（布尔组合形态的命中判据归调用方）", rule.ID)
+	for i := range rule.Conditions {
+		row := &rule.Conditions[i]
+		if row.Condition == nil || (i > 0 && row.Connector != "or") {
+			t.Fatalf("规则 %q 的夹具须为纯「或」条件行（其余形态的命中判据归调用方）", rule.ID)
+		}
 	}
 	leaves := condxLeafRowsOf(rule.Conditions)
 	rows := make([]Pattern, 0, len(leaves))

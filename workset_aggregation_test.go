@@ -14,10 +14,11 @@ import (
 // —— 测试构造件 ——
 
 // workSetAggProfileRules 把内存规则经档案 JSON 往返载入（走生产载入校验管线，
-// 返回启用规则序列；载入拒绝即测试中止）。
+// 返回启用规则序列；载入拒绝即测试中止）。夹具档案带行间「且」点名提醒的已办
+// 记录——点名告警由专项测试覆盖，不混入本文件的载入告警断言。
 func workSetAggProfileRules(t *testing.T, rules ...RuleEntry) []RuleEntry {
 	t.Helper()
-	data, err := json.Marshal(&RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: rules})
+	data, err := json.Marshal(&RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: rules})
 	if err != nil {
 		t.Fatalf("序列化测试档案失败: %v", err)
 	}
@@ -106,16 +107,6 @@ func workSetAggSeqPngRule(id string, mode GroupingMode) RuleEntry {
 			NameExtraction: name,
 		}},
 	}
-}
-
-// workSetAggRuleOf 取预置聚合种子（0=视频+字幕，2=一图一文本→article）。
-func workSetAggRuleOf(t *testing.T, index int) RuleEntry {
-	t.Helper()
-	seeds := PresetAggregateRules()
-	if index < 0 || index >= len(seeds) {
-		t.Fatalf("预置聚合种子下标越界: %d", index)
-	}
-	return seeds[index]
 }
 
 // —— 求值：同键成组 / 孤文件不入集 ——
@@ -400,15 +391,15 @@ func TestWorkSetAggArchiveOrderFirstCome(t *testing.T) {
 // 文档轨缺失=聚合组不成立（宁缺勿错），该文件仍可被产出四归集。
 func TestWorkSetAggAggregationTakesPriority(t *testing.T) {
 	wsRule := workSetAggExtRule("ws-png")
-	aggRule := workSetAggRuleOf(t, 2)                   // 一图一文本→article（文档必含轨）
-	rules := workSetAggProfileRules(t, wsRule, aggRule) // 产出四规则在前：聚合段仍先归属
+	aggRule := aggArticleImageTextRule("agg-image-text") // 文档必含轨的图文聚合规则
+	rules := workSetAggProfileRules(t, wsRule, aggRule)  // 产出四规则在前：聚合段仍先归属
 	files := aggScanFiles("混合/a.txt", "混合/a.png", "混合/b.png")
 	conclusions := MergedRecognition(files, rules, nil, nil)
 	runAggregationOnConclusions(conclusions, files, files, rules, nil, testAggTypeIndex(), nil)
 
 	lead := aggConclusionOf(t, conclusions, "混合/a.txt")
 	if lead.AggWorkKey != "f:混合/a.txt" {
-		t.Fatalf("一图一文本应聚合为一件作品（主导=文档行文件）: %q", lead.AggWorkKey)
+		t.Fatalf("图文聚合规则应成一件作品（主导=文档行文件）: %q", lead.AggWorkKey)
 	}
 	if lead.SetGroupKey != "" || lead.SetName != "" {
 		t.Fatalf("已被聚合收编的成员不应入集: key=%q name=%q", lead.SetGroupKey, lead.SetName)
@@ -577,7 +568,7 @@ func TestWorkSetAggProfileRejectsNoSetName(t *testing.T) {
 // 序列群键保留名只选自序列目标行、所在目录分组的产生行须为目录条件行且在行范围内）。
 func TestWorkSetAggProfileRoundTripAndBindingValidation(t *testing.T) {
 	good := workSetAggCaptureRule()
-	data, err := json.Marshal(&RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{good}})
+	data, err := json.Marshal(&RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: []RuleEntry{good}})
 	if err != nil {
 		t.Fatalf("序列化档案失败: %v", err)
 	}
@@ -630,7 +621,7 @@ func TestWorkSetAggProfileRoundTripAndBindingValidation(t *testing.T) {
 			NameExtraction: &NameExtraction{Row: 2, Capture: condxVocab["集名"]},
 		}},
 	}
-	combinedData, err := json.Marshal(&RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{combined}})
+	combinedData, err := json.Marshal(&RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: []RuleEntry{combined}})
 	if err != nil {
 		t.Fatalf("序列化聚合+产出四规则失败: %v", err)
 	}

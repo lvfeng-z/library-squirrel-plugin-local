@@ -67,6 +67,9 @@ func previewDraftEntry(ruleJSON []byte) (*RuleEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := condxAndSegmentExtConflictError(rj.ID, rj.Description, rj.Conditions); err != nil {
+		return nil, err
+	}
 	if err := validateCaptureExtractionDeclared(entry); err != nil {
 		return nil, err
 	}
@@ -400,7 +403,7 @@ func previewDraftFastEligible(enabled []RuleEntry, entry *RuleEntry) bool {
 }
 
 // ruleReferencesRuleID 判定规则是否以 ruleID 为被引方：条件行 refScope 附件
-//（供给方=ruleID，行扫描——阶段2 取代规则级 refs 直查，风险5）、条件表达式
+// （供给方=ruleID，行扫描——阶段2 取代规则级 refs 直查，风险5）、条件表达式
 // 的限定键形操作数（「供给方ID.rN.组名」）、refCapture 提取动作三路。构造期
 // 校验保证后两路 ⊆ 本规则供给方集（rule_profile.go validateExpr/第二遍校验），
 // 此处兜底直查防存量档案绕过校验漂移。
@@ -421,7 +424,7 @@ func ruleReferencesRuleID(rule *RuleEntry, ruleID string) bool {
 }
 
 // exprReferencesRuleID 递归检查条件表达式树内限定键形操作数是否引用 ruleID
-//（子式与四种单子节点全下潜，与 validateExprRefRepeat 同款走法）。
+// （子式与四种单子节点全下潜，与 validateExprRefRepeat 同款走法）。
 func exprReferencesRuleID(e *CondExpr, ruleID string) bool {
 	if e == nil {
 		return false
