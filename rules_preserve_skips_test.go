@@ -148,11 +148,12 @@ func TestRewritingSkippedEntryByIDReplacesRaw(t *testing.T) {
 	}
 }
 
-// TestV4SkippedEntriesSurviveV5Normalize v4→v5 归一化保真：v4 档读入照常、
-// 保存归一 v5，其内被跳过的 refs/dirLevel 条目在 v5 档中原文存续——后续每次
+// TestV5SkippedEntriesSurviveV6Normalize v5→v6 归一化保真（阶段7 重锚：原
+// v4→v5 形态随 v4 停读消亡，保真机制本身换版本续存）：v5 遗留档读入照常、
+// 保存归一 v6，其内被跳过的 refs/dirLevel 条目在 v6 档中原文存续——后续每次
 // 载入仍防御性跳过+告警；再经一轮写档保真幂等（不增殖）。
-func TestV4SkippedEntriesSurviveV5Normalize(t *testing.T) {
-	const v4Raw = `{"schemaVersion":4,"rules":[` +
+func TestV5SkippedEntriesSurviveV6Normalize(t *testing.T) {
+	const v5Raw = `{"schemaVersion":5,"rules":[` +
 		`{"id":"plain-a","description":"普通规则","source":"manual","enabled":true,` +
 		`"pattern":{"kind":"regex","target":"filename","expr":"^a\\.jpg$","captures":[]},` +
 		`"extractions":[],"synthesis":{}},` +
@@ -165,30 +166,30 @@ func TestV4SkippedEntriesSurviveV5Normalize(t *testing.T) {
 		`"attach":[{"kind":"dirLevel","minCount":1}]}}],` +
 		`"extractions":[{"dimension":"author","from":"capture","captureName":"author","row":1}],"synthesis":{}}]}`
 	store := newFakeSessionStore()
-	store.values[RuleProfileKVKey] = v4Raw
+	store.values[RuleProfileKVKey] = v5Raw
 	mgr, _ := newTestManager(t, store)
 
 	if err := mgr.UpdateProfile(ArchiveWriteRuleEdit, func(p *RuleProfile) error {
-		p.Rules = append(p.Rules, testRule(t, "v5-new", true))
+		p.Rules = append(p.Rules, testRule(t, "v6-new", true))
 		return nil
 	}); err != nil {
 		t.Fatalf("经 UpdateProfile 写档失败: %v", err)
 	}
 	raw := store.values[RuleProfileKVKey]
-	if !strings.Contains(raw, `"schemaVersion":5`) {
-		t.Fatalf("保存后档案应归一 v5: %s", raw)
+	if !strings.Contains(raw, `"schemaVersion":6`) {
+		t.Fatalf("保存后档案应归一 v6: %s", raw)
 	}
 	for _, want := range []string{`"refs"`, `"dirLevel"`, `"id":"combo-1"`, `"id":"anchored"`} {
 		if !strings.Contains(raw, want) {
-			t.Fatalf("v5 档应原文存续被跳过的 v4 条目（缺 %q）: %s", want, raw)
+			t.Fatalf("v6 档应原文存续被跳过的 v5 条目（缺 %q）: %s", want, raw)
 		}
 	}
 	profile, skips, _ := LoadProfileWithSkips(store)
-	if len(profile.Rules) != 2 || profile.Rules[0].ID != "plain-a" || profile.Rules[1].ID != "v5-new" {
+	if len(profile.Rules) != 2 || profile.Rules[0].ID != "plain-a" || profile.Rules[1].ID != "v6-new" {
 		t.Fatalf("归一后应载入普通条目+新写条目: %+v", profile.Rules)
 	}
 	if len(skips) != 2 || skips[0].ID != "combo-1" || skips[1].ID != "anchored" {
-		t.Fatalf("v4 跳过条目在 v5 档中应仍防御性跳过+告警: %+v", skips)
+		t.Fatalf("v5 跳过条目在 v6 档中应仍防御性跳过+告警: %+v", skips)
 	}
 	// 第二轮写档：保真幂等（跳过条目原文不增殖）。
 	if err := mgr.UpdateProfile(ArchiveWriteRuleEdit, func(p *RuleProfile) error { return nil }); err != nil {

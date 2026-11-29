@@ -23,28 +23,44 @@ import (
 // 集（组键=目录路径）与根目录集（组键空）同样成集；无集归属的既有序列群集
 // 与落单文件行为零漂移。
 func TestDeriveWorkDomainSetAttribution(t *testing.T) {
+	// 阶段6 机械修复：旧文件行集归属字段已删除，成员与集归属改由作品清单与
+	// 作品集清单承载。
 	snap := &RecognitionSnapshot{
+		Works: []SnapStructWork{
+			singleImageWork("f:集/路灯_02.jpg", "集/路灯_02.jpg"),
+			singleImageWork("f:集/路灯_01.jpg", "集/路灯_01.jpg"),
+			singleImageWork("f:集/路灯_03.jpg", "集/路灯_03.jpg"),
+			singleImageWork("f:目录集/d1.jpg", "目录集/d1.jpg"),
+			singleImageWork("f:目录集/d2.jpg", "目录集/d2.jpg"),
+			singleImageWork("f:r1.jpg", "r1.jpg"),
+			singleImageWork("f:r2.jpg", "r2.jpg"),
+			singleImageWork("f:旧集/x_01.jpg", "旧集/x_01.jpg"),
+			singleImageWork("f:旧集/x_02.jpg", "旧集/x_02.jpg"),
+			singleImageWork("f:落单/z.jpg", "落单/z.jpg"),
+		},
+		Worksets: []SnapStructWorkset{
+			{RuleID: "ws-seq", IdentityValue: "路灯", Name: "路灯", MemberWorkKeys: []string{
+				"f:集/路灯_01.jpg", "f:集/路灯_02.jpg", "f:集/路灯_03.jpg"}},
+			{RuleID: "ws-dir", IdentityValue: "目录集", Name: "目录名集", NameFromFallback: true, MemberWorkKeys: []string{
+				"f:目录集/d1.jpg", "f:目录集/d2.jpg"}},
+			{RuleID: "ws-dir", IdentityValue: "根集", Name: "根集", MemberWorkKeys: []string{
+				"f:r1.jpg", "f:r2.jpg"}},
+		},
 		Files: []SnapFile{
 			// 序列群集：快照序 B、A、C 打乱，群卡序号 A=1/B=2/C=3 决定集内序；
 			// A 为规则群成员（文件行群组键），B/C 已识别且文件行无群组键（群归属
-			// 只在群卡）——产出四集须把三者整体纳入。
-			{RelPath: "集/路灯_02.jpg", FileName: "路灯_02.jpg", DirRelKey: "集", State: snapStateIdentified,
-				SetGroupKey: "路灯", SetName: "路灯", SetRuleID: "ws-seq"},
+			// 只在群卡）。
+			{RelPath: "集/路灯_02.jpg", FileName: "路灯_02.jpg", DirRelKey: "集", State: snapStateIdentified},
 			{RelPath: "集/路灯_01.jpg", FileName: "路灯_01.jpg", DirRelKey: "集", State: snapStateIdentified,
-				GroupKey: "路灯", GroupSeq: 1, SetGroupKey: "路灯", SetName: "路灯", SetRuleID: "ws-seq"},
-			{RelPath: "集/路灯_03.jpg", FileName: "路灯_03.jpg", DirRelKey: "集", State: snapStateIdentified,
-				SetGroupKey: "路灯", SetName: "路灯", SetRuleID: "ws-seq"},
+				GroupKey: "路灯", GroupSeq: 1},
+			{RelPath: "集/路灯_03.jpg", FileName: "路灯_03.jpg", DirRelKey: "集", State: snapStateIdentified},
 			// 所在目录集：无群卡身份，成员按快照序稳定排列；集名来自目录名捕获。
-			{RelPath: "目录集/d1.jpg", FileName: "d1.jpg", DirRelKey: "目录集", State: snapStateIdentified,
-				SetGroupKey: "目录集", SetName: "目录名集", SetRuleID: "ws-dir"},
-			{RelPath: "目录集/d2.jpg", FileName: "d2.jpg", DirRelKey: "目录集", State: snapStateIdentified,
-				SetGroupKey: "目录集", SetName: "目录名集", SetRuleID: "ws-dir"},
-			// 根目录集：目录聚合键为空串，集仍成（集名非空即归属在场）。
-			{RelPath: "r1.jpg", FileName: "r1.jpg", DirRelKey: "", State: snapStateIdentified,
-				SetName: "根集", SetRuleID: "ws-dir"},
-			{RelPath: "r2.jpg", FileName: "r2.jpg", DirRelKey: "", State: snapStateIdentified,
-				SetName: "根集", SetRuleID: "ws-dir"},
-			// 既有序列群集（无产出四）：行为零漂移。
+			{RelPath: "目录集/d1.jpg", FileName: "d1.jpg", DirRelKey: "目录集", State: snapStateIdentified},
+			{RelPath: "目录集/d2.jpg", FileName: "d2.jpg", DirRelKey: "目录集", State: snapStateIdentified},
+			// 根目录集：集仍成（集名非空即归属在场）。
+			{RelPath: "r1.jpg", FileName: "r1.jpg", DirRelKey: "", State: snapStateIdentified},
+			{RelPath: "r2.jpg", FileName: "r2.jpg", DirRelKey: "", State: snapStateIdentified},
+			// 既有序列群集（无作品集规则）：行为零漂移。
 			{RelPath: "旧集/x_01.jpg", FileName: "x_01.jpg", DirRelKey: "旧集", State: snapStateIdentified,
 				GroupKey: "旧群", GroupSeq: 1},
 			{RelPath: "旧集/x_02.jpg", FileName: "x_02.jpg", DirRelKey: "旧集", State: snapStateIdentified,
@@ -62,8 +78,8 @@ func TestDeriveWorkDomainSetAttribution(t *testing.T) {
 	}
 	domain := DeriveWorkDomain(snap, nil)
 
-	// 序列群集：键=组键+集名（归属集键），成员按群卡序 A/B/C。
-	seqSetKey := workSetKeyOfAttribution("路灯", "路灯")
+	// 序列群集：键=规则+标识值（作品集清单集键），成员按群卡序 A/B/C。
+	seqSetKey := attrSetKey("ws-seq", "路灯")
 	seqSet := setViewOf(domain, seqSetKey)
 	if seqSet == nil {
 		t.Fatalf("产出四序列群集缺席（sets: %+v）", domain.Sets)
@@ -86,17 +102,22 @@ func TestDeriveWorkDomainSetAttribution(t *testing.T) {
 		t.Fatalf("产出四集成员不应重复进入既有序列群集: %+v", legacy)
 	}
 
-	// 所在目录集：成员无群卡身份，按快照序稳定排列。
-	dirSet := setViewOf(domain, workSetKeyOfAttribution("目录集", "目录名集"))
+	// 所在目录集：成员无群卡身份，按快照序稳定排列（集键按标识值「目录集」，
+	// 呈现键=集名「目录名集」——集键不含集名）；集名来自兜底的标记随集视图
+	// 携带（解析视图据此注明「集名取自作品集标识」——selection.go 集视图投影）。
+	dirSet := setViewOf(domain, attrSetKey("ws-dir", "目录集"))
 	if dirSet == nil || strings.Join(dirSet.Members, ",") != "f:目录集/d1.jpg,f:目录集/d2.jpg" {
 		t.Fatalf("所在目录集成员应=快照序两成员: %+v", dirSet)
 	}
 	if dirSet.Key != "目录名集" {
 		t.Fatalf("所在目录集呈现键应为集名: %+v", dirSet)
 	}
+	if !dirSet.NameFromFallback {
+		t.Fatalf("集名来自兜底的标记应随集视图携带: %+v", dirSet)
+	}
 
-	// 根目录集：组键空串仍成集（集名非空=归属在场）。
-	rootSet := setViewOf(domain, workSetKeyOfAttribution("", "根集"))
+	// 根目录集：集仍成（集名非空=归属在场）。
+	rootSet := setViewOf(domain, attrSetKey("ws-dir", "根集"))
 	if rootSet == nil || len(rootSet.Members) != 2 || rootSet.Key != "根集" {
 		t.Fatalf("根目录集应按集名成集: %+v", rootSet)
 	}
@@ -119,6 +140,19 @@ func setViewOf(domain *WorkDomain, setKey string) *WorkSetView {
 		}
 	}
 	return nil
+}
+
+// singleImageWork 阶段6 机械修复助手：构造单文件图片作品清单条目（旧文件行
+// 聚合字段的清单承载形态）。
+func singleImageWork(key, rel string) SnapStructWork {
+	return SnapStructWork{Key: key, WorkType: sdkdto.ResourceTypeImage, MainFile: rel,
+		Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleImage, Files: []string{rel}}}}
+}
+
+// attrSetKey 作品集清单条目的集键（与生产 structWorksetKey 同形；测试内联以断言
+// 集键形态不含集名）。
+func attrSetKey(ruleID, identity string) string {
+	return "\x00set\x00" + ruleID + "\x00" + identity
 }
 
 // —— 消费面2：创建链落集来源收口（决策7 甲） —— //
@@ -200,18 +234,26 @@ func TestWorkSetAggCreateChainSetNameSource(t *testing.T) {
 // 文件不携带（omitempty，既有载荷零漂移）。
 func TestEmitSelectedWorksCarriesSetName(t *testing.T) {
 	root, h, _, sess := emitFixture(t, []string{"集/路灯_01.jpg", "集/路灯_02.jpg", "落单/z.jpg"})
-	sess.Snapshot = &RecognitionSnapshot{Files: []SnapFile{
-		{RelPath: "集/路灯_01.jpg", FileName: "路灯_01.jpg", DirRelKey: "集", State: snapStateIdentified,
-			SetGroupKey: "路灯", SetName: "路灯", SetRuleID: "ws-seq"},
-		{RelPath: "集/路灯_02.jpg", FileName: "路灯_02.jpg", DirRelKey: "集", State: snapStateIdentified,
-			SetGroupKey: "路灯", SetName: "路灯", SetRuleID: "ws-seq"},
-		{RelPath: "落单/z.jpg", FileName: "z.jpg", DirRelKey: "落单", State: snapStateIdentified},
-	}}
+	// 阶段6 机械修复：旧文件行集归属字段已删除，集名改由作品集清单承载。
+	sess.Snapshot = &RecognitionSnapshot{
+		Works: []SnapStructWork{
+			singleImageWork("f:集/路灯_01.jpg", "集/路灯_01.jpg"),
+			singleImageWork("f:集/路灯_02.jpg", "集/路灯_02.jpg"),
+			singleImageWork("f:落单/z.jpg", "落单/z.jpg"),
+		},
+		Worksets: []SnapStructWorkset{{RuleID: "ws-seq", IdentityValue: "路灯", Name: "路灯",
+			MemberWorkKeys: []string{"f:集/路灯_01.jpg", "f:集/路灯_02.jpg"}}},
+		Files: []SnapFile{
+			{RelPath: "集/路灯_01.jpg", FileName: "路灯_01.jpg", DirRelKey: "集", State: snapStateIdentified},
+			{RelPath: "集/路灯_02.jpg", FileName: "路灯_02.jpg", DirRelKey: "集", State: snapStateIdentified},
+			{RelPath: "落单/z.jpg", FileName: "z.jpg", DirRelKey: "落单", State: snapStateIdentified},
+		},
+	}
 	works := []*SelectableWork{
 		{WorkID: "f:集/路灯_01.jpg", DirRelKey: "集", Files: []string{"集/路灯_01.jpg"},
-			SetKey: workSetKeyOfAttribution("路灯", "路灯"), Selectable: true},
+			SetKey: attrSetKey("ws-seq", "路灯"), Selectable: true},
 		{WorkID: "f:集/路灯_02.jpg", DirRelKey: "集", Files: []string{"集/路灯_02.jpg"},
-			SetKey: workSetKeyOfAttribution("路灯", "路灯"), Selectable: true},
+			SetKey: attrSetKey("ws-seq", "路灯"), Selectable: true},
 		{WorkID: "f:落单/z.jpg", DirRelKey: "落单", Files: []string{"落单/z.jpg"}, Selectable: true},
 	}
 	items := collectEmitted(t, h, root, sess, works, "集名快照")
@@ -257,7 +299,7 @@ func TestBuildAggregatedChildResponseCarriesSetName(t *testing.T) {
 			{entry: FileEntry{FullPath: lead, RelPath: "作品集/video.mp4", Hash: "h1"}, role: "videoMain"},
 			{entry: FileEntry{FullPath: sub, RelPath: "作品集/video.srt", Hash: "h2"}, role: "subtitle"},
 		},
-		workAttribution{SiteKey: identity.Local.Key}, nil, nil, "video", nil, "聚合集")
+		workAttribution{SiteKey: identity.Local.Key}, nil, nil, "video", nil, "聚合集", false)
 	if child == nil {
 		t.Fatal("聚合作品子行构造不应失败")
 	}
@@ -270,133 +312,9 @@ func TestBuildAggregatedChildResponseCarriesSetName(t *testing.T) {
 	}
 }
 
-// —— 消费面3：集序供序形态裁定 —— //
-
-// TestCollectWorkSetOrderUpdatesSetAttribution 产出四集序供序裁定：序列群键
-// 归集依据的条目照常供集内序（成员可能未在本文件复现集维度声明——按集名快照
-// 补位记录）；行捕获复合/所在目录条目的集名不供集内序（宿主创建序兜底，即便
-// 成员带群卡身份）；无群卡身份的序列群集成员不落记录；归属赋值（确认归集）声明
-// 照常供序（它写赋值不是元数据提取），提取元数据 collection 维度的遗留声明不再
-// 作集名来源。
-func TestCollectWorkSetOrderUpdatesSetAttribution(t *testing.T) {
-	rules := []RuleEntry{
-		{ID: "ws-seq", WorkSetAggregation: []WorkSetAggregationProduction{{Grouping: &GroupingBinding{
-			Mode: GroupingModeIdentity, Identity: []IdentityPart{{Capture: identityGroupKeyCapture}},
-		}}}},
-		{ID: "ws-cap", WorkSetAggregation: []WorkSetAggregationProduction{{Grouping: &GroupingBinding{
-			Mode: GroupingModeIdentity, Identity: []IdentityPart{{Capture: "甲"}, {Capture: "乙"}},
-		}}}},
-		{ID: "ws-dir", WorkSetAggregation: []WorkSetAggregationProduction{{Grouping: &GroupingBinding{
-			Mode: GroupingModeDirectory,
-		}}}},
-	}
-	snap := &RecognitionSnapshot{}
-	addFile := func(f SnapFile) { snap.Files = append(snap.Files, f) }
-	// 序列群集成员：无终选集维度声明，靠集名快照补位；群卡序号 2。
-	addFile(SnapFile{RelPath: "混合/序列_02.jpg", DirRelKey: "混合",
-		SetGroupKey: "序列", SetName: "集甲", SetRuleID: "ws-seq"})
-	// 目录集成员：有群卡身份与集维度声明，但归集依据=所在目录 → 不供序。
-	addFile(SnapFile{RelPath: "混合/目录_01.jpg", DirRelKey: "混合",
-		SetGroupKey: "混合", SetName: "集乙", SetRuleID: "ws-dir",
-		Final: []SnapDecl{{Dimension: string(DimCollection), Value: "集乙"}}})
-	// 行捕获复合集成员：有群卡身份与集维度声明 → 不供序。
-	addFile(SnapFile{RelPath: "混合/捕获_03.jpg", DirRelKey: "混合",
-		SetGroupKey: "甲\x00乙", SetName: "集丙", SetRuleID: "ws-cap",
-		Final: []SnapDecl{{Dimension: string(DimCollection), Value: "集丙"}}})
-	// 归属赋值（确认归集）集成员：赋值来源的集维度声明照常供序。
-	addFile(SnapFile{RelPath: "混合/既有_04.jpg", DirRelKey: "混合",
-		Final: []SnapDecl{{Dimension: string(DimCollection), Value: "集丁", Source: string(SourceAssignment)}}})
-	// 序列群集但无群卡身份：无集内序不落记录。
-	addFile(SnapFile{RelPath: "混合/无群_05.jpg", DirRelKey: "混合",
-		SetGroupKey: "序列", SetName: "集甲", SetRuleID: "ws-seq"})
-	snap.Groups = append(snap.Groups, SnapGroup{DirRelKey: "混合", Key: "序列", Size: 2, RuleID: "ws-seq",
-		Members: []SnapGroupMember{
-			{RelPath: "混合/序列_02.jpg", Seq: 2, SeqText: "02"},
-		}})
-	// 非序列群集成员的群卡身份（各自成组，证明供序裁定只看归集依据形态）。
-	snap.Groups = append(snap.Groups,
-		SnapGroup{DirRelKey: "混合", Key: "目录群", Members: []SnapGroupMember{
-			{RelPath: "混合/目录_01.jpg", Seq: 1, SeqText: "01"},
-		}},
-		SnapGroup{DirRelKey: "混合", Key: "捕获群", Members: []SnapGroupMember{
-			{RelPath: "混合/捕获_03.jpg", Seq: 3, SeqText: "03"},
-		}},
-		SnapGroup{DirRelKey: "混合", Key: "既有群", Members: []SnapGroupMember{
-			{RelPath: "混合/既有_04.jpg", Seq: 4, SeqText: "04"},
-		}},
-	)
-
-	items := []batchFileItem{
-		{af: attributedFile{entry: FileEntry{FullPath: "root/混合/序列_02.jpg", RelPath: "混合/序列_02.jpg", Hash: "h-seq"}, attr: workAttribution{SiteKey: identity.Local.Key}}},
-		{af: attributedFile{entry: FileEntry{FullPath: "root/混合/目录_01.jpg", RelPath: "混合/目录_01.jpg", Hash: "h-dir"}, attr: workAttribution{SiteKey: identity.Local.Key}}},
-		{af: attributedFile{entry: FileEntry{FullPath: "root/混合/捕获_03.jpg", RelPath: "混合/捕获_03.jpg", Hash: "h-cap"}, attr: workAttribution{SiteKey: identity.Local.Key}}},
-		{af: attributedFile{entry: FileEntry{FullPath: "root/混合/既有_04.jpg", RelPath: "混合/既有_04.jpg", Hash: "h-legacy"}, attr: workAttribution{SiteKey: identity.Local.Key}}},
-		{af: attributedFile{entry: FileEntry{FullPath: "root/混合/无群_05.jpg", RelPath: "混合/无群_05.jpg", Hash: "h-noSeq"}, attr: workAttribution{SiteKey: identity.Local.Key}}},
-	}
-	updates := collectWorkSetOrderUpdates(snap, items, rules)
-
-	if len(updates) != 2 {
-		t.Fatalf("应恰两个集键（序列群集=集甲、归属赋值集=集丁），实得 %v", updates)
-	}
-	if got := updates[workSetBizKey("集甲")]; len(got) != 1 || got[0].SiteWorkId != "h-seq" || got[0].Seq != 2 {
-		t.Fatalf("序列群键集成员应按集名快照补位供序（无终选声明亦可），实得 %+v", got)
-	}
-	if got := updates[workSetBizKey("集丁")]; len(got) != 1 || got[0].SiteWorkId != "h-legacy" || got[0].Seq != 4 {
-		t.Fatalf("归属赋值（确认归集）集名应照常供序，实得 %+v", got)
-	}
-	for _, name := range []string{"集乙", "集丙"} {
-		if got, ok := updates[workSetBizKey(name)]; ok {
-			t.Fatalf("行捕获复合/所在目录集不应供集内序（%s），实得 %+v", name, got)
-		}
-	}
-}
-
-// TestCollectWorkSetOrderPerEntrySeqAttribution 供序裁定按条目收口：同规则多条目
-// 时按快照的 SetEntryIndex 取该条目自己的分组绑定——序列群键条目供集内序，同一
-// 规则的行捕获复合/所在目录条目不供序（阶段1 的「首条目占位」退役：不再以规则
-// 首条目代表全规则）。
-func TestCollectWorkSetOrderPerEntrySeqAttribution(t *testing.T) {
-	rules := []RuleEntry{
-		// 首条目=序列群键、次条目=所在目录：条目序 1 的成员不得因首条目是序列群键而供序。
-		{ID: "ws-multi-dir", WorkSetAggregation: []WorkSetAggregationProduction{
-			{Grouping: &GroupingBinding{Mode: GroupingModeIdentity, Identity: []IdentityPart{{Capture: identityGroupKeyCapture}}}},
-			{Grouping: &GroupingBinding{Mode: GroupingModeDirectory}},
-		}},
-		// 首条目=所在目录、次条目=序列群键：条目序 1 的成员照常供序。
-		{ID: "ws-multi-seq", WorkSetAggregation: []WorkSetAggregationProduction{
-			{Grouping: &GroupingBinding{Mode: GroupingModeDirectory}},
-			{Grouping: &GroupingBinding{Mode: GroupingModeIdentity, Identity: []IdentityPart{{Capture: identityGroupKeyCapture}}}},
-		}},
-	}
-	snap := &RecognitionSnapshot{Files: []SnapFile{
-		{RelPath: "混合/目录条目_01.jpg", DirRelKey: "混合",
-			SetGroupKey: "混合", SetName: "集甲", SetRuleID: "ws-multi-dir", SetEntryIndex: 1},
-		{RelPath: "混合/序列条目_02.jpg", DirRelKey: "混合",
-			SetGroupKey: "序列", SetName: "集乙", SetRuleID: "ws-multi-seq", SetEntryIndex: 1},
-	}}
-	snap.Groups = append(snap.Groups,
-		SnapGroup{DirRelKey: "混合", Key: "混合", Members: []SnapGroupMember{
-			{RelPath: "混合/目录条目_01.jpg", Seq: 1, SeqText: "01"},
-		}},
-		SnapGroup{DirRelKey: "混合", Key: "序列", Members: []SnapGroupMember{
-			{RelPath: "混合/序列条目_02.jpg", Seq: 2, SeqText: "02"},
-		}},
-	)
-	items := []batchFileItem{
-		{af: attributedFile{entry: FileEntry{FullPath: "root/混合/目录条目_01.jpg", RelPath: "混合/目录条目_01.jpg", Hash: "h-dir"}, attr: workAttribution{SiteKey: identity.Local.Key}}},
-		{af: attributedFile{entry: FileEntry{FullPath: "root/混合/序列条目_02.jpg", RelPath: "混合/序列条目_02.jpg", Hash: "h-seq"}, attr: workAttribution{SiteKey: identity.Local.Key}}},
-	}
-	updates := collectWorkSetOrderUpdates(snap, items, rules)
-	if len(updates) != 1 {
-		t.Fatalf("应恰一个集键（序列群键条目=集乙），实得 %v", updates)
-	}
-	if got := updates[workSetBizKey("集乙")]; len(got) != 1 || got[0].SiteWorkId != "h-seq" || got[0].Seq != 2 {
-		t.Fatalf("序列群键条目（条目序 1）应按条目自己的分组绑定供序，实得 %+v", got)
-	}
-	if got, ok := updates[workSetBizKey("集甲")]; ok {
-		t.Fatalf("所在目录条目不应因同规则首条目是序列群键而供序，实得 %+v", got)
-	}
-}
+// —— 消费面3：集序供序（旧「按条目分组绑定形态裁定供序」两测已随条目模型退役
+// 删除——阶段6：作品集清单统一供序，有效残留〔集名快照补位/归属赋值供序/无群
+// 卡身份不落记录〕由 workset_order_test.go 的守卫测试承载）—— //
 
 // —— 消费面4：疑似作品集页目录卡与归集成员从分组层来 —— //
 
@@ -459,72 +377,11 @@ func TestWorkSetCandidateActionsDirGroupMembers(t *testing.T) {
 	}
 }
 
-// —— 风险4：增量轮集归属复原（跳过目录整组复用旧文件记录） —— //
+// —— 风险4（增量轮集归属复原）：旧「文件行集归属三字段随记录复用保留」锚已随
+// 文件行字段退役删除——阶段6 的新模型对应物见 recognition_test.go 的
+// TestStructureIncrementalMergeCarriedWorks（mtime 轮跳过目录的作品整条并入 +
+// 作品集对位补成员）。
 
-// TestIncrementalReuseKeepsSetAttribution 增量轮集归属复原锚：目录级跳过复用
-// 按「整条旧 SnapFile 记录」拷贝（跳过目录整组复原机制），集归属三字段为记录
-// 内字段，天然随复用保留——跳过目录不因未重求值丢失集归属；重求值目录的集
-// 归属由本轮汇流段重算（另见工作集聚合测试）。
-func TestIncrementalReuseKeepsSetAttribution(t *testing.T) {
-	root := t.TempDir()
-	prev := &RecognitionSnapshot{
-		RootPath: root,
-		Dirs: []SnapDir{
-			{RelKey: "", Name: "库", Depth: 0},
-			{RelKey: "甲", Name: "甲", Depth: 1, FileCount: 1},
-		},
-		Files: []SnapFile{
-			{RelPath: "甲/a.jpg", FileName: "a.jpg", DirRelKey: "甲", State: snapStateIdentified,
-				SetGroupKey: "序列", SetName: "集甲", SetRuleID: "ws-seq",
-				Final: []SnapDecl{{Dimension: string(DimCollection), Value: "集甲"}}},
-		},
-	}
-	enumRes := enumerateResultOfSnapshot(prev)
-	enumRes.SkippedDirKeys = []string{"甲"}
-	snap := aggregatePanorama(aggregateInput{
-		root:        root,
-		enumRes:     enumRes,
-		prev:        prev,
-		prevSkipped: map[string]bool{"甲": true},
-	})
-	if len(snap.Files) != 1 {
-		t.Fatalf("跳过目录复用应保留唯一文件记录，实得 %d: %+v", len(snap.Files), snap.Files)
-	}
-	f := snap.Files[0]
-	if f.SetGroupKey != "序列" || f.SetName != "集甲" || f.SetRuleID != "ws-seq" {
-		t.Fatalf("跳过目录复用应保留集归属三字段（增量轮集归属复原）: %+v", f)
-	}
-	if len(f.Final) == 0 || f.Final[0].Dimension != string(DimCollection) {
-		t.Fatalf("跳过目录复用应保留既有终选声明: %+v", f.Final)
-	}
-	if snap.Stats.SkippedDirs != 1 {
-		t.Fatalf("跳过目录计数应为 1，实得 %d", snap.Stats.SkippedDirs)
-	}
-}
-
-// —— 消费面5：「隐藏已识别」数据位（后端投影断言；前端派生口径见 ParseView） —— //
-
-// TestSnapshotSetNameProjection 快照投影保留集归属字段：产出四集名随 panorama
-// files 分节（panoramaViewOf/projectWorkMergedFile）出线，前端「隐藏已识别」
-// 可据文件的集名数据位判定成员已带集维度结论（不依赖本文件终选声明）。
-func TestSnapshotSetNameProjection(t *testing.T) {
-	snap := &RecognitionSnapshot{RootPath: "G:/库", Files: []SnapFile{
-		{RelPath: "集/a.jpg", FileName: "a.jpg", DirRelKey: "集", State: snapStateIdentified,
-			SetGroupKey: "集", SetName: "集名", SetRuleID: "ws"},
-		{RelPath: "集/b.jpg", FileName: "b.jpg", DirRelKey: "集", State: snapStateIdentified},
-	}}
-	view := panoramaViewOf(snap)
-	if len(view.Files) != 2 {
-		t.Fatalf("投影文件数不符: %+v", view.Files)
-	}
-	if view.Files[0].SetName != "集名" || view.Files[0].SetGroupKey != "集" || view.Files[0].SetRuleID != "ws" {
-		t.Fatalf("panorama files 分节应保留集归属三字段: %+v", view.Files[0])
-	}
-	if view.Files[1].SetName != "" {
-		t.Fatalf("无集归属文件不应携带集名: %+v", view.Files[1])
-	}
-	// overview 投影不携带文件明细（既有分页契约），集归属随 files 分节出线。
-	if overview := panoramaOverviewViewOf(snap); overview.Files != nil {
-		t.Fatalf("overview 投影不应携带文件明细: %+v", overview.Files)
-	}
-}
+// —— 消费面5：「隐藏已识别」数据位：旧「panorama files 分节保留文件行集归属
+// 字段」锚已随文件行字段退役删除（阶段6：集归属以作品清单/作品集清单为唯一来
+// 源，解析视图改读清单）—— //

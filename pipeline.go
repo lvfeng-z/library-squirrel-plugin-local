@@ -44,31 +44,11 @@ type FileDecision struct {
 	// ScanNotes 为贪婪识别动作的歧义记录（作者/作品集扫描出多个互异库内值，
 	// 宁缺勿错不产出声明时记此），供上层观察呈现。
 	ScanNotes []ScanNote
-	// AggWorkKey 为聚合段落定的聚合作品键（"f:"+主导文件相对路径；空=无聚合，
-	// 独立作品）；AggTrackRole 为本文件的轨道角色（空=无聚合）；AggWorkType 为
-	// 选中规则声明的作品类型（聚合定义的作品类型，创建链子行 ResourceType 的
-	// 声明值来源）。三字段由汇流后的聚合段写入（见 runAggregationStage）——
-	// 逐文件求值循环不产出。AggCompanion 为说明成员标记（聚合段产的绑定行
-	// 成员或扇出归属段产的元数据源文件——归进作品/挂靠作品、无轨、不导入、
-	// 不独立成件）；AggFanoutWorkKeys 为内容扇出键集（本文件的内容声明按
-	// 分组扇出到达的全部作品键——内容声明只按此键集流动；空=无扇出）。
-	AggWorkKey   string
-	AggTrackRole string
-	AggWorkType  string
-	AggCompanion bool
-	// AggFanoutWorkKeys 内容扇出键集：扇出归属段落定（与聚合归属同相挂汇流
-	// 后），组内目标文件推出的全部作品键（已被聚合收编=其聚合作品键、未
-	// 收编=自身路径键）；组内无落点（孤文件回退）与未参与扇出的文件零值。
-	AggFanoutWorkKeys []string
-	// SetGroupKey / SetName / SetRuleID / SetEntryIndex 为集归属（产出四
-	//「作品集聚合」汇流后求值结论）：组键+集名+产出规则 ID+产出条目序
-	//（规则内声明序，0 起；同文件多条目按此序先到先得），三字段同空=不入集。
-	// 消费面按「SetGroupKey+SetName」识别集、按 SetRuleID+SetEntryIndex
-	// 追溯产出条目（字段语义与 FileConclusion 同名四字段一致）。
-	SetGroupKey   string
-	SetName       string
-	SetRuleID     string
-	SetEntryIndex int
+	// StructNote 为结构匹配的文件行注记（结构匹配段落定，与输入清单同位）：
+	// 属哪几件作品、轨名、未成件原因、是否在导入范围——识别结果的展示用派生
+	// 信息单一来源（方案「识别结果与识别快照」：作品清单与作品集清单为唯一
+	// 来源，旧的文件行归属字段已删除、不保留双写）。
+	StructNote structureFileNote
 }
 
 // ScanNote 为一条贪婪识别歧义记录。
@@ -108,9 +88,9 @@ func ancestorChildDirCounts(dirNames []string, childDirsByParent map[string]map[
 	return counts
 }
 
-// RunPipeline 对一批扫描条目执行解析内核流水线（无类型规约形态：聚合段按
-// 类型索引缺席处理，聚合规则跳过）。求值阶段构成见 RunPipelineWithTypes。
-func RunPipeline(files []ScanFile, rules []RuleEntry, lib *LibraryIndex) []FileDecision {
+// RunPipeline 对一批扫描条目执行解析内核流水线（无类型规约形态：结构匹配按
+// 类型索引缺席处理，作品规则按类型悬空跳过）。求值阶段构成见 RunPipelineWithTypes。
+func RunPipeline(files []ScanFile, rules []RuleEntry, lib *LibraryIndex) ([]FileDecision, *structureMatchResult) {
 	return RunPipelineWithTypes(files, rules, lib, nil)
 }
 
@@ -127,16 +107,17 @@ func RunPipeline(files []ScanFile, rules []RuleEntry, lib *LibraryIndex) []FileD
 //     归属产出规则）；
 //  4. 每文件一份 ParseContext，基础字段 DirNames/Depth 按文件预先填入；
 //     分组段写入的群组分析保留在同一 ctx 内，供 FromGroupPrefix 提取消费；
-//  5. 聚合段：汇流后的独立通道（与分组段同相位、居其后——群归属与元数据
-//     结论已定，聚合只消费既有结论不改写），对聚合规则做标识等值并组并把
-//     聚合归属落回各文件结论（见 runAggregationStage）。
+//  5. 结构匹配段：汇流后的独立通道（与分组段同相位、居其后——群归属与元数据
+//     结论已定，本段只消费既有结论不改写），以本轮求值清单执行结构匹配
+//     （matchStructures）：文件行注记按位落回各条结论，作品清单/作品集清单随
+//     第二返回值交付（见 runStructureStage）。
 //
 // 求值自下而上、逐文件进行（反向于「先命中目录或序列实体、再覆盖其下所有文件」
 // 的常规心智）：不存在实体级命中；每个文件各自构造 MatchInput（文件名、祖先目录
 // 链、同目录兄弟），各规则对该文件独立求值，结论回填该文件。目录目标的「整个
 // 子树」与序列目标的「成套」，都是逐文件结论在呈现层的汇出形态。
-func RunPipelineWithTypes(files []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex) []FileDecision {
-	surface := newAggEvalSurface(files, files)
+func RunPipelineWithTypes(files []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex) ([]FileDecision, *structureMatchResult) {
+	surface := newEvalSurface(files, files)
 	siblingsByDir := surface.siblingsByDir
 	childDirsByParent := surface.childDirsByParent
 	decisions := make([]FileDecision, 0, len(files))
@@ -157,49 +138,65 @@ func RunPipelineWithTypes(files []ScanFile, rules []RuleEntry, lib *LibraryIndex
 		runExtractionStage(&decision, rules, in, lib, ctx)
 		decisions = append(decisions, decision)
 	}
-	runAggregationStage(decisions, surface, rules, lib, types)
-	return decisions
+	res := runStructureStage(decisions, files, rules, lib, types)
+	return decisions, res
 }
 
-// runAggregationStage 聚合段：汇流后的独立通道（与分组段同相位、居其后）——
-// 群归属与元数据结论在分组段/提取段已定，本段只消费既有结论不改写：对求值面
-// 执行聚合规则的标识等值并组（算法见 aggregateGrouping），把聚合归属（作品键
-// +轨道角色）落回与文件对位序的各条结论。其后接作品集聚合段（产出四）：聚合
-// 归属先到先得，本段只对剩余命中文件按组键归集并落集归属（见 workSetAggregation）。
-// decisions 与 surface.files 按下标对齐（调用方保证同一清单）。
-func runAggregationStage(decisions []FileDecision, surface *aggEvalSurface, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex) {
-	assigns := aggregateGrouping(surface, rules, lib, types, nil)
+// runStructureStage 结构匹配段（汇流后的独立通道，替换旧聚合段/扇出归属段/
+// 作品集聚合段）：群归属与元数据结论在分组段/提取段已定，本段只消费既有结论
+// 不改写——以本轮求值清单执行结构匹配（matchStructures，声明3 的流水线入口
+// 调用位置；库级成套归属索引由流水线结论的分组归属反查），文件行注记按位落回
+// 与输入同序的各条结论，作品清单/作品集清单随返回值交付；随后执行结构规则的
+// 提取求值一步（决策22·技术要点十第 1/4 条——结构匹配之后、内容声明合成之前
+// 的独立一步），成员文件的提取声明按位追加进各条结论的原始声明（流水线只产
+// 原始声明、无合成相位，合成由上层消费面承担）。
+func runStructureStage(decisions []FileDecision, files []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex) *structureMatchResult {
+	res := matchStructures(files, files, rules, lib, types, libraryGroupKeysOfDecisions(decisions))
+	appendStructureExtractionDecisions(decisions, files, res, rules)
 	for i := range decisions {
-		if i >= len(assigns) {
+		if i >= len(res.Files) {
 			break
 		}
-		decisions[i].AggWorkKey = assigns[i].WorkKey
-		decisions[i].AggTrackRole = assigns[i].TrackRole
-		decisions[i].AggWorkType = assigns[i].WorkType
-		decisions[i].AggCompanion = assigns[i].Companion
-		decisions[i].AggFanoutWorkKeys = assigns[i].FanoutWorkKeys
+		decisions[i].StructNote = res.Files[i]
 	}
-	// 作品集聚合段（产出四）：居聚合段之后——既有聚合归属优先（已被聚合收编
-	// 或说明成员标记的文件不入集），本段只对剩余命中文件按各条目的归集依据求
-	// 组键、取该条目的集名来源（NameExtraction 捕获值）并落集归属（组键+集名+
-	// 规则ID+条目序）。
-	setAssigns := workSetAggregation(surface, rules, lib,
-		libraryGroupKeysOfDecisions(decisions),
-		workSetTakenOfDecisions(decisions), nil)
+	return res
+}
+
+// appendStructureExtractionDecisions 提取求值一步的流水线接线（决策22）：对
+// 结构匹配登记面里的成员文件按卡取值产声明，按位追加进各条结论的原始声明
+// （decision.Declarations 尾部，产出序=规则档案序×动作序）。无提取产出的轮次
+// 零工作。
+func appendStructureExtractionDecisions(decisions []FileDecision, files []ScanFile, res *structureMatchResult, rules []RuleEntry) {
+	byRel := structureExtractionDeclarations(res, files, rules)
+	if len(byRel) == 0 {
+		return
+	}
 	for i := range decisions {
-		if i >= len(setAssigns) {
-			break
+		decls := byRel[decisions[i].RelPath]
+		if len(decls) == 0 {
+			continue
 		}
-		decisions[i].SetGroupKey = setAssigns[i].GroupKey
-		decisions[i].SetName = setAssigns[i].SetName
-		decisions[i].SetRuleID = setAssigns[i].RuleID
-		decisions[i].SetEntryIndex = setAssigns[i].EntryIndex
+		decisions[i].Declarations = append(decisions[i].Declarations, decls...)
 	}
 }
 
-// metadataRules 过滤出元数据类别的规则序列（保持原序）：聚合规则不表达目录层
-// 含义（其条件行的成员判定属聚合段），目录含义回放等「逐规则求值产出含义」
-// 的消费面先经本过滤再进入。
+// libraryGroupKeysOfDecisions 库级序列群键反查索引（流水线结论形态；自原
+// workset_aggregation.go 迁入）：由分组段群归属按成员路径反查群卡键，作为
+// matchStructures 的 groupKeys 入参（作品集标识的序列群键保留名库级兜底）。
+func libraryGroupKeysOfDecisions(decisions []FileDecision) libraryGroupKeyIndex {
+	idx := make(libraryGroupKeyIndex)
+	for i := range decisions {
+		if g := decisions[i].Group; g != nil {
+			idx.put(decisions[i].RelPath, g.Key)
+		}
+	}
+	return idx
+}
+
+// metadataRules 过滤出元数据类别的规则序列（保持原序）：聚合类别已随结构性
+// 匹配独立成层退役（多文件结构性匹配独立成层方案·阶段4，档案载入即拒收退役
+// 条目），本过滤保留为防御（兜住内存态遗留类别条目）；目录含义回放等「逐规则
+// 求值产出含义」的消费面先经本过滤再进入。
 func metadataRules(rules []RuleEntry) []RuleEntry {
 	out := make([]RuleEntry, 0, len(rules))
 	for _, rule := range rules {
@@ -977,61 +974,56 @@ func pickHighTrust(final []MetadataDeclaration, pending []PendingItem, dim Metad
 
 // —— 伴随说明内容的两相提取（内容绑定 → 命中集登记 → 汇流后整段取值产声明）——
 
-// contentBindingPlan 单条聚合规则内容绑定的求值预案：各绑定行编译为独立求值
-// 的行包装模式（与聚合段条件行同一编译口径，行号=先序展平，括号子组内层行
-// 照常按行寻址）。
+// contentBindingPlan 单条说明规则说明项内容绑定的求值预案（多文件结构性匹配
+// 独立成层方案·阶段5：内容去向住说明项 structure.notes[].content；决策25 起
+// 说明项整体迁入说明规则——内容绑定的唯一来源=说明规则，作品规则不再有
+// notes）：各说明项的匹配模式行编译为独立求值的行包装模式（与结构匹配段的
+// 说明项同一编译口径，整条求值、行级命中按行寻址）。
 type contentBindingPlan struct {
 	// rule 为源规则（引用传入规则序列的条目）。
 	rule *RuleEntry
-	// bindings 为绑定的先序副本（rows 与之同长对位）。
-	bindings []ContentBinding
-	// rows 为各绑定行的编译产物（下标与 bindings 对位）。
+	// notes 为各说明项的预案（rows 与各说明项对位；编译失败的说明项为 nil
+	// ——宁缺勿错，与结构匹配段同款防御）。
 	rows []Pattern
+	// dims 为各说明项的内容去向（与 rows 对位）。
+	dims [][]MetadataDimension
 }
 
-// contentBindingPlans 过滤携带内容绑定（「元数据文件」产出，住规则级落档位）
-// 的启用规则并编译绑定行——聚合规则（并用）与映射单用规则同源供给。行号
-// 越界或行编译失败按宁缺勿错整条跳过——与聚合段 buildAggregationPlans 同款
-// 防御（载入校验已拦的形态在此双保险；括号子组/行级非行照常编译——决策10
-// 放开行结构限制，行级命中照常按行）。无绑定时返回空（现状行为零变化）。
+// contentBindingPlans 过滤携带内容绑定（说明项的内容去向，structure.notes——
+// 决策25 起只有说明规则携带）的启用规则并编译其匹配模式行。行编译失败按宁缺
+// 勿错整条说明项跳过——与结构匹配段同款防御（载入校验已拦的形态在此双保险；
+// 括号子组/行级非行照常编译——决策10 放开行结构限制，行级命中照常按行）。无
+// 内容绑定时返回空（现状行为零变化）。
 func contentBindingPlans(rules []RuleEntry) []*contentBindingPlan {
 	var plans []*contentBindingPlan
 	for i := range rules {
 		rule := &rules[i]
-		if !rule.Enabled || rule.MetadataFile == nil ||
-			len(rule.MetadataFile.ContentBindings) == 0 ||
-			len(rule.Conditions) == 0 {
+		if !rule.Enabled || rule.Structure == nil || len(rule.Structure.Notes) == 0 {
 			continue
 		}
-		leaves := condxLeafRowsOf(rule.Conditions)
-		byNo := make(map[int]*CondxRow, len(leaves))
-		for _, leaf := range leaves {
-			byNo[leaf.no] = leaf.row
-		}
-		bindings := rule.MetadataFile.ContentBindings
-		rows := make([]Pattern, len(bindings))
-		valid := true
-		for j := range bindings {
-			rowNo := bindings[j].Row
-			leaf, ok := byNo[rowNo]
-			if !ok {
-				valid = false
-				break
+		plan := &contentBindingPlan{rule: rule}
+		hasBinding := false
+		for n := range rule.Structure.Notes {
+			note := &rule.Structure.Notes[n]
+			if len(note.Rows) == 0 || len(note.Content) == 0 {
+				plan.rows = append(plan.rows, nil)
+				plan.dims = append(plan.dims, nil)
+				continue
 			}
-			p, err := compileCondx(leaf.Condition, rowNo)
+			p, err := CompileRuleConditions(note.Rows)
 			if err != nil {
-				valid = false
-				break
+				plan.rows = append(plan.rows, nil)
+				plan.dims = append(plan.dims, nil)
+				continue
 			}
-			if leaf.Negated {
-				p = Not{Inner: p}
-			}
-			rows[j] = p
+			plan.rows = append(plan.rows, p)
+			plan.dims = append(plan.dims, append([]MetadataDimension(nil), note.Content...))
+			hasBinding = true
 		}
-		if !valid {
+		if !hasBinding {
 			continue
 		}
-		plans = append(plans, &contentBindingPlan{rule: rule, bindings: bindings, rows: rows})
+		plans = append(plans, plan)
 	}
 	return plans
 }
@@ -1079,23 +1071,29 @@ func (p *contentBindingPlan) anyRowHit(in *MatchInput) bool {
 }
 
 // contentDeclarationsOf 按该预案的内容绑定对单文件产声明（第二相整段取值）：
-// 绑定行命中即把注入的内容片段整段声明到绑定维度，来源=内容、截断事实随声明
-// 标注、归属产出规则 ID。内容为空（未采集/拒读）时调用方已先行跳过，此处不
-// 再判空；行未命中零产出。
+// 说明项匹配模式行命中即把注入的内容片段整段声明到该说明项的内容去向各维度
+// （一行内容可整段同时映射多个维度），来源=内容、截断事实随声明标注、归属
+// 产出规则 ID。内容为空（未采集/拒读）时调用方已先行跳过，此处不
+// 再判空；说明项未命中零产出。
 func (p *contentBindingPlan) contentDeclarationsOf(in *MatchInput) []MetadataDeclaration {
 	var out []MetadataDeclaration
-	for j := range p.rows {
-		ctx := &ParseContext{DirNames: in.DirNames, Depth: len(in.DirNames)}
-		if !p.rows[j].Evaluate(in, nil, ctx) {
+	for n := range p.rows {
+		if p.rows[n] == nil {
 			continue
 		}
-		out = append(out, MetadataDeclaration{
-			Dimension: p.bindings[j].Dimension,
-			Value:     in.CompanionText,
-			Source:    SourceContent,
-			Truncated: in.CompanionTruncated,
-			RuleID:    p.rule.ID,
-		})
+		ctx := &ParseContext{DirNames: in.DirNames, Depth: len(in.DirNames)}
+		if !p.rows[n].Evaluate(in, nil, ctx) {
+			continue
+		}
+		for _, dim := range p.dims[n] {
+			out = append(out, MetadataDeclaration{
+				Dimension: dim,
+				Value:     in.CompanionText,
+				Source:    SourceContent,
+				Truncated: in.CompanionTruncated,
+				RuleID:    p.rule.ID,
+			})
+		}
 	}
 	return out
 }

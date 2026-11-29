@@ -50,33 +50,6 @@ func buildOrderSnapshot(dir, group string, files []orderTestFile) *RecognitionSn
 	return snap
 }
 
-// orderSeqEntryRule 构造一条以序列群键为归集依据的产出四规则（集序端到端用例的
-// 条目集名来源）：单条序列行 `{集名}_{序号}`（图片成员）——分组绑定与集名来源
-// 都取自这一行（分组绑定=序列群键保留名，须选自序列目标行；集名=该行的集名
-// 捕获）。规则可经档案载入校验。
-func orderSeqEntryRule(id string) RuleEntry {
-	return RuleEntry{
-		ID:          id,
-		Description: "测试：集序条目集名来源",
-		Source:      RuleSourceManual,
-		Enabled:     true,
-		Conditions: []CondxRow{{
-			Condition: &Condx{
-				Target: CondxTargetSeq,
-				Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{集名}_{序号}"},
-				Attach: []CondxAttach{{Kind: CondxAttachSeqMemberType, Types: []string{"image"}}},
-			},
-		}},
-		WorkSetAggregation: []WorkSetAggregationProduction{{
-			Grouping: &GroupingBinding{
-				Mode:     GroupingModeIdentity,
-				Identity: []IdentityPart{{Row: 1, Capture: identityGroupKeyCapture}},
-			},
-			NameExtraction: &NameExtraction{Row: 1, Capture: condxVocab["集名"]},
-		}},
-	}
-}
-
 // orderRulesProfileKV 把规则序列化为档案 JSON 的 KV 桩（作品拉取器经上下文解析
 // 流水线规则时载入；规则经生产载入校验管线）。
 func orderRulesProfileKV(t *testing.T, rules ...RuleEntry) map[string]string {
@@ -319,10 +292,6 @@ func TestQueryWorkSetOrderAbsentRecordEmptyAnswer(t *testing.T) {
 // 声明照常供序——它写的是赋值，不是元数据提取；⑤无群卡身份（无集内序）的成员
 // 不落记录。
 func TestCollectWorkSetOrderUpdatesSourcesAndGuards(t *testing.T) {
-	rules := []RuleEntry{{ID: "ws-seq", WorkSetAggregation: []WorkSetAggregationProduction{{
-		Grouping:       &GroupingBinding{Mode: GroupingModeIdentity, Identity: []IdentityPart{{Capture: identityGroupKeyCapture}}},
-		NameExtraction: &NameExtraction{Row: 1, Capture: "setname"},
-	}}}}
 	snap := &RecognitionSnapshot{}
 	// ① 遗留 collection 提取声明（来源=文件名）+ 群卡序号：退役后不作集名来源。
 	retiredRel := "混合/旧集_01.jpg"
@@ -336,17 +305,20 @@ func TestCollectWorkSetOrderUpdatesSourcesAndGuards(t *testing.T) {
 		RelPath: assignedRel, FileName: "赋值_02.jpg", DirRelKey: "混合",
 		Final: []SnapDecl{{Dimension: string(DimCollection), Value: "确认集", Source: string(SourceAssignment)}},
 	})
-	// ③ 产出四序列群键条目成员：集名快照在场（快照无集维度声明）、群卡序号 3。
+	// ③ 作品集清单的集名快照（结构匹配产物）在场（快照无集维度声明）、群卡序号 3。
+	// 阶段6 机械修复：旧文件行集归属字段已删除，集归属改由作品集清单承载。
 	seqRel := "混合/序列_03.jpg"
 	snap.Files = append(snap.Files, SnapFile{
 		RelPath: seqRel, FileName: "序列_03.jpg", DirRelKey: "混合",
-		SetGroupKey: "序列", SetName: "集甲", SetRuleID: "ws-seq",
 	})
 	// ⑤ 落单成员：集名快照在场但不在任何群卡、文件行无群组键（无集内序）。
 	loneRel := "混合/落单.jpg"
 	snap.Files = append(snap.Files, SnapFile{
 		RelPath: loneRel, FileName: "落单.jpg", DirRelKey: "混合",
-		SetGroupKey: "序列", SetName: "集甲", SetRuleID: "ws-seq",
+	})
+	snap.Worksets = append(snap.Worksets, SnapStructWorkset{
+		RuleID: "ws-seq", IdentityValue: "序列", Name: "集甲",
+		MemberWorkKeys: []string{workKeyPrefixFile + seqRel, workKeyPrefixFile + loneRel},
 	})
 	snap.Groups = append(snap.Groups, SnapGroup{DirRelKey: "混合", Key: "序列", Members: []SnapGroupMember{
 		{RelPath: retiredRel, Seq: 1, SeqText: "1"},
@@ -375,7 +347,7 @@ func TestCollectWorkSetOrderUpdatesSourcesAndGuards(t *testing.T) {
 		}, metadata: metadata},
 	}
 
-	updates := collectWorkSetOrderUpdates(snap, items, rules)
+	updates := collectWorkSetOrderUpdates(snap, items)
 	if len(updates) != 2 {
 		t.Fatalf("应恰两个集键（确认集=归属赋值、集甲=产出四集名快照），实际 %v", updates)
 	}

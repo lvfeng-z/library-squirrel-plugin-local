@@ -445,9 +445,29 @@ func (c *adminAggTypesCtx) ListResourceTypes() (*sdkdto.ListResourceTypesRespons
 	return &sdkdto.ListResourceTypesResponse{Items: c.types}, nil
 }
 
-// adminAggregateRuleJSON 构造一条聚合规则条目的 JSON（轨行 {作品}.mp4 /
-// {作品}.{任意}.srt，行间「或（任一命中）」——各行扩展名互斥 + 标识 {作品} +
-// 分轨 video），workType 可指定悬空类型。
+// adminWorkRuleJSON 构造一条作品规则条目的手写 JSON（与编辑弹窗「高级（JSON）」
+// 模式手写产物同构）：视频轨 videoMain 一行 + 字幕轨 subtitle 一行（轨行 {作品}
+// 模板 + 扩展名谓词，轨行作业名模板不含扩展名——扩展名由谓词承载），各轨自带
+// 标识=占位词 {作品}（决策17：标识挪到每个资源轨上），workType 可指定悬空类型。
+func adminWorkRuleJSON(id, workType string) []byte {
+	return []byte(`{
+		"id": "` + id + `", "description": "视频+字幕组成作品（手写）", "source": "manual", "enabled": true,
+		"category": "work",
+		"structure": {
+			"workType": "` + workType + `",
+			"tracks": [
+				{"role": "videoMain", "rows": [{"condition": {"target": "file", "format": {"mode": "template", "tpl": "{作品}"}, "attach": [{"kind": "fileExt", "value": ".mp4"}]}}], "identity": [{"capture": "work"}]},
+				{"role": "subtitle", "rows": [{"condition": {"target": "file", "format": {"mode": "template", "tpl": "{作品}.{任意}"}, "attach": [{"kind": "fileExt", "value": ".srt"}]}}], "identity": [{"capture": "work"}]}
+			]
+		},
+		"extractions": [],
+		"synthesis": {"dimPolicies": [], "roles": []}
+	}`)
+}
+
+// adminAggregateRuleJSON 构造一条旧聚合规则条目的 JSON（轨行 {作品}.mp4 /
+// {作品}.{任意}.srt + 标识 {作品} + 分轨 video）——决策7 退役形态夹具，仅用于
+// 「保存拒收」文案锚（现行保存管线拒收携带退役模型的条目）。
 func adminAggregateRuleJSON(id, workType string) []byte {
 	return []byte(`{
 		"id": "` + id + `", "description": "视频+字幕（手写）", "source": "manual", "enabled": true,
@@ -463,11 +483,11 @@ func adminAggregateRuleJSON(id, workType string) []byte {
 	}`)
 }
 
-// TestAggregateRulesAdminAnchoringAndPreset 管理面的聚合规则类型锚定（阶段3
-// 遗留接线锚：悬空类型的聚合条目在管理视图呈现为停用+告警——与求值侧
-// AnchorAggregateRules 同口径，不再显示为启用）+ 预置来源条目可编辑保存 +
-// 恢复预置补回缺席种子。
-func TestAggregateRulesAdminAnchoringAndPreset(t *testing.T) {
+// TestWorkRulesAdminAnchoringAndPreset 管理面的作品规则类型锚定（阶段7 重锚：
+// 旧聚合条目按决策7 退役、保存拒收——文案锚；悬空类型的作品规则经
+// AnchorStructureRules 在管理视图锚定为停用+告警，与识别求值侧同口径，不再
+// 显示为启用）+ 预置来源条目可编辑保存 + 恢复预置补回缺席种子。
+func TestWorkRulesAdminAnchoringAndPreset(t *testing.T) {
 	store := newFakeSessionStore()
 	_, base := newTestManager(t, store)
 	ctx := &adminAggTypesCtx{workbenchTestCtx: base, types: []*sdkdto.ResourceTypeSpec{
@@ -480,34 +500,34 @@ func TestAggregateRulesAdminAnchoringAndPreset(t *testing.T) {
 	}}
 	mgr := NewSessionManagerWithStore(ctx, nil, store)
 
-	// 在册类型的手写聚合条目：保存成功、呈现为启用、无锚定告警
-	view, err := mgr.ApplySaveRule(adminAggregateRuleJSON("agg-ok", "video"))
+	// 在册类型的手写作品规则：保存成功、呈现为启用、无锚定告警
+	view, err := mgr.ApplySaveRule(adminWorkRuleJSON("work-ok", "video"))
 	if err != nil {
-		t.Fatalf("在册类型聚合条目保存失败: %v", err)
+		t.Fatalf("在册类型作品规则保存失败: %v", err)
 	}
-	if len(view.Rules) != 1 || !view.Rules[0].Enabled || view.Rules[0].Category != RuleCategoryAggregate {
-		t.Fatalf("在册类型聚合条目应呈现为启用: %+v", view.Rules)
+	if len(view.Rules) != 1 || !view.Rules[0].Enabled || view.Rules[0].Category != RuleCategoryWork {
+		t.Fatalf("在册类型作品规则应呈现为启用: %+v", view.Rules)
 	}
 	if len(view.Warnings) != 0 {
-		t.Fatalf("在册类型聚合条目不应产生告警: %v", view.Warnings)
+		t.Fatalf("在册类型作品规则不应产生告警: %v", view.Warnings)
 	}
 	if len(view.ResourceTypes) != 2 {
-		t.Fatalf("管理视图应携带类型投影（分轨入口类型清单数据源），实际 %d 条", len(view.ResourceTypes))
+		t.Fatalf("管理视图应携带类型投影（编辑面类型清单数据源），实际 %d 条", len(view.ResourceTypes))
 	}
 
-	// 悬空类型的聚合条目：保存成功（悬空=运行期状态），管理视图锚定为停用+告警
-	view, err = mgr.ApplySaveRule(adminAggregateRuleJSON("agg-dangling", "ghost-type"))
+	// 悬空类型的作品规则：保存成功（悬空=运行期状态），管理视图锚定为停用+告警
+	view, err = mgr.ApplySaveRule(adminWorkRuleJSON("work-dangling", "ghost-type"))
 	if err != nil {
-		t.Fatalf("悬空类型聚合条目保存失败: %v", err)
+		t.Fatalf("悬空类型作品规则保存失败: %v", err)
 	}
 	var dangling *ruleEntryJSON
 	for _, r := range view.Rules {
-		if r.ID == "agg-dangling" {
+		if r.ID == "work-dangling" {
 			dangling = r
 		}
 	}
 	if dangling == nil || dangling.Enabled {
-		t.Fatalf("悬空类型聚合条目应在管理视图呈现为停用: %+v", dangling)
+		t.Fatalf("悬空类型作品规则应在管理视图呈现为停用: %+v", dangling)
 	}
 	warnHit := false
 	for _, w := range view.Warnings {
@@ -516,13 +536,28 @@ func TestAggregateRulesAdminAnchoringAndPreset(t *testing.T) {
 		}
 	}
 	if !warnHit {
-		t.Fatalf("悬空类型聚合条目应产生锚定告警: %v", view.Warnings)
+		t.Fatalf("悬空类型作品规则应产生锚定告警: %v", view.Warnings)
+	}
+
+	// 退役聚合条目：保存拒收（决策7 文案锚）且不落盘
+	if _, err := mgr.ApplySaveRule(adminAggregateRuleJSON("agg-retired", "video")); err == nil ||
+		!strings.Contains(err.Error(), "已退役的聚合模型") {
+		t.Fatalf("退役聚合条目保存应拒收并给出原因文案: %v", err)
+	}
+	view, err = mgr.RulesAdminView()
+	if err != nil {
+		t.Fatalf("拒收后管理视图载入失败: %v", err)
+	}
+	for _, r := range view.Rules {
+		if r.ID == "agg-retired" {
+			t.Fatalf("被拒条目不应落盘: %+v", view.Rules)
+		}
 	}
 
 	// 预置种子与用户条目同权：预置来源条目可编辑保存（档案首档初始化入档的
 	// 语义锚见 TestAggregationPresetSeedFirstInitToggleRestore，此处直取种子
 	// 构造条目走保存通路）
-	seeds := PresetAggregateRules()
+	seeds := PresetRules()
 	var seedJSON []byte
 	for i := range seeds {
 		if seeds[i].ID != presetAggVideoSubtitleID {
@@ -545,8 +580,9 @@ func TestAggregateRulesAdminAnchoringAndPreset(t *testing.T) {
 		t.Fatalf("预置来源条目编辑保存应被接受（与用户条目同权）: %v", err)
 	}
 
-	// 恢复预置：删除种子后补回（档案此前无种子——两条预置均缺席，一次补 2 条；
-	// 在场条目不覆写）
+	// 恢复预置：删除种子后补回（档案此前无种子——三条预置〔决策25 拆分后〕中
+	// 视频种子经保存后删除、图片作品与说明规则两条从未入档，一次补 3 条；在场
+	// 条目不覆写）
 	if _, err := mgr.ApplyDeleteRule(presetAggVideoSubtitleID); err != nil {
 		t.Fatalf("删除预置种子失败: %v", err)
 	}
@@ -554,10 +590,10 @@ func TestAggregateRulesAdminAnchoringAndPreset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("恢复预置失败: %v", err)
 	}
-	if added != 2 {
-		t.Fatalf("应补回 2 条预置种子，实际 %d", added)
+	if added != 3 {
+		t.Fatalf("应补回 3 条预置种子，实际 %d", added)
 	}
-	for _, want := range []string{presetAggVideoSubtitleID, presetAggImageCompanionTextID} {
+	for _, want := range []string{presetAggVideoSubtitleID, presetWorkImageID, presetNoteCompanionTextID} {
 		found := false
 		for _, r := range view.Rules {
 			if r.ID == want {
@@ -571,6 +607,108 @@ func TestAggregateRulesAdminAnchoringAndPreset(t *testing.T) {
 	// 再恢复：均在档，补 0 条
 	if added, _, err := mgr.ApplyRestorePresetRules(); err != nil || added != 0 {
 		t.Fatalf("预置均在档时恢复应补 0 条: added=%d err=%v", added, err)
+	}
+}
+
+// adminWorkRuleNoMainJSON 必含轨留空的作品规则 JSON（videoMain 空轨不参与、仅
+// subtitle 填行——UI 闸门已拦、API 直调面此前可落档的缺陷形态）。
+func adminWorkRuleNoMainJSON(id, workType string) []byte {
+	return []byte(`{
+		"id": "` + id + `", "description": "必含轨留空（手写）", "source": "manual", "enabled": true,
+		"category": "work",
+		"structure": {
+			"workType": "` + workType + `",
+			"tracks": [
+				{"role": "videoMain"},
+				{"role": "subtitle", "rows": [{"condition": {"target": "file", "format": {"mode": "template", "tpl": "{作品}.{任意}"}, "attach": [{"kind": "fileExt", "value": ".srt"}]}}], "identity": [{"capture": "work"}]}
+			]
+		},
+		"extractions": [],
+		"synthesis": {"dimPolicies": [], "roles": []}
+	}`)
+}
+
+// adminWorkRuleBadRoleJSON 轨角色越册的作品规则 JSON（声明类型规约之外的轨
+// voice——同锚定口径的保存面缺口）。
+func adminWorkRuleBadRoleJSON(id, workType string) []byte {
+	return []byte(`{
+		"id": "` + id + `", "description": "轨角色越册（手写）", "source": "manual", "enabled": true,
+		"category": "work",
+		"structure": {
+			"workType": "` + workType + `",
+			"tracks": [
+				{"role": "videoMain", "rows": [{"condition": {"target": "file", "format": {"mode": "template", "tpl": "{作品}"}, "attach": [{"kind": "fileExt", "value": ".mp4"}]}}], "identity": [{"capture": "work"}]},
+				{"role": "voice", "rows": [{"condition": {"target": "file", "format": {"mode": "template", "tpl": "{作品}.{任意}"}, "attach": [{"kind": "fileExt", "value": ".mka"}]}}], "identity": [{"capture": "work"}]}
+			]
+		},
+		"extractions": [],
+		"synthesis": {"dimPolicies": [], "roles": []}
+	}`)
+}
+
+// TestWorkRuleSaveGateRequiredTrack 必含轨完备性与轨角色在册性的保存入档面
+// 兜底（阶段12 缺陷修复锚·live-test 缺陷2 收口）：AnchorStructureRules 锚定
+// 只停用不拦入档，保存面补同口径拒绝——类型索引在场时，必含轨留空与轨角色越
+// 册均拒（文案锚）且不落盘；悬空类型照常保存（悬空=运行期状态，管理视图锚定
+// 停用+告警的既有先例不破）；元数据规则与本兜底无涉（零改动）。
+func TestWorkRuleSaveGateRequiredTrack(t *testing.T) {
+	store := newFakeSessionStore()
+	_, base := newTestManager(t, store)
+	ctx := &adminAggTypesCtx{workbenchTestCtx: base, types: []*sdkdto.ResourceTypeSpec{
+		{ResourceType: "video", Roles: []*sdkdto.StoreRoleSpec{
+			{StoreType: "videoMain", Min: 1, Max: 1}, {StoreType: "subtitle"},
+		}},
+	}}
+	mgr := NewSessionManagerWithStore(ctx, nil, store)
+
+	// 必含轨留空：保存被后端拒（文案锚）且不落盘。
+	if _, err := mgr.ApplySaveRule(adminWorkRuleNoMainJSON("bz-nomain", "video")); err == nil ||
+		!strings.Contains(err.Error(), "必含轨 videoMain 没有匹配模式（必含的轨必须填）") {
+		t.Fatalf("必含轨留空的保存应被拒并给出文案锚: %v", err)
+	}
+	view, err := mgr.RulesAdminView()
+	if err != nil {
+		t.Fatalf("拒收后管理视图载入失败: %v", err)
+	}
+	for _, r := range view.Rules {
+		if r.ID == "bz-nomain" {
+			t.Fatalf("被拒条目不应落盘: %+v", view.Rules)
+		}
+	}
+
+	// 轨角色越册：同锚定口径拒绝。
+	if _, err := mgr.ApplySaveRule(adminWorkRuleBadRoleJSON("bz-badrole", "video")); err == nil ||
+		!strings.Contains(err.Error(), "类型规约之外的轨角色 voice") {
+		t.Fatalf("轨角色越册的保存应被拒并给出文案锚: %v", err)
+	}
+
+	// 悬空类型 + 必含轨留空：保存照常（悬空=运行期状态）——管理视图锚定停用+告警。
+	view, err = mgr.ApplySaveRule(adminWorkRuleNoMainJSON("bz-nomain-ghost", "ghost-type"))
+	if err != nil {
+		t.Fatalf("悬空类型作品规则保存应照常（悬空=运行期状态）: %v", err)
+	}
+	ghost := (*ruleEntryJSON)(nil)
+	for _, r := range view.Rules {
+		if r.ID == "bz-nomain-ghost" {
+			ghost = r
+		}
+	}
+	if ghost == nil || ghost.Enabled {
+		t.Fatalf("悬空类型作品规则应在管理视图呈现为停用: %+v", ghost)
+	}
+	warnHit := false
+	for _, w := range view.Warnings {
+		if strings.Contains(w, "不在资源类型注册表") {
+			warnHit = true
+		}
+	}
+	if !warnHit {
+		t.Fatalf("悬空类型作品规则应产生锚定告警: %v", view.Warnings)
+	}
+
+	// 在册类型、必含轨填齐的条目照常保存（兜底不误伤）。
+	if _, err := mgr.ApplySaveRule(adminWorkRuleJSON("bz-nomain-ok", "video")); err != nil {
+		t.Fatalf("必含轨填齐的作品规则保存应通过: %v", err)
 	}
 }
 

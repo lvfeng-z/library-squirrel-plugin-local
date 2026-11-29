@@ -49,11 +49,11 @@
               </ul>
             </el-alert>
 
-            <!-- 一、档案规则列表（元数据与聚合两类同列；范围小字=「类别 · N 形态」） -->
+            <!-- 一、档案规则列表（元数据、作品、作品集、说明四类同列；✚8/✚23 类别标四态） -->
             <section class="li-rules-card">
               <div class="li-rules-card-head">
-                <h3 class="li-rules-card-title">档案规则 <span class="li-rules-card-note">{{ rules.length }} 条 · 元数据与聚合两类同列<template v-if="skipped.length"> · 载入失败 {{ skipped.length }} 条</template></span></h3>
-                <!-- 恢复预置（帧1）：缺席的预置聚合种子按稳定 ID 补回（在场条目不覆写，
+                <h3 class="li-rules-card-title">档案规则 <span class="li-rules-card-note">{{ rules.length }} 条 · 元数据、作品、作品集、说明四类同列<template v-if="skipped.length"> · 载入失败 {{ skipped.length }} 条</template></span></h3>
+                <!-- 恢复预置（帧1）：缺席的预置种子按稳定 ID 补回（在场条目不覆写，
                      误删/改坏兜底——改坏的先删除再恢复即回出厂形态） -->
                 <el-button size="small" :disabled="acting" @click="doRestorePreset">恢复预置</el-button>
                 <el-button type="primary" size="small" @click="openNew">新建规则…</el-button>
@@ -86,8 +86,11 @@
                 </span>
                 <div class="li-rules-row-main">
                   <div class="li-rules-row-desc" :title="r.description">
-                    <!-- 类别标记（帧1）：[聚合]|[元数据] 两类同列同权 -->
-                    <span class="li-rules-row-cat" :class="{ 'is-agg': isAggregateRule(r) }">{{ isAggregateRule(r) ? '[聚合]' : '[元数据]' }}</span>
+                    <!-- 类别标记（✚8/✚23·阶段9）：[元数据]|[作品]|[作品集]|[说明]
+                         四类同列同权（✚23 决策25）；「[聚合]」标随旧聚合模型退役
+                        （决策1/7——聚合类别条目载入即跳过、列入「载入失败」，不再
+                         出现在列表） -->
+                    <span class="li-rules-row-cat">{{ categoryTagOf(r) }}</span>
                     {{ r.description || '（无描述）' }}
                   </div>
                   <!-- 来源与命中小字（帧1「来源:预置 · 命中 3 件」）：命中段取最近识别
@@ -206,7 +209,7 @@
 import { ref, computed, onMounted, onUnmounted, onActivated } from 'vue'
 import { Events } from '@wailsio/runtime'
 import RuleEditDialog from './RuleEditDialog.vue'
-import { condxShapeSummary, aggMetadataFileSummary } from './ruleFormModel'
+import { condxShapeSummary } from './ruleFormModel'
 import { requestTimeoutMs } from './requestTimeout'
 
 // 工作台事件协议通道（与插件 Go 侧 session.go 约定一致）
@@ -234,33 +237,18 @@ interface DimPolicyView {
 }
 
 // 档案规则条目（ruleEntryJSON 形态：conditions / extractions 即 JSON 片段源——
-// v4/v5 档案条件只落 conditions，模式树为编译缓存不落档；category/identity/
-// aggregate 为聚合规则的类别与两件声明——元数据规则三者缺省；metadataFile=
-// 规则级「元数据文件」产出〔与聚合产出平级，元数据规则与聚合规则均可携带——
-// 内容绑定+分组绑定声明，内容绑定已从 aggregate 迁出〕）
+// v4 档案条件只落 conditions，模式树为编译缓存不落档；category/structure 为
+// 四类别与结构声明（work=workType/tracks、workset=members/grouping/name、
+// note=notes——v6 起，阶段9 起透传编辑弹窗装载；决策25 增 note）。旧聚合模型
+// 键（identity / aggregate / metadataFile / workSetAggregation）已随决策7 退役：
+// 内核载入读到即整条跳过（列入「载入失败」），本视图不再投影这些键。
 interface RuleEntryView {
   id: string
   description: string
   source: string
   enabled: boolean
   category?: string
-  identity?: { row: number; capture: string }[] | null
-  aggregate?: {
-    workType: string
-    tracks: { row: number; role: string }[]
-    companionUse?: string
-  } | null
-  metadataFile?: {
-    grouping?: { mode: string; identity?: { row: number; capture: string }[] } | null
-    contentBindings?: { row: number; dimension: string }[]
-  } | null
-  // workSetAggregation 为规则级「作品集聚合」产出（与既有三产出平级、并用零
-  // 互斥）：新档为条目数组（每条=分组绑定 grouping + 集名来源 nameExtraction），
-  // 旧档单条对象由内核载入归一（前端按数组消费）。
-  workSetAggregation?: {
-    grouping?: { mode: string; identity?: { row: number; capture: string }[] } | null
-    nameExtraction?: { row: number; capture: string } | null
-  }[] | null
+  structure?: unknown
   conditions?: unknown
   extractions?: unknown
   synthesis?: { dimPolicies?: DimPolicyView[] | null; roles?: RoleBindingView[] | null }
@@ -593,9 +581,9 @@ async function doMoveRule(index: number, delta: -1 | 1): Promise<void> {
 // —— 二、单条编辑（两段式弹窗 · 剧本F，共用组件 RuleEditDialog） ——
 
 // 弹窗初始载荷（RuleEditDialog rule 模式入参的结构投影；conditions/extractions
-// 即档案条目的 JSON 片段原文，由弹窗内结构化/JSON 双模编辑；category/identity/
-// aggregate 为聚合规则三件声明、metadataFile 为规则级「元数据文件」产出——复制
-// 条目时内容随载、id 置空 source 归 manual（复制件=用户手写条目））
+// 即档案条目的 JSON 片段原文，由弹窗内结构化/JSON 双模编辑；category/structure
+// 为四类别与结构声明——复制条目时内容随载、id 置空 source 归 manual（复制件=
+// 用户手写条目））
 interface RuleDialogInput {
   id: string
   description: string
@@ -603,22 +591,7 @@ interface RuleDialogInput {
   enabled: boolean
   isNew: boolean
   category?: string
-  identity?: { row: number; capture: string }[] | null
-  aggregate?: {
-    workType: string
-    tracks: { row: number; role: string }[]
-    companionUse?: string
-  } | null
-  metadataFile?: {
-    grouping?: { mode: string; identity?: { row: number; capture: string }[] } | null
-    contentBindings?: { row: number; dimension: string }[]
-  } | null
-  // workSetAggregation 为规则级「作品集聚合」产出（归集依据=组键绑定 + 集名来源
-  // =nameExtraction；条目数组）——复制条目时随载。
-  workSetAggregation?: {
-    grouping?: { mode: string; identity?: { row: number; capture: string }[] } | null
-    nameExtraction?: { row: number; capture: string } | null
-  }[] | null
+  structure?: unknown
   conditions?: unknown
   extractions: unknown
   synthesis: { dimPolicies: DimPolicyView[]; roles: RoleBindingView[] }
@@ -686,11 +659,16 @@ function sourceLabel(source: string): string {
   return sourceLabels[source] || source
 }
 
-// —— 两级类别与命中统计（帧1：类别标记同列 + 「来源:预置 · 命中 3 件」小字） ——
+// —— 两级类别与命中统计（✚8：类别标三态 + 「来源:预置 · 命中 3 件」小字） ——
 
-// 聚合规则=档案条目 category=aggregate（缺省/空=元数据——旧档与既有条目零迁移）
-function isAggregateRule(rule: RuleEntryView): boolean {
-  return rule.category === 'aggregate'
+// 类别标（✚8/✚23 图逐字）：work=[作品]、workset=[作品集]、note=[说明]（✚23
+// 决策25——第四种类别标）、缺省=[元数据]；聚合类别已退役（决策7——聚合条目载
+// 入即跳过、不进列表）
+function categoryTagOf(rule: RuleEntryView): string {
+  if (rule.category === 'work') return '[作品]'
+  if (rule.category === 'workset') return '[作品集]'
+  if (rule.category === 'note') return '[说明]'
+  return '[元数据]'
 }
 
 // 规则命中件数（最近识别快照统计；无会话/无快照/规则未入统计时缺席）
@@ -700,25 +678,17 @@ function hitCountOf(rule: RuleEntryView): number | null {
 }
 
 // —— 列表行范围小字（B2）：与编辑弹窗同函数生成 ——
-// 普通行=「目标类别 · N 形态」（类别=条件行目标并集去重、多类别以 + 并列；
-// 条件行缺失的坏档行不显示）；规则带「元数据文件」产出（元数据规则与聚合
-// 规则均可——映射单用/并用）时附「元数据文件（N）」（与编辑弹窗产出区摘要
-// 同词——元数据文件映射与聚合解耦）；带「作品集聚合」产出（剧本A 帧3）时摘要
-// 尾追加「归集成集」（以「 · 」相连即帧内「· 归集成集」形态）
+// 普通行=「目标类别 · N 形态」（类别=条件行目标并集去重、多类别以 + 并列）；
+// 结构规则（work/workset）不落规则级条件行——本小字缺席（成员轨/成员条件的
+// 直译句在编辑弹窗内呈现）。旧「元数据文件」「作品集聚合」产出摘要随决策7
+// 退役（带这些键的条目载入即跳过、不进列表）。
 function shapeSummaryOf(rule: RuleEntryView): string {
   const shape = condxShapeSummary(rule.conditions)
-  const parts: string[] = []
-  if (shape.count > 0) parts.push(`${shape.label} · ${shape.count} 形态`)
-  const bindings = rule.metadataFile && rule.metadataFile.contentBindings
-  if (Array.isArray(bindings) && bindings.length > 0) {
-    parts.push(aggMetadataFileSummary(bindings))
-  }
-  if (rule.workSetAggregation) parts.push('归集成集')
-  return parts.join(' · ')
+  return shape.count > 0 ? `${shape.label} · ${shape.count} 形态` : ''
 }
 
 // 新建：空载荷入弹窗（v4 缺省样例〔【{作者}】{标题} 行 + 作者/标题提取行〕
-// 由弹窗侧缺省带入；类别选择步在弹窗内——缺省元数据、可选聚合）
+// 由弹窗侧缺省带入；类别选择步在弹窗内——✚1/✚21 四选一缺省元数据）
 function openNew(): void {
   dialogRule.value = {
     id: '',
@@ -727,10 +697,7 @@ function openNew(): void {
     enabled: true,
     isNew: true,
     category: '',
-    identity: null,
-    aggregate: null,
-    metadataFile: null,
-    workSetAggregation: null,
+    structure: null,
     conditions: null,
     extractions: null,
     synthesis: { dimPolicies: [], roles: [] }
@@ -741,7 +708,8 @@ function openNew(): void {
   actionError.value = ''
 }
 
-// 档案条目 → 弹窗载荷的公共投影（编辑与复制共用：内容镜像、按途定 id/isNew/source）
+// 档案条目 → 弹窗载荷的公共投影（编辑与复制共用：内容镜像、按途定 id/isNew/source；
+// structure 原样透传——work/workset/note 三形态由弹窗按 category 分流装载）
 function ruleToDialogInput(rule: RuleEntryView, asCopy: boolean): RuleDialogInput {
   const synth = rule.synthesis || {}
   return {
@@ -751,10 +719,7 @@ function ruleToDialogInput(rule: RuleEntryView, asCopy: boolean): RuleDialogInpu
     enabled: rule.enabled,
     isNew: asCopy,
     category: rule.category || '',
-    identity: rule.identity ?? null,
-    aggregate: rule.aggregate ?? null,
-    metadataFile: rule.metadataFile ?? null,
-    workSetAggregation: rule.workSetAggregation ?? null,
+    structure: rule.structure ?? null,
     conditions: rule.conditions ?? null,
     extractions: rule.extractions ?? [],
     synthesis: {

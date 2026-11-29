@@ -27,10 +27,10 @@ func refsTestRule(t *testing.T, id string, actions []ExtractionAction) RuleEntry
 }
 
 // refsTestProfileJSON 把规则列表序列化为当前版本档案 JSON（与真档案同款多态
-// 序列化）；夹具档案带行间「且」点名提醒的已办记录——点名告警由专项测试覆盖。
+// 序列化）。
 func refsTestProfileJSON(t *testing.T, rules ...RuleEntry) []byte {
 	t.Helper()
-	data, err := json.Marshal(RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: rules})
+	data, err := json.Marshal(RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: rules})
 	if err != nil {
 		t.Fatalf("构造测试档案失败: %v", err)
 	}
@@ -66,11 +66,11 @@ func assertRefsLoadedIDs(t *testing.T, profile *RuleProfile, want ...string) {
 	}
 }
 
-// TestLegacyV4RefsEntriesSkippedOnLoad v4 存量档案读入（升级用户自身的读入
-// 迁移）：refs 非空条目（组合规则旧词汇）跳过+告警，其余规则照常载入；
-// 无 refs 的 v4 条目零迁移可载。
-func TestLegacyV4RefsEntriesSkippedOnLoad(t *testing.T) {
-	const v4WithRefs = `{"schemaVersion":4,"rules":[` +
+// TestLegacyV5RefsEntriesSkippedOnLoad v5 遗留档案读入（升级用户自身的读入
+// 迁移，遗留读入版=5；v4 及更早整体停读）：refs 非空条目（组合规则旧词汇）
+// 跳过+告警，其余规则照常载入。
+func TestLegacyV5RefsEntriesSkippedOnLoad(t *testing.T) {
+	const v5WithRefs = `{"schemaVersion":5,"rules":[` +
 		`{"id":"plain-a","description":"普通规则","source":"manual","enabled":true,` +
 		`"pattern":{"kind":"regex","target":"filename","expr":"^a\\.jpg$","captures":[]},` +
 		`"extractions":[],"synthesis":{}},` +
@@ -78,9 +78,9 @@ func TestLegacyV4RefsEntriesSkippedOnLoad(t *testing.T) {
 		`"refs":["plain-a"],"conditions":[],` +
 		`"extractions":[{"dimension":"author","from":"refCapture","refRule":"plain-a",` +
 		`"captureName":"author"}],"synthesis":{}}]}`
-	profile, errs := ParseProfile([]byte(v4WithRefs))
+	profile, errs := ParseProfile([]byte(v5WithRefs))
 	if profile == nil {
-		t.Fatalf("v4 档案应可载入: %v", errs)
+		t.Fatalf("v5 遗留档案应可载入: %v", errs)
 	}
 	assertRefsLoadedIDs(t, profile, "plain-a")
 	if len(errs) != 1 {
@@ -94,42 +94,51 @@ func TestLegacyV4RefsEntriesSkippedOnLoad(t *testing.T) {
 	}
 }
 
-// TestV4ArchiveLoadNormalizeV5 v4 档案读入照常、保存归一 v5：载入后版本为
-// 当前版本（5），保存落盘为 v5，再载入零告警。
-func TestV4ArchiveLoadNormalizeV5(t *testing.T) {
+// TestLegacyArchiveLoadNormalizeCurrent v4 及更早整体拒载（零迁移停读——机器
+// 规则由新一代生产方直出，经 LoadProfile 自动重置）；v5 遗留档案读入照常、
+// 保存归一当前版本（6）：载入后版本为当前版本，保存落盘为 v6，再载入零告警。
+func TestLegacyArchiveLoadNormalizeCurrent(t *testing.T) {
 	const v4Plain = `{"schemaVersion":4,"rules":[` +
 		`{"id":"legacy-pattern","description":"手写旧档","source":"manual","enabled":true,` +
 		`"pattern":{"kind":"regex","target":"filename","expr":"^legacy$","captures":[]},` +
 		`"extractions":[{"dimension":"title","from":"parentDir"}],"synthesis":{}}]}`
-	profile, errs := ParseProfile([]byte(v4Plain))
+	if profile, errs := ParseProfile([]byte(v4Plain)); profile != nil || len(errs) != 1 ||
+		!strings.Contains(refsErrText(errs), "旧档案已停用") {
+		t.Fatalf("v4 档案应整体拒载（停读），实际 profile=%v errs=%v", profile, errs)
+	}
+	const v5Plain = `{"schemaVersion":5,"rules":[` +
+		`{"id":"legacy-pattern","description":"手写旧档","source":"manual","enabled":true,` +
+		`"pattern":{"kind":"regex","target":"filename","expr":"^legacy$","captures":[]},` +
+		`"extractions":[{"dimension":"title","from":"parentDir"}],"synthesis":{}}]}`
+	profile, errs := ParseProfile([]byte(v5Plain))
 	if len(errs) != 0 {
-		t.Fatalf("v4 档案应零告警载入，实际: %v", errs)
+		t.Fatalf("v5 遗留档案应零告警载入，实际: %v", errs)
 	}
 	if profile.SchemaVersion != CurrentSchemaVersion {
 		t.Fatalf("载入后版本应归一为 %d，实际 %d", CurrentSchemaVersion, profile.SchemaVersion)
 	}
-	store := &fakeProfileStore{values: map[string]string{RuleProfileKVKey: v4Plain}}
+	store := &fakeProfileStore{values: map[string]string{RuleProfileKVKey: v5Plain}}
 	if _, errs := LoadProfile(store); len(errs) != 0 {
-		t.Fatalf("v4 档案经 LoadProfile 应零告警: %v", errs)
+		t.Fatalf("v5 档案经 LoadProfile 应零告警: %v", errs)
 	}
 	loaded, _ := LoadProfile(store)
 	if err := SaveProfile(store, loaded); err != nil {
 		t.Fatalf("保存归一失败: %v", err)
 	}
 	saved, _ := store.GetValue(RuleProfileKVKey)
-	if !strings.Contains(saved.Value, `"schemaVersion":5`) {
-		t.Fatalf("保存后档案应为 v5: %s", saved.Value)
+	if !strings.Contains(saved.Value, `"schemaVersion":6`) {
+		t.Fatalf("保存后档案应为 v6: %s", saved.Value)
 	}
 	again, errs := ParseProfile([]byte(saved.Value))
 	if len(errs) != 0 || len(again.Rules) != 1 || again.Rules[0].ID != "legacy-pattern" {
-		t.Fatalf("v5 归一档案应零告警载入: %v %+v", errs, again)
+		t.Fatalf("v6 归一档案应零告警载入: %v %+v", errs, again)
 	}
 }
 
 // TestDirLevelAttachEntrySkippedOnLoad 携带「位于第 N 级」词条（dirLevel，
 // 已废弃）的条目按未知词条先例载入即拒（跳过+告警）；同档其余规则照常载入。
 func TestDirLevelAttachEntrySkippedOnLoad(t *testing.T) {
-	const withDirLevel = `{"schemaVersion":4,"rules":[` +
+	const withDirLevel = `{"schemaVersion":6,"rules":[` +
 		`{"id":"plain-a","description":"普通规则","source":"manual","enabled":true,` +
 		`"pattern":{"kind":"regex","target":"filename","expr":"^a\\.jpg$","captures":[]},` +
 		`"extractions":[],"synthesis":{}},` +

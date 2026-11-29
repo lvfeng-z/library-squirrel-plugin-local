@@ -22,19 +22,31 @@
           <el-switch v-model="enabledInput" active-text="启用" inactive-text="停用" />
         </div>
 
-        <!-- 三子句形态（决策9·终审重梳轮）：一条规则=匹配（谓词行布尔自由+属性
-             派生）/分组（属性选键声明）/产出（三产出零互斥）——类别步与「元数据
-             规则｜聚合规则」两分概念退役（落档类别=推导细节：有聚合成作品产出=
-             aggregate）；条件行服务一切产出、「轨行」词汇退役 -->
+        <!-- ✚1 类别行（多文件结构性匹配独立成层方案·阶段8/9；✚21 决策25）：类别
+             决定下方的编辑面——元数据=条件行面、作品=结构编辑面（✚2~✚6）、作品集=
+             成员/标识/集名面（✚7/✚19，阶段9）、说明=说明文件面（✚22，决策25） -->
+        <div class="li-red-category">
+          <span class="li-red-label">类别：</span>
+          <el-select v-model="categoryInput" class="li-wstruct-category">
+            <el-option v-for="c in RULE_CATEGORY_OPTIONS" :key="c.value" :label="c.label" :value="c.value" />
+          </el-select>
+          <span class="li-red-hint">元数据规则｜作品规则｜作品集规则｜说明规则</span>
+        </div>
 
-        <!-- 匹配区（三子句之一）：卡片总览——条件卡（CondxRowsEditor，序号/目标/
-              模板摘要/复杂度徽标/接词，恒定高度）；谓词行布尔自由恒开（聚合产出
-              在场不再隐藏/清空提取与布尔能力）；逐条件编辑经条件编辑弹窗（三步
-              漏斗=目标三卡〔文件名/目录名/序列〕→格式模板→附加条件+值校验）；
-              括号子组页内直显（组框缩进承载成员卡，嵌套封顶 3 层） -->
-        <section class="li-red-sec">
+        <!-- 三子句形态收口（多文件结构性匹配独立成层方案·阶段9）：分组区随旧聚合
+             模型退役（✚16——三类规则页都不再有分组区；聚合成作品/元数据文件/
+             作品集聚合三产出与三张配套弹窗一并退役，决策1/7）；条件行服务一切
+             产出、「轨行」词汇退役；元数据规则=条件行+提取元数据+合成策略 -->
+        <!-- 匹配区（元数据规则页）：卡片总览——条件卡（CondxRowsEditor，序号/目标/
+              模板摘要/复杂度徽标/接词，恒定高度）；谓词行布尔自由恒开；逐条件编辑
+              经条件编辑弹窗（三步漏斗=目标三卡〔文件名/目录名/序列〕→格式模板→
+              附加条件+值校验）；括号子组页内直显（组框缩进承载成员卡，嵌套封顶
+              3 层）；结构规则（作品/作品集）无匹配区——匹配模式写在各轨卡/成员
+              作品区 -->
+        <section v-if="isMetaFace" class="li-red-sec">
+          <!-- ✚17：区块标题与计数合并为一行（决策15） -->
           <div class="li-red-sec-head">
-            <h4 class="li-red-sec-title">匹配<span class="li-red-sec-note">谓词行布尔自由 · 决定规则命中哪些文件</span></h4>
+            <h4 class="li-red-sec-title">匹配（{{ condxCardCount }}）<span class="li-red-sec-note">谓词行布尔自由 · 决定规则命中哪些文件</span></h4>
             <el-button size="small" text @click="toggleCondxJson">
               {{ condxJsonMode ? '切回结构化编辑' : '高级（JSON）' }}
             </el-button>
@@ -49,20 +61,17 @@
                  （onCondxRowsMoved 改写三类行号引用；组框内换位逐层上浮同一消费）、
                  逐条件编辑经条件编辑弹窗（editRow 开窗，组内成员卡同一链路）、
                  提取区 JSON 模式经 extractionsJsonMode 下传（移动按钮禁用） -->
-            <div class="li-red-zone-head">
-              <span class="li-red-zone-title">匹配（{{ condxCardCount }}）</span>
-            </div>
             <CondxRowsEditor
               v-model:rows="condxRows"
               :occur-drift="occurDrift"
               :extractions-json-mode="extractionsJsonMode"
               add-label="+ 加条件"
-              :agg-mode="!!aggProduction"
+              :agg-mode="false"
               :ref-label-of="refRuleLabel"
               @edit-row="openCondxRowEdit"
               @moved="onCondxRowsMoved"
             />
-            <!-- 占位词捕获清单（行号+词）：提取段/分组声明引用的唯一来源 -->
+            <!-- 占位词捕获清单（行号+词）：提取段引用的唯一来源 -->
             <div v-if="captureList.length" class="li-red-caps">
               <span class="li-red-label">占位词捕获清单</span>
               <div v-for="(c, i) in captureList" :key="`${c.row}/${c.word}/${i}`" class="li-red-cap-row">
@@ -94,63 +103,306 @@
           </template>
         </section>
 
-        <!-- 分组区：分组项=每条目录行一项「目录分组 · 第 N 行」、每条序列行一项
-             「序列分组 · 第 N 行群键」（只读自动项：可被产出绑定、不可编辑；同形显式
-             声明在场时不重复出）+ 手写声明（键源=匹配行捕获/序列群键，单一或拼接，
-             可多条——分组只在此声明、不参与布尔运算、作用于匹配求值后的命中集）；
-             文件行不产分组。产出绑定消费（聚合成作品/元数据文件/作品集聚合各绑
-             一项——显式声明或自动项，序列化映射到键字段 identity/grouping） -->
-        <section class="li-red-sec">
-          <div class="li-red-sec-head">
-            <h4 class="li-red-sec-title">分组<span class="li-red-sec-note">属性选键声明 · 作用于匹配求值后的命中集</span></h4>
-          </div>
+        <!-- ✚7 成员作品区（作品集规则·阶段9）：按成员作品的主文件写匹配模式——行卡
+             复用 CondxRowsEditor（成员行沿用行级限制：不得带作用域附件，保存闸镜像
+             内核 validateStructureMemberRows）；编辑面单一成员条件组，档案多组行
+             装载时并入一张清单（内核 Members 多组为求值面 OR 备选形态，编辑面不
+             产出） -->
+        <section v-if="isWorksetFace" class="li-red-sec">
           <div class="li-red-zone-head">
-            <!-- 分组计数=自动项+显式声明（A 帧1「分组（2）」=1 自动项+1 声明） -->
-            <span class="li-red-zone-title">分组（{{ groupDecls.length + visibleAutoItems.length }}）</span>
+            <span class="li-red-zone-title li-wstruct-zone-title">成员作品</span>
+            <span class="li-wstruct-zonenote">哪些作品归入同一个作品集：按作品的主文件写匹配模式</span>
           </div>
-          <!-- 只读自动项（「目录分组 · 第 N 行（自动·只读）」/「序列分组 · 第 N 行群键
-               （自动·只读）」）：目录/序列行逐行派生、不可编辑，同形显式声明在场时
-               隐去（同形去重） -->
-          <div v-for="a in visibleAutoItems" :key="groupAutoShapeKey(a)" class="li-out-card">
-            <div class="li-condx-card-line">
-              <span class="li-condx-card-tpl">{{ groupAutoBlockLabel(a) }}</span>
-              <span class="li-red-group-auto-note">（自动·只读）</span>
-            </div>
-          </div>
-          <div v-for="(d, di) in groupDecls" :key="d.uid" class="li-out-card">
-            <div class="li-condx-card-line">
-              <span class="li-condx-card-tpl" :title="groupDeclBlockLabel(d)">{{ groupDeclBlockLabel(d) }}</span>
-              <el-button size="small" text @click="editGroupDecl(di)">[ 编辑 ]</el-button>
-              <el-button size="small" text type="danger" @click="removeGroupDecl(di)">[删]</el-button>
-            </div>
-          </div>
-          <el-button size="small" text @click="addGroupDecl">+ 加分组</el-button>
-          <p class="li-red-hint">
-            分组键=逐文件属性（匹配行捕获/序列行群键，单一或拼接）；未被产出绑定的声明保存时拦截
-          </p>
-          <p v-for="e in groupDeclErrors" :key="`gde-${e}`" class="li-red-row-hint">{{ e }}</p>
+          <CondxRowsEditor
+            v-model:rows="worksetForm.memberRows"
+            :occur-drift="worksetMemberDriftSlice()"
+            :extractions-json-mode="extractionsJsonMode"
+            add-label="+ 加条件"
+            :agg-mode="true"
+            :ref-label-of="refRuleLabel"
+            @edit-row="(r, no) => openWorkRowEdit(r, no, 'member', 0)"
+            @moved="(m) => onWorkRowsMoved('member', 0, m)"
+          />
         </section>
 
-        <!-- 产出区（三子句之三）：产出零互斥并存——提取元数据/元数据文件/聚合成
-             作品（绑定分组）/作品集聚合（按分组绑定，可多条）；条目符号前缀已全数
-             去除（BT 决策5：界面不再有条目符号前缀）；gating：分组区无可绑定
-             分组（自动或声明）时「+ 聚合成作品」置灰附因（D 帧4） -->
-        <section class="li-red-sec">
-          <div class="li-red-sec-head">
-            <h4 class="li-red-sec-title">产出<span class="li-red-sec-note">四产出自由组合 · 命中后取值声明到维度</span></h4>
+        <!-- ✚19 作品集标识卡（决策20 三选一）：「按什么归成一集」下拉三选一，选
+             「手动拼接」时出现拼接行——复用 ✚18 同一拼接行控件（占位项=下拉、
+             字面项=框上标「字面」的纯输入框、相邻占位项行下提示、字面含花括号
+             保存拦截同阶段8）；占位项候选只列成员条件里出现过的占位词、不列
+             {所在目录}（作品集标识的目录取值由「所属目录」选法承担——决策20）；
+             前两种选法不受「占位词须已声明」约束。✚20（决策24）：选「序列群键」
+             时另出「成套范围」二选一〔同目录内成套=缺省／跨目录成套〕，其余选法
+             不出现（scope 不落档） -->
+        <section v-if="isWorksetFace" class="li-red-sec">
+          <div class="li-red-zone-head">
+            <span class="li-red-zone-title li-wstruct-zone-title">作品集标识</span>
+            <span class="li-wstruct-zonenote">哪些作品归成同一个作品集</span>
+          </div>
+          <div class="li-wstruct-typerow">
+            <span class="li-red-label">按什么归成一集：</span>
+            <el-select v-model="worksetForm.grouping.mode" class="li-wstruct-type">
+              <el-option v-for="g in WORKSET_GROUPING_OPTIONS" :key="g.value" :label="g.label" :value="g.value" />
+            </el-select>
+          </div>
+          <!-- ✚20 成套范围行（✚20 图：灰字行首＋下拉「同目录内成套」，几何同选法行）。
+               placeholder=缺省档显示词：scope 以空串承载「同目录内成套」（落档键省略，
+               与内核往返字节等价），el-select 对空值不渲染选项标签而回落默认占位——
+               不补 placeholder 时折叠态显示英文 "Select"，缺省档语义不可见（实机
+               断言57 首采缺陷，2026-11-29 修复） -->
+          <div v-if="worksetForm.grouping.mode === 'seqKey'" class="li-wstruct-typerow">
+            <span class="li-wstruct-id-label">成套范围：</span>
+            <el-select v-model="worksetForm.grouping.scope" class="li-wstruct-type" placeholder="同目录内成套">
+              <el-option v-for="s in WORKSET_SCOPE_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
+            </el-select>
+          </div>
+          <template v-if="worksetForm.grouping.mode === 'manual'">
+            <div class="li-wstruct-idrow">
+              <span class="li-wstruct-id-label">拼接：</span>
+              <template v-for="(part, pi) in worksetForm.grouping.parts" :key="`gpart-${pi}`">
+                <span v-if="pi > 0" class="li-wstruct-id-plus">+</span>
+                <el-select
+                  v-if="part.capture"
+                  :model-value="part.capture"
+                  size="small"
+                  class="li-wstruct-id-select"
+                  placeholder="选占位词"
+                  @update:model-value="setWorkIdentityPartKind(worksetForm.grouping.parts, pi, $event)"
+                >
+                  <el-option v-for="c in worksetMemberCandidatesOf(worksetForm.memberRows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
+                  <el-option label="字面分隔" value="__literal__" />
+                </el-select>
+                <span v-else class="li-wstruct-id-lit">
+                  <span class="li-wstruct-id-lit-label">字面</span>
+                  <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
+                </span>
+                <el-button size="small" text type="danger" @click="removeWorkIdentityPart(worksetForm.grouping.parts, pi)">删</el-button>
+              </template>
+              <el-button size="small" text class="li-wstruct-id-add" @click="addWorkIdentityPart(worksetForm.grouping.parts, worksetMemberCandidatesOf(worksetForm.memberRows))">+ 加一项</el-button>
+            </div>
+            <p v-if="structureIdentityAdjacentHint(worksetForm.grouping.parts)" class="li-red-hint">{{ structureIdentityAdjacentHint(worksetForm.grouping.parts) }}</p>
+            <p class="li-red-hint li-wstruct-note-end">（手动拼接时出现；候选项＝成员条件里的占位词）</p>
+          </template>
+        </section>
+
+        <!-- ✚7 集名卡：占位词组合选择器（候选=成员条件里的占位词，可含字面分隔；
+             留空=空走兜底——取不到或不一致时用归集依据取值代替；不设手打名输入——
+             自决细化：想用目录名就在成员条件里加一行目录名并留占位词） -->
+        <section v-if="isWorksetFace" class="li-red-sec">
+          <div class="li-wstruct-idrow">
+            <span class="li-wstruct-id-label">集名：</span>
+            <template v-for="(part, pi) in worksetForm.name" :key="`nmpart-${pi}`">
+              <span v-if="pi > 0" class="li-wstruct-id-plus">+</span>
+              <el-select
+                v-if="part.capture"
+                :model-value="part.capture"
+                size="small"
+                class="li-wstruct-id-select"
+                placeholder="选占位词"
+                @update:model-value="setWorkIdentityPartKind(worksetForm.name, pi, $event)"
+              >
+                <el-option v-for="c in worksetMemberCandidatesOf(worksetForm.memberRows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
+                <el-option label="字面分隔" value="__literal__" />
+              </el-select>
+              <span v-else class="li-wstruct-id-lit">
+                <span class="li-wstruct-id-lit-label">字面</span>
+                <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
+              </span>
+              <el-button size="small" text type="danger" @click="removeWorkIdentityPart(worksetForm.name, pi)">删</el-button>
+            </template>
+            <el-button size="small" text class="li-wstruct-id-add" @click="addWorkIdentityPart(worksetForm.name, worksetMemberCandidatesOf(worksetForm.memberRows))">+ 加一项</el-button>
+          </div>
+          <p class="li-red-hint">可任选条件里的占位词组合；取不到或不一致时，用上面归集依据的取值代替</p>
+          <p class="li-red-hint">{{ worksetPreviewLine }}</p>
+        </section>
+
+        <!-- ✚2 作品类型区（多文件结构性匹配独立成层方案·阶段8）：先选作品类型，
+             按该类型的轨清单逐轨成卡（✚3）；类型清单不可用时给既有文案提示 -->
+        <section v-if="isWorkFace" class="li-red-sec">
+          <div class="li-wstruct-typerow">
+            <span class="li-red-label">作品类型</span>
+            <el-select
+              v-model="workForm.workType"
+              class="li-wstruct-type"
+              placeholder="选择作品类型"
+              @change="onWorkTypeChange"
+            >
+              <el-option
+                v-for="t in workTypeOptions"
+                :key="t.value"
+                :label="`${t.label}（${t.value}）`"
+                :value="t.value"
+              />
+            </el-select>
+          </div>
+          <p v-if="workSpec" class="li-red-hint">{{ aggAvailableTracksText(workSpec) }}</p>
+          <p v-else class="li-red-error">类型清单不可用（资源类型注册表查询失败或为空）——无法分配轨道；可关闭弹窗稍后重试</p>
+        </section>
+
+        <!-- ✚3 资源轨区（✚17：区块标题与计数合并为一行）：该类型的轨逐轨成卡——
+             留空轨=细条卡（「填匹配模式」展开）；已填轨=轨头（轨名+只读出现约束
+             徽标）+ 行编辑器（CondxRowsEditor 既有行卡与「+ 加条件」）+ 标识拼接行
+             （✚18）。行卡行号为轨内行号（图口径）；提取段行号引用按全规则先序展平
+             （阶段1 行号口径延续） -->
+        <section v-if="isWorkFace" class="li-red-sec">
+          <div class="li-red-zone-head">
+            <span class="li-red-zone-title li-wstruct-zone-title">资源轨（{{ workForm.tracks.length }}）</span>
+            <span class="li-wstruct-zonenote">每轨填匹配模式；可选与否和能有几份由所选作品类型决定，留空的轨不参与这件作品</span>
+          </div>
+          <template v-for="(track, ti) in workForm.tracks" :key="track.role">
+            <div v-if="!track.rows.length && !workTrackExpanded(track.role)" class="li-out-card li-wstruct-thin">
+              <div class="li-condx-card-line">
+                <span class="li-wstruct-track-name">{{ aggRoleLabel(track.role) }}</span>
+                <span class="li-wstruct-bound">{{ workTrackBoundText(track) }}</span>
+                <span class="li-red-hint">（留空——不参与这件作品）</span>
+                <span class="li-wstruct-spacer"></span>
+                <el-button size="small" text @click="expandWorkTrack(track.role)">填匹配模式</el-button>
+              </div>
+            </div>
+            <div v-else class="li-wstruct-track">
+              <div class="li-wstruct-track-head">
+                <span class="li-wstruct-track-name">{{ aggRoleLabel(track.role) }}</span>
+                <span class="li-wstruct-bound">{{ workTrackBoundText(track) }}</span>
+                <span class="li-wstruct-spacer"></span>
+              </div>
+              <CondxRowsEditor
+                v-model:rows="track.rows"
+                :occur-drift="workTrackDriftSlice(ti)"
+                :extractions-json-mode="extractionsJsonMode"
+                add-label="+ 加条件"
+                :agg-mode="true"
+                :ref-label-of="refRuleLabel"
+                @edit-row="(r, no) => openWorkRowEdit(r, no, 'track', ti)"
+                @moved="(m) => onWorkRowsMoved('track', ti, m)"
+              />
+              <!-- ✚18 标识拼接行（决策17/19/21；按图改——占位项=下拉、字面项=框上
+                   标「字面」的纯输入框）：占位项下拉候选=本卡匹配模式声明过的占位词
+                   +{所在目录}，选「字面分隔」该项转纯字面输入框（HTML 行为注「选
+                   「字面分隔」可填 _」）；图未画「已加项改类型」机制——字面项改回
+                   占位=删后重加（最贴图最小机制）。项间加号、每项后「删」、行尾
+                   「+ 加一项」；相邻占位项行下提示、不拦截 -->
+              <div class="li-wstruct-idrow">
+                <span class="li-wstruct-id-label">标识：</span>
+                <template v-for="(part, pi) in track.identity" :key="`tpart-${ti}-${pi}`">
+                  <span v-if="pi > 0" class="li-wstruct-id-plus">+</span>
+                  <el-select
+                    v-if="part.capture"
+                    :model-value="part.capture"
+                    size="small"
+                    class="li-wstruct-id-select"
+                    placeholder="选占位词"
+                    @update:model-value="setWorkIdentityPartKind(track.identity, pi, $event)"
+                  >
+                    <el-option v-for="c in workIdentityCandidatesOf(track.rows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
+                    <el-option label="字面分隔" value="__literal__" />
+                  </el-select>
+                  <span v-else class="li-wstruct-id-lit">
+                    <span class="li-wstruct-id-lit-label">字面</span>
+                    <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
+                  </span>
+                  <el-button size="small" text type="danger" @click="removeWorkIdentityPart(track.identity, pi)">删</el-button>
+                </template>
+                <el-button size="small" text class="li-wstruct-id-add" @click="addWorkIdentityPart(track.identity, workIdentityCandidatesOf(track.rows))">+ 加一项</el-button>
+              </div>
+              <p v-if="structureIdentityAdjacentHint(track.identity)" class="li-red-hint">{{ structureIdentityAdjacentHint(track.identity) }}</p>
+            </div>
+          </template>
+          <!-- 图两行口径小字（逐字）：主文件轨名随所选类型动态代入括注 -->
+          <p v-if="workSpec" class="li-red-hint">标识取自本轨匹配模式里的占位词，可加字面分隔，也可写 {所在目录}；各轨拼出的值相等才归为同一件作品，{{ workMainRoleWord }}的值决定是哪件作品。拼不出的轨挂不上，保存时提示。</p>
+          <p v-if="workSpec" class="li-red-hint">下拉里是本轨匹配模式里出现过的占位词和 {所在目录}；点「+ 加一项」在末尾加一项，选「字面分隔」可填 _ 这类固定字符。</p>
+        </section>
+
+        <!-- ✚22 说明文件区（说明规则页·决策25，照已审图 structure-match-target-note
+             实施）：说明文件只写在说明规则里——不占轨、不导入，内容进所选的维度；
+             卡=名称+内容去向（多选）+行编辑器+标识拼接行（✚18 同一控件——标识与
+             某件作品的值相等就挂上，拼不出就不挂；决策18/19）；「+ 加说明文件」
+             追加。说明规则没有「产出」区与「合成策略」区（决策25 收窄），保存闸
+             错误清单落在本区尾部 -->
+        <section v-if="isNoteFace" class="li-red-sec">
+          <div class="li-red-zone-head">
+            <span class="li-red-zone-title li-wstruct-zone-title">说明文件（{{ noteForm.notes.length }}）</span>
+            <span class="li-wstruct-zonenote">不占轨、不导入，内容进所选的维度；可加多份</span>
+          </div>
+          <div v-for="(note, ni) in noteForm.notes" :key="`nnote-${ni}`" class="li-wstruct-track">
+            <div class="li-wstruct-track-head">
+              <span class="li-wstruct-track-name">{{ note.name || '说明文件' }}</span>
+              <span class="li-wstruct-cell-label">内容去向：</span>
+              <el-select v-model="note.content" multiple collapse-tags class="li-wstruct-dims">
+                <el-option v-for="d in CONTENT_BINDING_DIMENSIONS" :key="d.value" :label="d.label" :value="d.value" />
+              </el-select>
+              <span class="li-wstruct-spacer"></span>
+            </div>
+            <CondxRowsEditor
+              v-model:rows="note.rows"
+              :occur-drift="workNoteDriftSlice(ni)"
+              :extractions-json-mode="extractionsJsonMode"
+              add-label="+ 加条件"
+              :agg-mode="true"
+              :ref-label-of="refRuleLabel"
+              @edit-row="(r, no) => openWorkRowEdit(r, no, 'note', ni)"
+              @moved="(m) => onWorkRowsMoved('note', ni, m)"
+            />
+            <!-- ✚18 标识拼接行（与轨卡同一控件、按图改——占位项=下拉、字面项=框上
+                 标「字面」的纯输入框；可空——为空不挂、恒可选） -->
+            <div class="li-wstruct-idrow">
+              <span class="li-wstruct-id-label">标识：</span>
+              <template v-for="(part, pi) in note.identity" :key="`npart-${ni}-${pi}`">
+                <span v-if="pi > 0" class="li-wstruct-id-plus">+</span>
+                <el-select
+                  v-if="part.capture"
+                  :model-value="part.capture"
+                  size="small"
+                  class="li-wstruct-id-select"
+                  placeholder="选占位词"
+                  @update:model-value="setWorkIdentityPartKind(note.identity, pi, $event)"
+                >
+                  <el-option v-for="c in workIdentityCandidatesOf(note.rows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
+                  <el-option label="字面分隔" value="__literal__" />
+                </el-select>
+                <span v-else class="li-wstruct-id-lit">
+                  <span class="li-wstruct-id-lit-label">字面</span>
+                  <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
+                </span>
+                <el-button size="small" text type="danger" @click="removeWorkIdentityPart(note.identity, pi)">删</el-button>
+              </template>
+              <el-button size="small" text class="li-wstruct-id-add" @click="addWorkIdentityPart(note.identity, workIdentityCandidatesOf(note.rows))">+ 加一项</el-button>
+            </div>
+            <p v-if="structureIdentityAdjacentHint(note.identity)" class="li-red-hint">{{ structureIdentityAdjacentHint(note.identity) }}</p>
+          </div>
+          <div class="li-wstruct-addrow">
+            <!-- 图两行口径小字（逐字）＋加按钮同行 -->
+            <span class="li-red-hint">标识与某件作品的值相等就挂上；拼不出就不挂。说明文件恒为可选，没匹配上不影响作品。</span>
+            <span class="li-wstruct-spacer"></span>
+            <el-button size="small" text @click="addWorkNote">+ 加说明文件</el-button>
+          </div>
+          <p v-if="isNoteFace" class="li-red-hint">识别时先跑完所有作品规则，再跑所有说明规则——说明规则在规则管理页的位置不影响它能挂到哪件作品，只影响多条说明规则争同一个文件时谁先。</p>
+          <!-- 保存闸门错误清单（决策25 前端第一道闸：镜像内核 validateNoteStructure
+               与收窄面——提取动作/合成策略/作品类型/轨/成员携带着即拒） -->
+          <p v-for="(e, ei) in noteGateErrors" :key="`ng-${ei}`" class="li-red-row-hint">{{ e }}</p>
+        </section>
+
+        <!-- 产出区：提取元数据一产出（决策1/7——聚合成作品/元数据文件/作品集聚合
+             三产出随旧聚合模型退役）；条目符号前缀已全数去除（BT 决策5）；结构
+             规则页（✚6/✚17）产出区只剩提取元数据——区块标题与计数合并为一行，
+             作品规则标注「成员文件的元数据（可选）」、作品集规则标注「成员作品的
+             元数据（可选）」（决策12）；说明规则没有本区（决策25 收窄⑤——说明
+             文件不从文件名提取元数据） -->
+        <section v-if="!isNoteFace" class="li-red-sec">
+          <!-- ✚17：结构规则页（work/workset）=合并单行标题「产出（N）」；元数据页
+               同步合并（决策15 三类规则页一致），保留提取段 JSON 高级模式开关 -->
+          <div v-if="isWorkFace || isWorksetFace" class="li-red-zone-head">
+            <span class="li-red-zone-title">产出（{{ extractionRows.length }}）</span>
+          </div>
+          <div v-else class="li-red-sec-head">
+            <h4 class="li-red-sec-title">产出（{{ extractionRows.length }}）</h4>
             <el-button size="small" text @click="toggleExtractionsJson">
               {{ extractionsJsonMode ? '切回结构化编辑' : '高级（JSON）' }}
             </el-button>
           </div>
-          <p class="li-red-hint">
+          <p v-if="isMetaFace" class="li-red-hint">
             元数据只在这里产生：把匹配区某个捕获槽的值「赋给维度」才是识别——匹配命中而产出没有赋值行时，不产出任何元数据
           </p>
 
-          <template v-if="!extractionsJsonMode">
-            <div class="li-red-zone-head">
-              <!-- 产出计数=提取行数+「元数据文件」条目数+「聚合成作品」条目数（平级产出各计一条） -->
-              <span class="li-red-zone-title">产出（{{ productionCount }}）</span>
-            </div>
+          <template v-if="isWorkFace || isWorksetFace || !extractionsJsonMode">
             <!-- 提取元数据汇总卡（D 帧3「提取元数据（2）：作者←{作者} 标题←{标题}」） -->
             <div v-if="extractionRows.length" class="li-out-card li-red-metadata-card">
               <div class="li-condx-card-line">
@@ -183,87 +435,114 @@
                   <el-option v-for="d in dimOptionsOf(row)" :key="d.value" :label="d.label" :value="d.value" />
                 </el-select>
                 <span class="li-red-arrow">←</span>
-                <el-select v-model="row.from" size="small" placeholder="来源" class="li-red-ex-from">
-                  <el-option v-for="f in FROM_OPTIONS" :key="f.value" :label="f.label" :value="f.value" />
-                </el-select>
-                <el-select
-                  v-if="row.from === 'scan'"
-                  v-model="row.scanScope"
-                  size="small"
-                  placeholder="扫描范围"
-                  class="li-red-ex-scan"
-                >
-                  <el-option v-for="s in SCAN_SCOPE_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
-                </el-select>
-                <el-select
-                  v-if="row.from === 'capture'"
-                  :model-value="`${row.captureRow}/${row.captureName}`"
-                  size="small"
-                  placeholder="占位词（只列上半声明的 行N·{词}）"
-                  class="li-red-ex-capture"
-                  @update:model-value="setRowCapture(row, $event)"
-                >
-                  <el-option
-                    v-for="c in captureList"
-                    :key="`${c.row}/${c.group}`"
-                    :label="`第 ${c.row} 行 · {${c.word}}`"
-                    :value="`${c.row}/${c.group}`"
-                  />
-                </el-select>
-                <el-select
-                  v-else-if="row.from === 'refCapture'"
-                  :model-value="`${row.refRule}/${row.captureRow}/${row.captureName}`"
-                  size="small"
-                  placeholder="供给方·占位词"
-                  class="li-red-ex-capture"
-                  @update:model-value="setRowRefCapture(row, $event)"
-                >
-                  <el-option-group
-                    v-for="g in refCaptureGroups"
-                    :key="`${g.ruleId}/${g.index}`"
-                    :label="`${g.label}（供给方 ${g.index}）`"
+                <!-- 结构规则面（决策22·第九版）：选卡再选占位词——来源恒占位词
+                    （无来源下拉、不列占位词以外的来源、无 when/仅序列勾选）；
+                     卡=轨卡（角色值）/说明卡（名称）/成员条件卡（组序），占位词
+                     候选=所选卡匹配模式声明面内的 {词} -->
+                <template v-if="isWorkFace || isWorksetFace">
+                  <el-select
+                    :model-value="structureCardKeyOf(row)"
+                    size="small"
+                    placeholder="来源卡"
+                    class="li-red-ex-from"
+                    @update:model-value="setRowStructureCard(row, $event)"
+                  >
+                    <el-option v-for="c in structureExtractionCards" :key="c.value" :label="c.label" :value="c.value" />
+                  </el-select>
+                  <el-select
+                    :model-value="row.captureName"
+                    size="small"
+                    :disabled="!row.cardKind"
+                    placeholder="占位词（只列所选卡声明的 {词}）"
+                    class="li-red-ex-capture"
+                    @update:model-value="row.captureName = $event"
+                  >
+                    <el-option v-for="c in cardCaptureOptions(row)" :key="c.group" :label="`{${c.word}}`" :value="c.group" />
+                  </el-select>
+                </template>
+                <template v-else>
+                  <el-select v-model="row.from" size="small" placeholder="来源" class="li-red-ex-from">
+                    <el-option v-for="f in FROM_OPTIONS" :key="f.value" :label="f.label" :value="f.value" />
+                  </el-select>
+                  <el-select
+                    v-if="row.from === 'scan'"
+                    v-model="row.scanScope"
+                    size="small"
+                    placeholder="扫描范围"
+                    class="li-red-ex-scan"
+                  >
+                    <el-option v-for="s in SCAN_SCOPE_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
+                  </el-select>
+                  <el-select
+                    v-if="row.from === 'capture'"
+                    :model-value="`${row.captureRow}/${row.captureName}`"
+                    size="small"
+                    placeholder="占位词（只列上半声明的 行N·{词}）"
+                    class="li-red-ex-capture"
+                    @update:model-value="setRowCapture(row, $event)"
                   >
                     <el-option
-                      v-for="c in g.captures"
-                      :key="`${g.ruleId}/${c.row}/${c.group}`"
-                      :label="`${g.label} · 第 ${c.row} 行 · {${c.word}}`"
-                      :value="`${g.ruleId}/${c.row}/${c.group}`"
+                      v-for="c in captureList"
+                      :key="`${c.row}/${c.group}`"
+                      :label="`第 ${c.row} 行 · {${c.word}}`"
+                      :value="`${c.row}/${c.group}`"
                     />
-                  </el-option-group>
-                  <!-- 失效占位词残影选项（剧本三·帧1）：仅供行上呈现，不可重选 -->
-                  <el-option
-                    v-for="o in refCaptureStaleOptions"
-                    :key="`stale-${o.value}`"
-                    :label="o.label"
-                    :value="o.value"
-                    disabled
+                  </el-select>
+                  <el-select
+                    v-else-if="row.from === 'refCapture'"
+                    :model-value="`${row.refRule}/${row.captureRow}/${row.captureName}`"
+                    size="small"
+                    placeholder="供给方·占位词"
+                    class="li-red-ex-capture"
+                    @update:model-value="setRowRefCapture(row, $event)"
+                  >
+                    <el-option-group
+                      v-for="g in refCaptureGroups"
+                      :key="`${g.ruleId}/${g.index}`"
+                      :label="`${g.label}（供给方 ${g.index}）`"
+                    >
+                      <el-option
+                        v-for="c in g.captures"
+                        :key="`${g.ruleId}/${c.row}/${c.group}`"
+                        :label="`${g.label} · 第 ${c.row} 行 · {${c.word}}`"
+                        :value="`${g.ruleId}/${c.row}/${c.group}`"
+                      />
+                    </el-option-group>
+                    <!-- 失效占位词残影选项（剧本三·帧1）：仅供行上呈现，不可重选 -->
+                    <el-option
+                      v-for="o in refCaptureStaleOptions"
+                      :key="`stale-${o.value}`"
+                      :label="o.label"
+                      :value="o.value"
+                      disabled
+                    />
+                  </el-select>
+                  <el-input
+                    v-else-if="row.from === 'constant' || row.from === 'adjudication'"
+                    v-model="row.constant"
+                    size="small"
+                    placeholder="常量值"
+                    class="li-red-ex-const"
                   />
-                </el-select>
-                <el-input
-                  v-else-if="row.from === 'constant' || row.from === 'adjudication'"
-                  v-model="row.constant"
-                  size="small"
-                  placeholder="常量值"
-                  class="li-red-ex-const"
-                />
+                </template>
                 <el-button size="small" text type="danger" @click="removeExtractionRow(i)">删行</el-button>
               </div>
               <div class="li-red-ex-sub">
-                <template v-if="row.from === 'scan'">
+                <template v-if="!isWorkFace && !isWorksetFace && row.from === 'scan'">
                   <span class="li-red-scan-note">
                     贪婪识别=扫描候选片段（括号内/分隔符切分/整段）×库内{{ scanDimLabel(row.dimension) }}集合精确比对，查不到不提取；
                     标签全收，作者歧义不填
                   </span>
                 </template>
-                <span v-if="row.from !== 'scan' && row.from !== 'constant' && row.from !== 'adjudication'" class="li-red-strip-note">
+                <span v-if="!isWorkFace && !isWorksetFace && row.from !== 'scan' && row.from !== 'constant' && row.from !== 'adjudication'" class="li-red-strip-note">
                   剥壳由字面括号模板承载：首组内名（[{标签}]{任意}）即多组目录名取首组内名、尾段吞掉
                 </span>
                 <el-input v-model="row.roleName" size="small" placeholder="角色名（可空）" class="li-red-ex-role" />
-                <label v-if="row.from !== 'scan'" class="li-red-cond">
+                <label v-if="!isWorkFace && !isWorksetFace && row.from !== 'scan'" class="li-red-cond">
                   <input v-model="row.seqOnly" type="checkbox">
                   <span>仅序列成员产出</span>
                 </label>
-                <span v-if="extractionRowHasOtherConds(row) && row.from !== 'scan'" class="li-red-other">含其他手写条件（高级 JSON 模式可编辑）</span>
+                <span v-if="!isWorkFace && !isWorksetFace && extractionRowHasOtherConds(row) && row.from !== 'scan'" class="li-red-other">含其他手写条件（高级 JSON 模式可编辑）</span>
               </div>
               <p v-if="extractionRowHint(row)" class="li-red-row-hint">{{ extractionRowHint(row) }}</p>
               <!-- 位次漂移提示（提取面）：capture 引用受影响组名、或 when 条件
@@ -275,9 +554,10 @@
               </div>
             </template>
             <el-button size="small" text @click="addExtractionRow">+ 提取元数据</el-button>
+            <span v-if="isWorkFace || isWorksetFace" class="li-red-hint">{{ isWorksetFace ? '成员作品的元数据（可选）' : '成员文件的元数据（可选）' }}</span>
           </template>
 
-          <template v-else>
+          <template v-else-if="isMetaFace">
             <el-input
               v-model="extractionsText"
               type="textarea"
@@ -289,112 +569,21 @@
             <p class="li-red-hint">JSON 数组（dimension / from / captureName / constant / roleName / when 条件表达式）</p>
           </template>
 
-          <!-- 作品集聚合条目（BT·按分组绑定·已审图 bs-target-flow.png）：可多条，每条
-               绑一个分组（卡内「分组」下拉=分组区里尚未被其它聚合占用的项——1:1）+ 一条
-               集名来源（卡内「集名 ← {集名}」只列所绑分组项产生行的捕获——集名与成员
-               同源，集名的唯一来源）；未选分组/未选集名/所绑分组产生行无可用捕获时保存
-               被拦、卡内红字、其余输入保留。分组区一行
-               不动（聚合入口留在这里，不在分组行加按钮——决策1） -->
-          <div
-            v-for="(ws, wi) in workSetAggregations"
-            :key="`ws-${ws.seq}`"
-            class="li-out-card li-red-metadata-card"
-            :class="{ 'is-invalid': worksetRowInvalid(ws) }"
-          >
-            <div class="li-condx-card-line">
-              <span class="li-condx-card-tpl" :title="WORKSET_CARD_LABEL">{{ WORKSET_CARD_LABEL }}</span>
-              <el-button size="small" text type="danger" @click="removeWorkSetAggregation(wi)">[移除]</el-button>
-            </div>
-            <div class="li-workset-body">
-              <!-- 分组下拉（图内「✚ 分组：」）：候选=分组区尚未被其它聚合选走的项
-                   （被聚合成作品或其它条目选走的不出现）；空态/全占用态给可读说明，
-                   已占用态在卡内补一行「该分组已用于…」 -->
-              <div class="li-workset-row">
-                <span class="li-workset-label">{{ WORKSET_GROUP_LABEL }}</span>
-                <el-select
-                  :model-value="groupingRefValue(ws.grouping)"
-                  size="small"
-                  class="li-workset-group-select"
-                  placeholder="选择分组"
-                  @update:model-value="setWorkSetGrouping(ws, $event)"
-                >
-                  <el-option v-for="o in worksetGroupOptions(ws)" :key="o.value" :label="o.label" :value="o.value" />
-                </el-select>
-                <span v-if="worksetGroupTakenBy(ws)" class="li-red-row-hint">{{ worksetGroupTakenNote(worksetGroupTakenBy(ws)) }}</span>
-              </div>
-              <p v-if="worksetGroupEmptyNote(ws)" class="li-red-row-hint">{{ worksetGroupEmptyNote(ws) }}</p>
-              <!-- 集名行（图内「✚ 集名 ← {集名}」）：只列所绑分组项产生行的命名捕获
-                   （未选分组=空），取值即该条目归集出的作品集的集名 -->
-              <div class="li-workset-row">
-                <span class="li-workset-label">{{ WORKSET_NAME_LABEL }}</span>
-                <el-select
-                  :model-value="worksetNameValue(ws)"
-                  size="small"
-                  class="li-workset-capture-select"
-                  :placeholder="WORKSET_NAME_PLACEHOLDER"
-                  @update:model-value="setWorkSetName(ws, $event)"
-                >
-                  <el-option
-                    v-for="c in worksetNameCandidatesOf(ws)"
-                    :key="`${c.row}/${c.group}`"
-                    :label="`第 ${c.row} 行 · {${c.word}}`"
-                    :value="`${c.row}/${c.group}`"
-                  />
-                </el-select>
-                <span class="li-workset-text">{{ WORKSET_NAME_NOTE }}</span>
-              </div>
-              <!-- 预览行（图内「预览：第 2 行模板成套的 20 个文件 → 一个作品集，集名取
-                   公共段」同型）：随所选分组与集名来源实时改口 -->
-              <p class="li-workset-text">{{ worksetPreviewText(worksetGroupBlockLabel(ws), worksetNameSource(ws)) }}</p>
-              <!-- 集名行实时提示（未选分组=「先选分组——…」；所绑目录分组的产生行失效
-                   =「目录分组 · 第 N 行 不是目录条件行——…」指路句；所绑分组产生行无可用
-                   捕获=「所选分组的条件行没有可用捕获——…」） -->
-              <p v-if="worksetNameRowHint(ws)" class="li-red-row-hint">{{ worksetNameRowHint(ws) }}</p>
-              <!-- 保存闸门红字（保存被拦时卡片红字、其余输入保留） -->
-              <template v-if="worksetSaveBlocked">
-                <p v-for="(e, ei) in worksetRowErrors(ws)" :key="`ws-err-${wi}-${ei}`" class="li-red-row-hint">{{ e }}</p>
-              </template>
-            </div>
-          </div>
-          <el-button size="small" text @click="addWorkSetAggregation">+ 作品集聚合</el-button>
-          <!-- 元数据文件条目（产出区平级条目·决策1，与「聚合成作品」平级、可各自
-               单独添加或并存）：未加=「+ 元数据文件」添加入口（剧本A 帧1）；加了
-               =条目卡（[打开]进指派弹窗、[移除]去产出） -->
-          <div v-if="metadataFileProduction" class="li-out-card li-red-metadata-card">
-            <div class="li-condx-card-line">
-              <span class="li-condx-card-tpl" :title="metadataFileSummary">{{ metadataFileSummary }}</span>
-              <el-button size="small" text @click="openMetadataDialog">[打开]</el-button>
-              <el-button size="small" text type="danger" @click="removeMetadataFile">[移除]</el-button>
-            </div>
-          </div>
-          <el-button v-else size="small" text @click="openMetadataDialog">+ 元数据文件</el-button>
-          <!-- 聚合成作品条目（D 帧3「聚合成作品 · 图文（article）  [ 编辑 ] [移除]」）：
-               分组绑定声明（作品标识=绑定分组）+类型+轨道分配（两步弹窗） -->
-          <div v-if="aggProduction" class="li-out-card" :class="{ 'is-invalid': aggErrors.length > 0 }">
-            <div class="li-condx-card-line">
-              <span class="li-condx-card-tpl" :title="aggCardText">{{ aggCardText }}</span>
-              <el-button size="small" text @click="openTrackDialog">[ 编辑 ]</el-button>
-              <el-button size="small" text type="danger" @click="removeAggregateProduction">[移除]</el-button>
-            </div>
-          </div>
-          <template v-else>
-            <el-button size="small" text :disabled="aggAdditionGated" @click="openTrackDialog">+ 聚合成作品</el-button>
-            <!-- gating 附注（D 帧4「（需分组声明或序列行，暂不可加）」）：置灰有因，
-                 加分组声明（帧1）即解 -->
-            <span v-if="aggAdditionGated" class="li-red-hint">（{{ AGG_ADDITION_GATING_NOTE }}）</span>
+          <!-- 结构保存闸门错误清单（阶段8/9 前端第一道闸：作品=必含轨留空/参与的轨
+               标识为空等；作品集=成员条件非空/归集依据三选一/占位词声明面等——
+               保存与预览共用同一清单，不过闸门不保存） -->
+          <template v-if="isWorkFace">
+            <p v-for="(e, ei) in workGateErrors" :key="`wg-${ei}`" class="li-red-row-hint">{{ e }}</p>
           </template>
-          <!-- 「元数据文件」产出保存闸门错误清单 -->
-          <p v-for="(e, ei) in metadataFileErrors" :key="`mfm-${ei}`" class="li-red-row-hint">{{ e }}</p>
-          <!-- 聚合面保存闸门错误清单（聚合产出在场才求值渲染——耦合面8 顺批修复：
-               无聚合产出时不产出「缺少分组绑定/缺少分轨入口」类聚合配置错误提示） -->
-          <template v-if="aggProduction">
-            <p v-for="(e, ei) in aggErrors" :key="`agg-${ei}`" class="li-red-row-hint">{{ e }}</p>
+          <template v-if="isWorksetFace">
+            <p v-for="(e, ei) in worksetGateErrors" :key="`wsg-${ei}`" class="li-red-row-hint">{{ e }}</p>
           </template>
         </section>
 
         <!-- 合成策略（随旧表单随迁）：角色绑定 + 维度策略（提取元数据产出在场即相关，
-             聚合并存已放开——决策10） -->
-        <section class="li-red-sec">
+             聚合并存已放开——决策10）；说明规则没有本区（决策25 收窄⑤——正文整段
+             进一个维度，没有多来源需要合成） -->
+        <section v-if="!isNoteFace" class="li-red-sec">
           <div class="li-red-sec-head">
             <h4 class="li-red-sec-title">合成策略<span class="li-red-sec-note">该规则产出声明的合成方式</span></h4>
           </div>
@@ -436,213 +625,17 @@
           :row="condxRowEditTarget"
           :no="condxRowEditNo"
           :mode="condxRowEditMode"
-          :root-rows="condxRows"
-          :occur-drift="occurDrift"
+          :root-rows="condxRowEditRootRows ?? condxRows"
+          :occur-drift="condxRowEditOccurDrift"
           :ref-scope-candidates="refScopeCandidates"
           @confirm="onCondxRowEditConfirm"
           @cancel="onCondxRowEditCancel"
         />
 
-        <!-- 聚合成作品弹窗（D 帧2·三子句定稿轮）：分组绑定行（作品标识=绑定的分组
-             ——下拉可换绑分组区声明）+ 两步（第一步·作品类型下拉〔清单含插件自
-             定义类型〕→第二步·轨道分配：条件行→角色，角色下拉按类型规约过滤）。
-             深拷贝草稿编辑、〔确定〕就地回写产出卡；footer 恒两按钮（高度静态）；
-             常驻挂载、开关纯由 state 控制 -->
-        <AutoHeightDialog
-          v-model:state="trackDialogState"
-          width="min(680px, 94vw)"
-          :close-on-click-modal="false"
-          :close-on-press-escape="false"
-          :show-close="false"
-        >
-          <template #header>
-            <div class="li-red-header">
-              <span class="li-red-title">聚合成作品 · {{ descInput }}</span>
-            </div>
-          </template>
-          <div v-if="trackDraft" class="li-red-body li-red-track-body">
-            <!-- 分组绑定行（D 帧2「分组：[按 {作品}+{序号} 分组▾]」）：作品标识=
-                 绑定的分组，不再单独声明、不悬于产出区上方；可换绑分组区的显式
-                 声明或自动项（目录行的目录分组、序列行的序列群键——选定即绑自动项
-                 引用，不物化为声明） -->
-            <div class="li-red-agg-track li-red-agg-grouping">
-              <span class="li-red-label">分组：</span>
-              <el-select
-                :model-value="trackGroupingValue"
-                size="small"
-                class="li-red-agg-role"
-                placeholder="选择分组声明"
-                @update:model-value="setTrackGrouping"
-              >
-                <el-option
-                  v-for="o in bindableGroupOptions"
-                  :key="o.value"
-                  :label="o.label"
-                  :value="o.value"
-                />
-              </el-select>
-            </div>
-            <p class="li-red-agg-step">第一步·作品类型:</p>
-            <el-select
-              v-if="trackTypeOptions.length"
-              v-model="trackDraft.workType"
-              size="small"
-              class="li-red-agg-role"
-              placeholder="选择作品类型"
-              @change="onTrackTypeChange"
-            >
-              <el-option
-                v-for="t in trackTypeOptions"
-                :key="t.value"
-                :label="`${t.label}（${t.value}）`"
-                :value="t.value"
-              />
-            </el-select>
-            <p v-else class="li-red-error">
-              类型清单不可用（资源类型注册表查询失败或为空）——无法分配轨道；可关闭弹窗稍后重试
-            </p>
-            <p class="li-red-hint">
-              选定类型后亮出该类型的可用轨清单（如：类型「视频」的可用轨：视频主体（必含）· 视频轨 · 音频轨 · 字幕轨 · 缩略图），再把各条件行分到其中的角色
-            </p>
-            <template v-if="trackSpec">
-              <p class="li-red-summary">{{ aggAvailableTracksText(trackSpec) }}</p>
-              <p class="li-red-agg-step">第二步·轨道分配:</p>
-              <div v-for="t in trackAssignRows" :key="t.no" class="li-red-agg-track">
-                <span class="li-condx-card-no">第 {{ t.no }} 行</span>
-                <span class="li-condx-card-tpl" :title="t.text">· {{ t.text }}</span>
-                <span class="li-red-arrow">→</span>
-                <el-select
-                  :model-value="trackRoleOf(t.no)"
-                  size="small"
-                  class="li-red-agg-role"
-                  placeholder="未分配"
-                  clearable
-                  @update:model-value="setTrackRole(t.no, $event)"
-                  @clear="setTrackRole(t.no, '')"
-                >
-                  <el-option
-                    v-for="r in trackRoleOptions"
-                    :key="r"
-                    :label="aggRoleDisplay(trackSpec, r)"
-                    :value="r"
-                  />
-                </el-select>
-              </div>
-              <p class="li-red-hint">
-                必含轨所在行承载聚合作品的主导文件（每组恰一命中，否则该组不成立）；未分配的条件行只作分组键源、其命中文件不入轨
-              </p>
-            </template>
-            <p v-if="trackDialogError" class="li-red-row-hint">{{ trackDialogError }}</p>
-          </div>
-          <template #footer>
-            <div class="li-cred-actions">
-              <el-button @click="trackDialogState = false">取消</el-button>
-              <el-button type="primary" @click="confirmTrackDialog">确定</el-button>
-            </div>
-          </template>
-        </AutoHeightDialog>
-
-        <!-- 分组声明弹窗：键源（匹配行捕获/序列群键）+键（捕获可拼接；序列群键=
-             选序列行）——目录不是手写声明的键源（目录分组由目录条件行派生为
-             自动项）。深拷贝草稿编辑、〔确定〕就地回写声明块；常驻挂载、开关纯由
-             state 控制 -->
-        <AutoHeightDialog
-          v-model:state="groupDialogState"
-          width="min(560px, 94vw)"
-          :close-on-click-modal="false"
-          :close-on-press-escape="false"
-          :show-close="false"
-        >
-          <template #header>
-            <div class="li-red-header">
-              <span class="li-red-title">分组声明</span>
-            </div>
-          </template>
-          <div v-if="groupDraft" class="li-red-body">
-            <div class="li-red-inline-row">
-              <span class="li-red-label">键源：</span>
-              <el-select v-model="groupDraft.keySource" size="small" class="li-red-agg-role" @change="onGroupKeySourceChange">
-                <el-option v-for="o in GROUP_KEY_SOURCE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-              </el-select>
-              <span v-if="groupDraft.keySource === 'capture'" class="li-red-hint">（另可选：序列群键）</span>
-            </div>
-            <template v-if="groupDraft.keySource === 'capture'">
-              <div class="li-red-agg-identity">
-                <span class="li-red-label">键：</span>
-                <template v-for="(part, pi) in groupDraft.parts" :key="pi">
-                  <el-select
-                    :model-value="part.capture ? `${part.row}/${part.capture}` : ''"
-                    size="small"
-                    class="li-red-agg-ident"
-                    placeholder="选占位词捕获"
-                    @update:model-value="setGroupDraftPart(pi, $event)"
-                  >
-                    <el-option-group v-for="g in identityGroups" :key="g.row" :label="`第${g.row}行`">
-                      <el-option
-                        v-for="c in g.candidates"
-                        :key="`${g.row}/${c.group}`"
-                        :label="`{${c.word}}`"
-                        :value="`${g.row}/${c.group}`"
-                      />
-                    </el-option-group>
-                  </el-select>
-                  <el-button
-                    v-if="groupDraft.parts.length > 1"
-                    size="small"
-                    text
-                    type="danger"
-                    @click="groupDraft.parts.splice(pi, 1)"
-                  >删</el-button>
-                </template>
-                <el-button size="small" text @click="addGroupDraftPart">+ 加一部分</el-button>
-              </div>
-              <p class="li-red-hint">
-                分组键=逐文件属性，可拼接（如 第1行{作品}+第1行{序号}）；分组只在此声明、作用于匹配求值后的命中集
-              </p>
-            </template>
-            <template v-else-if="groupDraft.keySource === 'seqKey'">
-              <div class="li-red-agg-identity">
-                <span class="li-red-label">键：</span>
-                <el-select
-                  :model-value="groupDraft.parts[0] && groupDraft.parts[0].capture ? String(groupDraft.parts[0].row) : ''"
-                  size="small"
-                  class="li-red-agg-ident"
-                  placeholder="选序列行"
-                  @update:model-value="setGroupDraftSeqRow($event)"
-                >
-                  <el-option v-for="s in seqRowOptions" :key="s.row" :label="`第${s.row}行 · ${s.text}`" :value="String(s.row)" />
-                </el-select>
-              </div>
-              <p class="li-red-hint">序列群键：同一序列组的成员共享群键，每序列组一件作品</p>
-            </template>
-          </div>
-          <template #footer>
-            <div class="li-cred-actions">
-              <el-button @click="groupDialogState = false">取消</el-button>
-              <el-button type="primary" @click="confirmGroupDecl">确定</el-button>
-            </div>
-          </template>
-        </AutoHeightDialog>
-
-        <!-- 元数据文件弹窗（元数据文件映射与聚合解耦·剧本A 帧2/帧3·彻底解耦轮）：
-             「元数据文件」产出唯一指派面——勾选本规则条件行+内容去向（一行可
-             多选）+分组绑定（A 帧2「分组：[按 {作品}+{序号} 分组▾]」——自动项+
-             显式声明并列下拉；映射单用必选、并用可清空缺省〔=聚合成作品所绑
-             分组，装载时物化为显式引用〕）；
-             确定回写产出（勾选未选去向=帧3 拦截态：⚠ 行+[知道了]、勾选保留）；
-             轨道随行标注随聚合产出在场才显示；
-             常驻挂载、开关纯由 state 控制 -->
-        <MetadataFileDialog
-          v-model:state="metadataDialogState"
-          :rule-title="descInput"
-          :rows="metadataDialogRows"
-          :show-tracks="!!aggProduction"
-          :bindings="metadataFileProduction && metadataFileProduction.contentBindings ? metadataFileProduction.contentBindings : []"
-          :bound-group-value="mfBoundGroupValue"
-          :group-options="metadataGroupOptions"
-          :has-aggregate="!!aggProduction"
-          @confirm="onMetadataConfirm"
-        />
+        <!-- ✚13「改标识」弹窗、「各轨从哪里取」来源表与三张旧配套弹窗已废（第八版：
+             决策19——标识挪到每轨/每说明项，✚18 拼接行直接在卡上编辑；决策1/7——
+             聚合成作品、分组声明、元数据文件三张弹窗随旧聚合模型与分组区退役，
+             元数据文件弹窗文件删除） -->
       </template>
 
       <!-- ================= 入口②：集规则调整（SetRulePanel「调整规则」，剧本E 语义随迁） ================= -->
@@ -746,22 +739,21 @@
 // 两段式规则编辑弹窗（剧本F）：主程序全局注册的 AutoHeightDialog 壳（内容随窗口
 // 高度封顶内滚，EntryConfirmDialog 先例——无需 import）。所有规则编辑处共用本
 // 组件，两入口挂载、按 mode 分形：
-//   ① rule（SubpageRules「编辑/新建」）——三子句形态（决策9/10·终审重梳轮）：
-//      匹配区=条件行（CondxRowsEditor 条件卡，谓词行布尔自由恒开+属性派生——
-//      聚合产出在场不再隐藏/清空提取与布尔能力）、分组区=分组项（每条目录行一项
-//      目录分组、每条序列行一项序列分组的只读自动项 + 手写声明〔属性选键：匹配行
-//      捕获/序列群键，可多条〕；声明为编辑面形态，保存时序列化映射到键字段——
-//      聚合产出绑定→identity 或 aggregate.grouping〔目录分组〕、元数据文件产出
-//      绑定→grouping）、产出区=产出零互斥并存（提取元数据/元数据文件/聚合成
-//      作品/作品集聚合；聚合产出卡显示绑定分组；分组区没有任何分组项时「+ 聚合
-//      成作品」置灰附因）。类别步退役：保存时推导落档类别（有聚合成作品产出=
-//      aggregate）；加载既有档案（两类）全部内容装进统一表单。聚合成作品弹窗
-//      （D 帧2）=分组绑定行+两步（第一步·作品类型下拉〔运行时注册表投影〕→
-//      第二步·轨道分配：条件行→角色，角色按类型规约过滤）；元数据文件弹窗
-//      （A 帧2）=勾选行+内容去向〔一行可多选〕+分组绑定〔分组区全部分组项下拉，
-//      不做占用过滤〕。保存校验=ruleFormModel 纯函数闸门（aggFormErrors+
-//      metadataFileFormErrors+未绑定声明拦截），载入校验在插件 Go 侧
-//      validateAggregateEntry/validateMetadataFileProduction。
+//   ① rule（SubpageRules「编辑/新建」）——四类别一面（多文件结构性匹配独立成
+//      层方案·阶段9；✚21 决策25）：顶部类别选择（✚1：元数据/作品/作品集/说明
+//      四选一）决定下方编辑面。元数据规则=匹配区（条件行，✚17 合并计数标题）+
+//      提取元数据产出+合成策略；作品规则=结构编辑面（阶段8：类型区/资源轨卡
+//      〔逐轨标识拼接行 ✚18〕；说明文件区随决策25 迁出作品面）；作品集规则=
+//      成员作品区（主文件条件行）+作品集标识卡（✚19 按什么归成一集三选一：序
+//      列群键/所属目录/手动拼接——手动拼接复用 ✚18 同一拼接行控件；✚20 选序
+//      列群键时另出「成套范围」二选一〔同目录内成套=缺省／跨目录成套——决策
+//      24〕）+集名卡（占位词组合选择器，可空走兜底）；说明规则=说明文件区（✚22，
+//      决策25——只有说明文件卡，没有「产出」区与「合成策略」区〔决策25 收窄⑤〕）。
+//      旧聚合模型随决策1/7 退役：分组区（✚16）与聚合成作品/元数据文件/作品集
+//      聚合三产出卡、三张配套弹窗（聚合成作品/分组声明/元数据文件）全部移除、
+//      零引用。保存校验=ruleFormModel 纯函数闸门（work/workset/note 结构闸门
+//      镜像内核校验，note 面另镜像决策25 收窄的提取动作/合成策略拒收；元数据=
+//      条件行/提取行校验），载入校验在插件 Go 侧。
 //   ② setAdjust（SetRulePanel「调整规则」）：上半=草稿识别形态（只读呈现），
 //      下半=指派行——剧本E 全部语义随迁：线索三族（序列 seqKey/目录段/文件名段）
 //      作为来源选项、默认指派预填、目录段多段连续勾选、互斥校验「一个维度只能有
@@ -780,7 +772,6 @@
 import { ref, computed, watch } from 'vue'
 import CondxRowEditDialog from './CondxRowEditDialog.vue'
 import CondxRowsEditor from './CondxRowsEditor.vue'
-import MetadataFileDialog from './MetadataFileDialog.vue'
 import {
   DIMENSION_OPTIONS,
   FROM_OPTIONS,
@@ -804,79 +795,54 @@ import {
   condxRefScopeProviders,
   condxRowsAllDirTarget,
   condxCaptures,
-  condxNormalizeTpl,
   condxNormalizeRows,
   condxRemoveRow,
   condxFindRowList,
   condxGroupWordOf,
   condxMoveRemapRefs,
   extractionCardView,
-  condxRowExtSuffix,
   aggTypeOptions,
   aggTypeSpecOf,
   aggAvailableTracksText,
-  aggRoleDisplay,
-  aggRoleRequired,
-  aggRoleShortLabel,
-  aggProductionSummary,
-  aggMetadataFileSummary,
-  aggIdentityCandidates,
+  aggRoleLabel,
   aggIdentityWordOf,
-  aggFormErrors,
-  metadataFileFormErrors,
-  worksetDirectoryGroupingError,
-  WORKSET_CARD_LABEL,
-  WORKSET_GROUP_LABEL,
-  WORKSET_NAME_LABEL,
-  WORKSET_NAME_PLACEHOLDER,
-  WORKSET_NAME_NOTE,
-  WORKSET_NAME_UNBOUND_HINT,
-  WORKSET_NAME_ROW_NO_CAPTURE,
-  WORKSET_SAVE_GROUP_MISSING,
-  WORKSET_SAVE_NAME_MISSING,
-  WORKSET_GROUP_EMPTY_NOTE,
-  WORKSET_GROUP_ALL_TAKEN_NOTE,
-  worksetGroupTakenNote,
-  worksetPreviewText,
-  worksetNameCandidatesOf as worksetNameCandidatesOfBinding,
-  GROUP_KEY_SOURCE_OPTIONS,
-  AGG_ADDITION_GATING_NOTE,
-  GROUP_DECL_UNBOUND_ERROR,
-  aggAdditionGated as aggAdditionGatedOf,
-  groupDeclBlockLabel,
-  groupDeclOptionLabel,
-  groupDeclIdentityParts,
-  groupDeclGrouping,
-  groupDeclFromIdentity,
-  groupDeclFromGrouping,
-  groupDeclShapeKey,
-  groupAutoBlockLabel,
-  groupAutoGrouping,
-  groupAutoIdentityParts,
-  groupAutoItems,
-  groupAutoOptionLabel,
-  groupAutoShapeKey,
-  groupingRefValue,
-  groupingRefOfValue,
-  groupingShapeKey,
-  AGG_GROUP_KEY_CAPTURE,
+  RULE_CATEGORY_OPTIONS,
+  STRUCTURE_IDENTITY_DIRECTORY_CAPTURE,
+  CONTENT_BINDING_DIMENSIONS,
+  structureTrackBoundText,
+  structureIdentityWordOf,
+  structureIdentityAdjacentHint,
+  WORKSET_GROUPING_OPTIONS,
+  WORKSET_SCOPE_OPTIONS,
+  workStructureFormOf,
+  workStructureSkeletonOf,
+  workStructureToSave,
+  workStructureFormErrors,
+  worksetStructureFormOf,
+  worksetStructureToSave,
+  worksetStructureFormErrors,
+  noteStructureFormOf,
+  noteStructureToSave,
+  noteStructureFormErrors,
   type CondxRowForm,
   type CondxRowNoMap,
   type CondxCaptureDecl,
   type CondxOccEntry,
   type ExtractionActionJSON,
-  type IdentityPartForm,
-  type AggregateProductionForm,
-  type ContentBindingForm,
-  type GroupingBindingForm,
-  type GroupingRef,
-  type GroupAutoItem,
-  type MetadataFileProductionForm,
-  type WorkSetAggregationSaveItem,
-  type GroupDeclForm,
-  type GroupKeySource,
+  type ExtractionCardRefJSON,
   type AggTypeSpec,
-  type AggIdentityCandidate
+  type WorkStructureForm,
+  type WorkStructureInput,
+  type WorkStructureSave,
+  type WorksetStructureForm,
+  type WorksetStructureInput,
+  type WorksetStructureSave,
+  type NoteStructureForm,
+  type NoteStructureInput,
+  type NoteStructureSave,
+  type StructureIdentityPartForm,
+  type StructureTrackForm,
+  type StructureNoteForm
 } from './ruleFormModel'
 
 // —— 入口载荷形态（父组件组装的普通对象） ——
@@ -893,18 +859,11 @@ interface RuleArchiveItem {
 }
 
 // rule 模式初始档案条目（SubpageRules 的 RuleEntryView 投影；conditions 为
-// v4 条件行列表——v4 档案条目唯一条件载体，模式树不再落档；category/identity/
-// aggregate 为聚合规则的三件声明（两级类别·阶段6 编辑面镜像的对端）；
-// metadataFile 为规则级「元数据文件」产出（与聚合产出平级，元数据规则与聚合
-// 规则均可携带——内容绑定已从 aggregate 迁出，读写一律走本键）。
+// v4 条件行列表——元数据档案条目唯一条件载体；category/structure 为四类别与
+// 结构声明（work/workset/note——阶段9 起透传装载；决策25 增 note）。旧聚合模型
+// 键（identity / aggregate / metadataFile / workSetAggregation）已随决策7 退役：
+// 内核载入读到即整条跳过（列入「载入失败」），本弹窗不再读取这些键。
 
-// 分组绑定的档案投影（与内核 GroupingBinding 同形）：mode=identity（键部分=
-// identity）| directory（产生行 row——须为目录条件行；不携带键部分）。
-interface GroupingBindingInput {
-  mode: string
-  row?: number
-  identity?: { row: number; capture: string }[]
-}
 interface RuleInput {
   id: string
   description: string
@@ -912,34 +871,13 @@ interface RuleInput {
   enabled: boolean
   isNew: boolean
   category?: string
-  identity?: { row: number; capture: string }[] | null
-  aggregate?: {
-    workType: string
-    // 聚合成作品所绑分组项为目录分组时的落档位（directory 形态）；标识/群键
-    // 分组落规则级 identity，两者互斥、只落其一
-    grouping?: GroupingBindingInput
-    tracks: { row: number; role: string }[]
-    companionUse?: string
-  } | null
-  metadataFile?: {
-    grouping?: GroupingBindingInput | null
-    contentBindings?: { row: number; dimension: string }[]
-  } | null
-  // workSetAggregation 为规则级「作品集聚合」产出（与既有三产出平级、并用零
-  // 互斥）：档案只落条目数组（每条=分组绑定 grouping + 集名来源 nameExtraction），
-  // 旧形态（单条对象）不做兼容。
-  workSetAggregation?: WorkSetAggregationInputItem[] | null
+  // structure 为作品/作品集规则的结构声明（v6 档案键；阶段9 起 SubpageRules 透传
+  // 本键——work=workType/tracks/notes、workset=members/grouping/name 两形态按
+  // category 分流装载）
+  structure?: WorkStructureInput | WorksetStructureInput | null
   conditions?: unknown
   extractions: unknown
   synthesis?: { dimPolicies?: { dimension: string; strategy: string }[] | null; roles?: { source: string; roleName: string }[] | null }
-}
-
-// 「作品集聚合」条目的档案投影（与内核 WorkSetAggregationProduction 同形）：分组绑定
-// + 集名来源（行号+捕获名——指本规则条件行声明面）。档案只落条目数组；缺
-// nameExtraction 的条目按无集名来源呈现（保存被拦，需在卡内选集名）。
-interface WorkSetAggregationInputItem {
-  grouping?: GroupingBindingInput | null
-  nameExtraction?: { row: number; capture: string } | null
 }
 
 // setAdjust 模式的集规则草稿（SetRulePanel 的 SetRuleSuggestion 结构投影）。
@@ -977,7 +915,7 @@ const props = defineProps<{
   // 档案全量规则列表（作用域附件通路：供给方候选与供给方占位词声明的数据源，
   // SubpageRules 传入）
   allRules?: RuleArchiveItem[] | null
-  // 资源类型注册表投影（聚合规则分轨入口的类型清单：内置 6 类+插件自定义类型，
+  // 资源类型注册表投影（✚2 作品类型的类型清单：内置类型+插件自定义类型，
   // SubpageRules 自规则管理视图透传；缺席=类型步不可用）
   aggTypes?: AggTypeSpec[] | null
   // 父组件回填的保存失败文案（后端构造期校验拒绝等）：弹窗内呈现、不关窗
@@ -995,34 +933,21 @@ const props = defineProps<{
 }>()
 
 // rule 模式保存载荷（完整规则条目 JSON——父组件原样进 saveRule；conditions
-// 为 v4 条件行（目录行可多段/挂作用域附件），pattern 不再发送；category/
-// identity/aggregate 为聚合规则的类别与两件声明（元数据规则三者缺省——
-// omitempty 落档零残留）。metadataFile=规则级「元数据文件」产出（内容绑定+
-// 分组绑定声明，分组只落 grouping 新键；元数据规则与聚合规则均可携带，未加
-// 产出=undefined 键不落档=omitempty 镜像）。
+// 为元数据类别的 v4 条件行；category/structure 为三类别与结构声明——结构规则
+// 不落 conditions（内核 prepareRuleEntryJSON 拒收），旧聚合产出键
+//（identity/aggregate/metadataFile/workSetAggregation）随决策7 退役、保存载荷
+// 恒不产出这些键（内核读到即整条拒收）。
 interface RuleSavePayload {
   id: string
   description: string
   source: string
   enabled: boolean
   category?: string
-  identity?: { row: number; capture: string }[]
-  aggregate?: {
-    workType: string
-    // 聚合成作品所绑分组项为目录分组时的落档位（directory 形态）；标识/群键
-    // 分组落规则级 identity，两者互斥、只落其一
-    grouping?: GroupingBindingInput
-    tracks: { row: number; role: string }[]
-    companionUse?: string
-  } | null
-  metadataFile?: {
-    grouping?: GroupingBindingInput
-    contentBindings?: { row: number; dimension: string }[]
-  }
-  // workSetAggregation 为「作品集聚合」产出条目数组（规则级落档位，未加产出=undefined
-  // 键不落档=omitempty 镜像）：每条 = 分组绑定 + 集名来源（恒写数组，旧单条形态不再落档）。
-  workSetAggregation?: WorkSetAggregationSaveItem[]
-  conditions: unknown
+  // structure 为结构声明落档位（work=workType/tracks/notes；workset=members/
+  // grouping/name——键序与内核 ruleEntryJSON 同序）；元数据规则不落本键
+  structure?: WorkStructureSave | WorksetStructureSave
+  // conditions 为元数据类别的 v4 条件行（结构规则=结构声明取代，不落本键）
+  conditions?: unknown
   extractions: unknown
   synthesis: { dimPolicies: { dimension: string; strategy: string }[]; roles: { source: string; roleName: string }[] }
 }
@@ -1092,7 +1017,11 @@ const headerNote = computed((): string => {
 //（保存时并入/移除「群组序号 ≥ 1」原子，其余手写条件原样保留）；row 为
 // capture 来源行号（v4：占位词捕获按「行N·{词}」寻址，1 起）；refRule 为
 // refCapture 来源的供给方规则 ID（本规则目录行作用域附件所引供给方；
-// refRule/row/captureName 三元寻址）。
+// refRule/row/captureName 三元寻址）。结构规则面（work/workset）走按卡引用
+//（决策22·第九版——行号寻址退役）：cardKind/cardTrack/cardGroup 为所引用卡
+// 的编辑态（轨卡按角色值、成员条件卡按组序；说明卡随决策25 退役——作品规则
+// 不再有说明文件、说明规则没有提取动作），此时 from 恒为 capture、无
+// when/seqOnly（后端同口径拒收）。
 interface ExtractionRow {
   dimension: string
   from: string
@@ -1104,6 +1033,9 @@ interface ExtractionRow {
   roleName: string
   seqOnly: boolean
   when: unknown
+  cardKind: '' | 'track' | 'member'
+  cardTrack: string
+  cardGroup: number
 }
 
 const descInput = ref('')
@@ -1120,739 +1052,287 @@ const condxRowEditTarget = ref<CondxRowForm | null>(null)
 const condxRowEditNo = ref(1)
 const condxRowEditMode = ref<'edit' | 'add'>('edit')
 
-// —— 三子句编辑态（决策9/10·终审重梳轮）：分组声明与三产出（类别步退役——
-//    落档类别=保存时推导：有聚合成作品产出=aggregate） ——
+// —— 类别与结构编辑态（多文件结构性匹配独立成层方案·第八版 阶段8/9；决策25
+// 第四类）——
 
-// 分组声明（分组区编辑态；声明=编辑面形态，保存时映射到键字段——聚合产出
-// 绑定→identity、元数据文件产出绑定→grouping〔只落新键〕）
-const groupDecls = ref<GroupDeclForm[]>([])
-let groupDeclUidSeq = 1
+// ✚1/✚21 类别：''=元数据规则（缺省类别，落档 category 键省略）；work=作品规则
+//（结构编辑面）；workset=作品集规则（✚7 编辑面）；note=说明规则（✚21/✚22 编辑
+// 面——只有说明文件区，决策25）
+const categoryInput = ref<'' | 'work' | 'workset' | 'note'>('')
 
-// 产出的分组绑定引用（decl=显式声明 uid 引用；auto=自动项引用——行派生只读
-// 项、选定即绑不物化为声明；null=未绑定——聚合成作品未绑=保存闸门拦；元数据
-// 文件未绑且无聚合产出=保存闸门拦，并用未绑=缺省〔聚合成作品所绑分组〕）
-const aggGroupingRef = ref<GroupingRef | null>(null)
-const mfGroupingRef = ref<GroupingRef | null>(null)
+// ✚2~✚3 结构编辑面（workForm）：workType / tracks 的表单态；标识为每轨各自一份
+//（✚18 拼接行在卡上就地编辑——决策17；说明文件区随决策25 迁出作品面）。
+const workForm = ref<WorkStructureForm>({ workType: '', tracks: [] })
 
-// 分组区自动项（决策17）：序列/目录行派生、只读；同形显式声明在场时隐去
-//（同形去重，验收9——分组区与产出分组下拉同口径）
-const visibleAutoItems = computed((): GroupAutoItem[] => {
-  const declared = new Set(groupDecls.value.map((d) => groupDeclShapeKey(d)))
-  return groupAutoItems(activeCondxRows.value).filter((a) => !declared.has(groupAutoShapeKey(a)))
-})
+// ✚22 说明规则结构编辑面（noteForm）：notes=说明文件卡列表（决策25——说明文件
+// 只写在说明规则里）。
+const noteForm = ref<NoteStructureForm>(noteStructureFormOf(null))
 
-// 分轨入口（AggregateProduction 表单形态；null=尚未加「聚合成作品」产出）
-const aggProduction = ref<AggregateProductionForm | null>(null)
+// ✚7/✚19 作品集结构编辑面（worksetForm）：memberRows=成员作品区条件行（单一
+// 成员条件组）；grouping=归集依据（✚19 三选一 + 手动拼接的拼接项）；name=集名
+// 占位词组合（空=留空走兜底——决策13）。
+const worksetForm = ref<WorksetStructureForm>(worksetStructureFormOf(null))
 
-// 「元数据文件」产出（规则级独立落档位，与「聚合成作品」平级；null=尚未加该
-// 产出——「+ 元数据文件」入口）
-const metadataFileProduction = ref<MetadataFileProductionForm | null>(null)
+// 留空轨的展开态（「填匹配模式」展开行编辑器；已填轨恒展开）
+const workExpandedRoles = ref<Set<string>>(new Set())
 
-// 「作品集聚合」产出条目（BT·按分组绑定·已审图 bs-target-flow.png）：可多条，一条=
-// 卡内「分组」下拉绑定的分组（分组区里的一项——声明或自动项，与「聚合成作品」及
-// 各条目 1:1）+ 卡内「集名 ← {集名}」选定的条件行捕获（集名的唯一来源，决策7 甲案）。
-// 保存载荷恒落数组形态（档案只认条目数组）。
-interface WorkSetAggregationRow {
-  // seq 为条目稳定标识（增删/换绑时 v-for key 不串行——与分组声明 uid 平行概念）
-  seq: number
-  // grouping 为分组绑定引用（decl=分组区声明；auto=自动项；null=未绑定——保存闸门拦）
-  grouping: GroupingRef | null
-  // nameRow/nameCapture 为集名来源（条件行号+捕获名；nameCapture=''=未选集名）
-  nameRow: number
-  nameCapture: string
-}
+const isWorkFace = computed((): boolean => props.mode === 'rule' && categoryInput.value === 'work')
+const isWorksetFace = computed((): boolean => props.mode === 'rule' && categoryInput.value === 'workset')
+const isNoteFace = computed((): boolean => props.mode === 'rule' && categoryInput.value === 'note')
+const isMetaFace = computed((): boolean => props.mode === 'rule' && categoryInput.value === '')
 
-const workSetAggregations = ref<WorkSetAggregationRow[]>([])
-let worksetUidSeq = 1
-// 保存被拦标志（保存校验不过时卡片红字、其余输入保留）——点保存才亮红、
-// 下一次通过闸门的保存尝试或重新打开弹窗复位。
-const worksetSaveBlocked = ref(false)
-
-// 分组区全部可绑分组项（产出分组下拉的数据源：显式声明 + 自动项〔目录行每行
-// 一项「目录分组 · 第 N 行」、序列行每行一项「序列分组 · 第 N 行群键」；同形
-// 显式声明在场时自动项不重复出〕）。「元数据文件」弹窗与「作品集聚合」卡的下拉
-// 同源，差别只在后者按 1:1 占用过滤。
-const allGroupOptions = computed((): { value: string; label: string; shape: string }[] => {
-  const out: { value: string; label: string; shape: string }[] = []
-  const declared = new Set(groupDecls.value.map((d) => groupDeclShapeKey(d)))
-  for (const d of groupDecls.value) {
-    out.push({ value: `decl:${d.uid}`, label: groupDeclOptionLabel(d), shape: groupDeclShapeKey(d) })
-  }
-  for (const a of groupAutoItems(activeCondxRows.value)) {
-    if (declared.has(groupAutoShapeKey(a))) continue
-    out.push({ value: groupingRefValue({ kind: 'auto', item: a }), label: groupAutoOptionLabel(a), shape: groupAutoShapeKey(a) })
-  }
-  return out
-})
-
-// 绑定引用 → 分组形态键（占用判定/同形对照键；声明已删或自动项已不在行树=空串，
-// 视为失效绑定——保存闸门按未绑定拦）
-function groupingRefShapeKey(r: GroupingRef | null): string {
-  if (!r) return ''
-  if (r.kind === 'auto') return groupAutoShapeKey(r.item)
-  const d = groupDeclByUid(r.uid)
-  return d ? groupDeclShapeKey(d) : ''
-}
-
-// 分组占用者标签（1:1 判定）：聚合成作品或其它作品集聚合条目已占用该分组时返回
-// 占用者标签（空串=未被占用）。selfSeq=本条自序号（自身绑定不算占用）。占用按
-// 分组形态键比较——所在目录分组的键含产生行（directory:N），两条目录行是两个
-// 分组项、互不占用（与内核 groupingBindingsEqual 比行号同口径）。
-function groupOccupiedBy(shape: string, selfSeq: number): string {
-  if (!shape) return ''
-  if (aggProduction.value && aggGroupingRef.value && groupingRefShapeKey(aggGroupingRef.value) === shape) {
-    return '聚合成作品'
-  }
-  for (let i = 0; i < workSetAggregations.value.length; i++) {
-    const r = workSetAggregations.value[i]
-    if (r.seq === selfSeq) continue
-    if (r.grouping && groupingRefShapeKey(r.grouping) === shape) return `作品集聚合 第 ${i + 1} 条`
-  }
-  return ''
-}
-
-// 本条目分组下拉候选：分组区全部分组项里尚未被其它聚合占用的项（1:1：被聚合成
-// 作品或其它条目选走的分组不出现；两条目录行各是一个分组项，可各绑一个条目）。
-function worksetGroupOptions(ws: WorkSetAggregationRow): { value: string; label: string }[] {
-  return allGroupOptions.value
-    .filter((o) => !groupOccupiedBy(o.shape, ws.seq))
-    .map((o) => ({ value: o.value, label: o.label }))
-}
-
-// 本条目绑定的分组被别的聚合占用时的占用者（卡片「该分组已用于…」一行；空串=未占用）
-function worksetGroupTakenBy(ws: WorkSetAggregationRow): string {
-  return groupOccupiedBy(groupingRefShapeKey(ws.grouping), ws.seq)
-}
-
-// 分组下拉空态说明（分组区一项可绑的都没有 / 全被其它聚合占用）
-function worksetGroupEmptyNote(ws: WorkSetAggregationRow): string {
-  if (worksetGroupOptions(ws).length) return ''
-  return allGroupOptions.value.length ? WORKSET_GROUP_ALL_TAKEN_NOTE : WORKSET_GROUP_EMPTY_NOTE
-}
-
-// 条目集名来源候选（随所绑分组联动）：只列所绑分组项产生行的捕获——未选分组=空；
-// 群键保留名只是分组键、不作集名
-function worksetNameCandidatesOf(ws: WorkSetAggregationRow): AggIdentityCandidate[] {
-  return worksetNameCandidatesOfBinding(activeCondxRows.value, groupingRefTarget(ws.grouping))
-}
-
-// 条目集名下拉取值编码（row/group；未选=''）
-function worksetNameValue(ws: WorkSetAggregationRow): string {
-  return ws.nameCapture ? `${ws.nameRow}/${ws.nameCapture}` : ''
-}
-
-// 条目集名来源文案（预览行用：第 N 行 {词}；未选=''）
-function worksetNameSource(ws: WorkSetAggregationRow): string {
-  if (!ws.nameCapture) return ''
-  return `第 ${ws.nameRow} 行 {${aggIdentityWordOf(ws.nameCapture)}}`
-}
-
-// 条目绑定分组的块文案（预览行用；未绑=空串）
-function worksetGroupBlockLabel(ws: WorkSetAggregationRow): string {
-  const t = groupingRefTarget(ws.grouping)
-  if (!t) return ''
-  return 'uid' in t ? groupDeclBlockLabel(t) : groupAutoBlockLabel(t)
-}
-
-// 条目在清单中的位序（1 起）：卡内目录分组闸门文案的指路词「作品集聚合第 k 条」
-// 取此位序（与保存载荷的条目序、后端校验的条目编号同口径）
-function worksetEntryNo(ws: WorkSetAggregationRow): number {
-  return workSetAggregations.value.indexOf(ws) + 1
-}
-
-// 条目所绑分组的目录形态校验（卡内实时提示与保存闸门共用）：条目绑目录行自动项
-// 后，该行目标被改走/行被删/行号漂移会使引用过期——引用不被清除，仍按
-// {mode:'directory', row:N} 进入校验，得到与「聚合成作品」「元数据文件」同句式的
-// 指路句；其余分组形态恒为空串
-function worksetDirGroupingError(ws: WorkSetAggregationRow): string {
-  return worksetDirectoryGroupingError(activeCondxRows.value, groupingBindingOfRef(ws.grouping), worksetEntryNo(ws))
-}
-
-// 集名行的实时提示（卡内集名行下方；空串=不提示）：未选分组=先选分组；所绑分组为
-// 过期的目录形态绑定=目录分组指路句（此时集名候选不可信，不再提示补占位词）；
-// 所绑分组的产生行没有可用捕获=提示补占位词（保存被拦后同一文案出现在闸门红字里，
-// 不重复）
-function worksetNameRowHint(ws: WorkSetAggregationRow): string {
-  if (!ws.grouping) return WORKSET_NAME_UNBOUND_HINT
-  const dirErr = worksetDirGroupingError(ws)
-  if (dirErr) return worksetSaveBlocked.value ? '' : dirErr
-  if (worksetNameCandidatesOf(ws).length) return ''
-  return worksetSaveBlocked.value ? '' : WORKSET_NAME_ROW_NO_CAPTURE
-}
-
-// 条目级保存闸门错误（分组未选/被占用、所绑目录分组的产生行失效、所绑分组产生行
-// 无可用捕获、集名未选或引用已失效——集名须是所绑分组产生行的捕获之一）。目录
-// 分组绑定过期时只报指路句：该绑定须先改选，集名候选随之重算，集名类错误不再并列
-function worksetRowErrors(ws: WorkSetAggregationRow): string[] {
-  const errs: string[] = []
-  const taken = worksetGroupTakenBy(ws)
-  if (!ws.grouping) errs.push(WORKSET_SAVE_GROUP_MISSING)
-  else if (taken) errs.push(worksetGroupTakenNote(taken))
-  else {
-    const dirErr = worksetDirGroupingError(ws)
-    if (dirErr) {
-      errs.push(dirErr)
-      return errs
-    }
-  }
-  if (ws.grouping) {
-    const candidates = worksetNameCandidatesOf(ws)
-    if (!candidates.length) {
-      errs.push(WORKSET_NAME_ROW_NO_CAPTURE)
-    } else {
-      const nameOK = !!ws.nameCapture &&
-        candidates.some((c) => `${c.row}/${c.group}` === `${ws.nameRow}/${ws.nameCapture}`)
-      if (!nameOK) errs.push(WORKSET_SAVE_NAME_MISSING)
-    }
-  }
-  return errs
-}
-
-// 条目卡片拦截态（红边框）：保存被拦且本条有红字
-function worksetRowInvalid(ws: WorkSetAggregationRow): boolean {
-  return worksetSaveBlocked.value && worksetRowErrors(ws).length > 0
-}
-
-// 全部条目的保存闸门错误（保存与预览共用：任一非空即保存被拦）
-const worksetErrors = computed((): string[] =>
-  workSetAggregations.value.flatMap((ws) => worksetRowErrors(ws))
+// 当前类型的规约与可用轨选项（✚2；投影缺席=类型步不可用态，既有文案）
+const workSpec = computed((): AggTypeSpec | null =>
+  workForm.value.workType ? aggTypeSpecOf(props.aggTypes || [], workForm.value.workType) : null
 )
 
-// 「+ 作品集聚合」入场：追加一张空白条目卡（分组/集名待选——不预选分组：1:1 下由
-// 用户明选，避免与既有聚合撞绑）
-function addWorkSetAggregation(): void {
-  workSetAggregations.value.push({ seq: worksetUidSeq++, grouping: null, nameRow: 0, nameCapture: '' })
-  worksetSaveBlocked.value = false
-}
+// ✚2 作品类型下拉清单（✚1 选 work 后的类型步）：滤除无结构角色的类型——投影
+// 缺席=空清单→类型步不可用提示
+const workTypeOptions = computed(() => aggTypeOptions(props.aggTypes || []))
 
-// 条目〔移除〕：去该条产出（其余条目、其它产出与分组声明不动）
-function removeWorkSetAggregation(index: number): void {
-  workSetAggregations.value.splice(index, 1)
-  worksetSaveBlocked.value = false
-}
-
-// 条目分组改选（value=decl:uid / auto:seqKey:N / auto:directory:N；空=未绑定）：
-// 绑定换成所选分组项；集名只能取自所绑分组项的产生行——换绑后既有集名不在新候选
-// 里即清空（卡内提示重选）
-function setWorkSetGrouping(ws: WorkSetAggregationRow, value: string): void {
-  ws.grouping = groupingRefOfValue(value)
-  if (!ws.nameCapture) return
-  const stillValid = worksetNameCandidatesOf(ws)
-    .some((c) => `${c.row}/${c.group}` === `${ws.nameRow}/${ws.nameCapture}`)
-  if (!stillValid) {
-    ws.nameRow = 0
-    ws.nameCapture = ''
-  }
-}
-
-// 条目集名改选（value=row/group 编码；未选=''）
-function setWorkSetName(ws: WorkSetAggregationRow, value: string): void {
-  if (!value) {
-    ws.nameRow = 0
-    ws.nameCapture = ''
-    return
-  }
-  const sep = value.indexOf('/')
-  if (sep < 0) return
-  ws.nameRow = Number(value.slice(0, sep)) || 1
-  ws.nameCapture = value.slice(sep + 1)
-}
-
-// 按声明 uid 取声明（缺席=null）
-function groupDeclByUid(uid: number | null): GroupDeclForm | null {
-  if (uid == null) return null
-  return groupDecls.value.find((d) => d.uid === uid) || null
-}
-
-// 绑定引用 → 声明/自动项解析（decl 引用且声明已删=null）
-function groupingRefTarget(r: GroupingRef | null): GroupDeclForm | GroupAutoItem | null {
-  if (!r) return null
-  if (r.kind === 'auto') return r.item
-  return groupDeclByUid(r.uid)
-}
-
-// 分组形态键 → 分组区既有项引用（装载期复用：先找同形声明、再找同形自动项；
-// 都没找到=null，调用方决定是否物化为声明——所在目录分组没有手写声明，回查不到
-// 即留空由保存闸门拦）。与 groupDeclShapeKey/groupAutoShapeKey 同键口径。
-function groupRefByShape(shape: string): GroupingRef | null {
-  if (!shape) return null
-  for (const d of groupDecls.value) {
-    if (groupDeclShapeKey(d) === shape) return { kind: 'decl', uid: d.uid }
-  }
-  for (const a of groupAutoItems(activeCondxRows.value)) {
-    if (groupAutoShapeKey(a) === shape) return { kind: 'auto', item: a }
-  }
-  return null
-}
-
-// 档案分组绑定 → 分组区既有项引用（装载期）：按形态键回查分组区的声明与自动项
-//（须在条件行装载之后调用——自动项由条件行派生）；标识分组回查不到时物化为手写
-// 声明（分组区不加按钮，仅装载既有档案所需）；所在目录分组回查不到=null（该
-// 目录行已不在，引用留空由保存闸门拦）。
-function groupRefFromBinding(grouping: GroupingBindingForm): GroupingRef | null {
-  const found = groupRefByShape(groupingShapeKey(grouping))
-  if (found) return found
-  const decl = groupDeclFromGrouping(grouping, groupDeclUidSeq++)
-  if (!decl) return null
-  groupDecls.value.push(decl)
-  return { kind: 'decl', uid: decl.uid }
-}
-
-// 档案分组绑定投影 → 表单形态（mode 合法才转；row=所在目录分组产生行、identity=
-// 标识分组键部分）。mode 非法或缺席=null。
-function groupingFormOfInput(input: GroupingBindingInput | null | undefined): GroupingBindingForm | null {
-  if (!input || typeof input.mode !== 'string') return null
-  if (input.mode === 'directory') return { mode: 'directory', row: input.row || 0 }
-  if (input.mode !== 'identity') return null
-  const identity = (Array.isArray(input.identity) ? input.identity : [])
-    .filter((p): p is { row: number; capture: string } => !!p && typeof p.row === 'number' && typeof p.capture === 'string')
-    .map((p) => ({ row: p.row || 1, capture: p.capture }))
-  return { mode: 'identity', identity }
-}
-
-// 「聚合成作品」弹窗的分组绑定候选：显式声明 + 自动项（目录行每行一项目录分组、
-// 序列行每行一项序列分组——两类自动项均可绑；同形显式声明在场时自动项不重复出；
-// 选定自动项即绑自动项引用，不物化为声明）。1:1 过滤：已被「作品集聚合」条目占用
-// 的分组不入列——聚合自身当前绑定除外（换绑前不回失）。
-const bindableGroupOptions = computed<{ value: string; label: string }[]>(() => {
-  const out: { value: string; label: string }[] = []
-  const current = groupingRefValue(trackDraftGroupingRef.value)
-  const occupied = (refValue: string, shape: string): boolean =>
-    refValue !== current && !!groupOccupiedBy(shape, 0)
-  const autoKeys = new Set(groupAutoItems(activeCondxRows.value).map((a) => groupAutoShapeKey(a)))
-  for (const d of groupDecls.value) {
-    const value = `decl:${d.uid}`
-    const shape = groupDeclShapeKey(d)
-    if (d.keySource === 'seqKey') autoKeys.delete(shape)
-    if (occupied(value, shape)) continue
-    out.push({ value, label: groupDeclOptionLabel(d) })
-  }
-  for (const a of groupAutoItems(activeCondxRows.value)) {
-    const shape = groupAutoShapeKey(a)
-    if (!autoKeys.has(shape)) continue
-    const value = groupingRefValue({ kind: 'auto', item: a })
-    if (occupied(value, shape)) continue
-    out.push({ value, label: groupAutoOptionLabel(a) })
-  }
-  return out
+// 主文件轨呈现词（图口径小字括注「主文件轨（视频主体）」——括注随所选类型的
+// 必含轨代入；规约缺必含轨时退化为主文件轨本名）
+const workMainRoleWord = computed((): string => {
+  const main = workSpec.value ? (workSpec.value.roles || []).find((r) => r && r.min >= 1) : undefined
+  return main ? `主文件轨（${aggRoleLabel(main.storeType)}）` : '主文件轨'
 })
 
-// 序列行清单（分组声明弹窗「序列群键」键源的行候选）
-const seqRowOptions = computed<{ row: number; text: string }[]>(() => {
-  const out: { row: number; text: string }[] = []
-  for (const f of condxFlatRows(activeCondxRows.value)) {
-    if (f.condx && f.condx.target === 'seq') {
-      const tpl = f.condx.format.mode === 'contains'
-        ? `含「${f.condx.format.word || '?'}」`
-        : condxNormalizeTpl(f.condx.format.tpl || '')
-      out.push({ row: f.row, text: `${tpl}${condxRowExtSuffix(f.condx)}` })
+// ✚18 拼接行的行内占位词收集（声明序去重的基组名——与内核 structureRowCaptures
+// 同口径）
+function rowPlaceholderBasesOf(rows: CondxRowForm[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const f of condxFlatRows(rows || [])) {
+    for (const p of condxRowAllPlaceholders(f.condx)) {
+      if (seen.has(p.base)) continue
+      seen.add(p.base)
+      out.push(p.base)
     }
   }
   return out
+}
+
+// ✚18 拼接行的占位项候选（轨卡/说明文件卡各自收集）：本卡匹配模式声明面内的
+// 基组名按声明序去重 + 固定项 {所在目录}（决策19 保留名）。
+function workIdentityCandidatesOf(rows: CondxRowForm[]): string[] {
+  return [...rowPlaceholderBasesOf(rows), STRUCTURE_IDENTITY_DIRECTORY_CAPTURE]
+}
+
+// ✚19 作品集标识拼接行/集名的占位项候选：只列成员条件里出现过的占位词——
+// 不列 {所在目录}（作品集标识的目录取值由「按什么归成一集」的「所属目录」选法
+// 承担、集名只认成员条件里的占位词；后端两处声明面校验同口径）
+function worksetMemberCandidatesOf(rows: CondxRowForm[]): string[] {
+  return rowPlaceholderBasesOf(rows)
+}
+
+// ✚18 逐项（按图改——占位项=下拉、字面项=框上标「字面」的纯输入框）：占位项
+// 下拉选占位词／选「字面分隔」=该项转纯字面输入框（缺省填 _；HTML 行为注
+// 「选「字面分隔」可填 _ 这类固定字符」）；图未画「已加项改类型」机制——字面项
+// 改回占位=删后重加（最贴图最小机制，不加图外控件）。
+function setWorkIdentityPartKind(parts: StructureIdentityPartForm[], index: number, value: string): void {
+  const part = parts[index]
+  if (!part) return
+  if (value === '__literal__') {
+    part.capture = ''
+    if (!part.literal) part.literal = '_'
+  } else {
+    part.capture = value
+    part.literal = ''
+  }
+}
+
+// ✚18 行尾「+ 加一项」：末尾追加一项（缺省取第一个候选占位词；候选仅剩
+// {所在目录} 时同样取它——目录名即可用段）。
+function addWorkIdentityPart(parts: StructureIdentityPartForm[], candidates: string[]): void {
+  const first = candidates[0] || ''
+  parts.push(first ? { capture: first } : { literal: '_' })
+}
+
+// ✚18 每项后「删」（可删空——缺省一项都没有，从「+ 加一项」开始）
+function removeWorkIdentityPart(parts: StructureIdentityPartForm[], index: number): void {
+  parts.splice(index, 1)
+}
+
+// 全规则条件行先序展平（提取段行号引用的数据源——阶段1 行号口径延续：各轨行
+// 的先序展平；说明文件区随决策25 迁出作品面，作品面的展平列只含各轨）。
+const workFlatRows = computed<CondxRowForm[]>(() => [
+  ...workForm.value.tracks.flatMap((t) => t.rows)
+])
+
+// 行表先序位数（与 condxFlatRows 行号递增同口径：叶子行每位占一号、空行同占、
+// 组行递归）——轨/说明项在展平列中的基位换算用
+function workRowSpanOf(rows: CondxRowForm[]): number {
+  let n = 0
+  const walk = (list: CondxRowForm[]): void => {
+    for (const row of list) {
+      if (row.group) walk(row.group)
+      else n += 1
+    }
+  }
+  walk(rows)
+  return n
+}
+
+// 各轨/各说明项在展平列中的起始行号（1 起）——位次漂移结果按此换算为轨内键
+const workTrackBases = computed<number[]>((): number[] => {
+  const bases: number[] = []
+  let acc = 1
+  for (const t of workForm.value.tracks) {
+    bases.push(acc)
+    acc += workRowSpanOf(t.rows)
+  }
+  return bases
+})
+const workNoteBases = computed<number[]>((): number[] => {
+  const bases: number[] = []
+  let acc = 1
+  for (const n of noteForm.value.notes) {
+    bases.push(acc)
+    acc += workRowSpanOf(n.rows)
+  }
+  return bases
 })
 
-// 「+ 聚合成作品」gating（D 帧4：分组区无可绑定分组〔自动或声明〕→置灰附因）
-const aggAdditionGated = computed((): boolean =>
-  aggAdditionGatedOf(groupDecls.value, activeCondxRows.value)
+// 位次漂移结果换算为轨内/说明项内键（卡内行号为轨内行号——图口径）
+function workDriftSlice(base: number, rows: CondxRowForm[]): Record<number, { group: string; word: string }[]> {
+  const span = workRowSpanOf(rows)
+  const out: Record<number, { group: string; word: string }[]> = {}
+  for (const key of Object.keys(occurDrift.value)) {
+    const no = Number(key)
+    if (no < base || no >= base + span) continue
+    out[no - base + 1] = occurDrift.value[no]
+  }
+  return out
+}
+function workTrackDriftSlice(ti: number): Record<number, { group: string; word: string }[]> {
+  return workDriftSlice(workTrackBases.value[ti] ?? 1, workForm.value.tracks[ti]?.rows || [])
+}
+function workNoteDriftSlice(ni: number): Record<number, { group: string; word: string }[]> {
+  return workDriftSlice(workNoteBases.value[ni] ?? 1, noteForm.value.notes[ni]?.rows || [])
+}
+
+// ✚7 成员作品区的漂移键（单一成员条件组=全规则先序展平，恒 1 基位——键恒同号）
+function worksetMemberDriftSlice(): Record<number, { group: string; word: string }[]> {
+  return workDriftSlice(1, worksetForm.value.memberRows)
+}
+
+// 类型选后/换类型：按新类型规约重建轨骨架，同角色轨的行与本轨标识随迁（类型
+// 先行：类型规约决定可用轨与角色基数）
+function onWorkTypeChange(value: string): void {
+  const prev = new Map(workForm.value.tracks.map((t) => [t.role, t]))
+  workForm.value.tracks = workStructureSkeletonOf(value, props.aggTypes || []).map((t) => {
+    const old = prev.get(t.role)
+    return old ? { role: t.role, rows: old.rows, identity: old.identity } : t
+  })
+  workExpandedRoles.value = new Set()
+}
+
+function workTrackExpanded(role: string): boolean {
+  return workExpandedRoles.value.has(role)
+}
+
+function expandWorkTrack(role: string): void {
+  const next = new Set(workExpandedRoles.value)
+  next.add(role)
+  workExpandedRoles.value = next
+}
+
+// 轨卡的只读出现约束徽标（可选与否和能有几份由类型规约决定，卡上只显示不能改）
+function workTrackBoundText(track: StructureTrackForm): string {
+  const roleSpec = workSpec.value ? (workSpec.value.roles || []).find((r) => r && r.storeType === track.role) : undefined
+  return structureTrackBoundText(roleSpec ? roleSpec.min : 0, roleSpec ? roleSpec.max : 0)
+}
+
+function addWorkNote(): void {
+  noteForm.value.notes.push({ name: '说明文件', rows: [], content: [], identity: [] })
+}
+
+// 作品结构保存闸门错误（✚3 轨区红字与保存拦截共用同一清单）
+const workGateErrors = computed((): string[] =>
+  isWorkFace.value ? workStructureFormErrors(workForm.value, props.aggTypes || []) : []
 )
 
-// 未绑定声明的保存拦截（微型闸门·未锚微文案）
-const groupDeclErrors = computed((): string[] => {
-  const errs: string[] = []
-  const bound = new Set<number>()
-  if (aggProduction.value && aggGroupingRef.value && aggGroupingRef.value.kind === 'decl') bound.add(aggGroupingRef.value.uid)
-  if (metadataFileProduction.value && mfGroupingRef.value && mfGroupingRef.value.kind === 'decl') bound.add(mfGroupingRef.value.uid)
-  // 「作品集聚合」条目的分组绑定同样算绑定（BT：卡内分组下拉绑声明即被消费）
-  for (const ws of workSetAggregations.value) {
-    if (ws.grouping && ws.grouping.kind === 'decl') bound.add(ws.grouping.uid)
+// 说明结构保存闸门错误（✚22 红字与保存拦截共用同一清单——镜像内核
+// validateNoteStructure：至少一份说明文件、说明项模式与内容去向、标识可空非空
+// 校声明面；另镜像决策25 收窄——说明规则带提取动作/合成策略即拒，表单态里残留
+// 的别的类别面的行在此拦下）
+const noteGateErrors = computed((): string[] => {
+  if (!isNoteFace.value) return []
+  const errs = noteStructureFormErrors(noteForm.value)
+  if (extractionRows.value.length) {
+    errs.push('说明规则不得携带提取动作（extractions）：说明规则页没有「产出」区——说明文件不从文件名提取元数据，只把正文整段送进内容去向（决策25 收窄；要提取，写在作品规则或元数据规则的产出区）')
   }
-  // 并用形态（聚合在场）下元数据文件可省略分组绑定（缺省=聚合成作品所绑
-  // 分组）——未绑定的声明仍一律拦截（自动项=行派生只读项，无未绑定形态）
-  if (groupDecls.value.some((d) => !bound.has(d.uid))) errs.push(GROUP_DECL_UNBOUND_ERROR)
+  if (roleRows.value.length || dimRows.value.length) {
+    errs.push('说明规则不得携带合成策略（synthesis）：正文整段进一个维度，没有多来源需要合成（决策25 收窄）')
+  }
   return errs
 })
 
-// 产出计数（产出各计一条——提取行数+元数据文件+聚合成作品+作品集聚合条目数）
-const productionCount = computed((): number =>
-  extractionRows.value.length +
-  (metadataFileProduction.value ? 1 : 0) +
-  (aggProduction.value ? 1 : 0) +
-  workSetAggregations.value.length
+// 作品集结构保存闸门错误（✚7/✚19 红字与保存拦截共用同一清单——镜像内核
+// validateWorksetStructure：成员条件非空、归集依据三选一、占位词声明面等）
+const worksetGateErrors = computed((): string[] =>
+  isWorksetFace.value ? worksetStructureFormErrors(worksetForm.value) : []
 )
+
+// ✚19 拼接项/集名的显示串（占位项={词}、字面项=原文；组内以＋相连）——集名卡
+// 预览行与手动拼接选法的预览基词共用
+function worksetPartsText(parts: StructureIdentityPartForm[]): string {
+  return (parts || [])
+    .map((p) => (p && p.capture ? `{${structureIdentityWordOf(p.capture)}}` : (p && p.literal) || ''))
+    .filter((s) => s)
+    .join('＋')
+}
+
+// 集名卡预览行（✚7 图第三行句式「预览：按 {编号} 归到一处的命中作品 → 一个作品集，
+// 集名取 {标题}」同型）：按所选归集依据与集名组合实时改口；集名留空=兜底（用
+// 归集依据取值代替——图第二行小字同义）
+const worksetPreviewLine = computed((): string => {
+  const g = worksetForm.value.grouping
+  const basis = g.mode === 'seqKey' ? '序列群键' : g.mode === 'directory' ? '所属目录' : worksetPartsText(g.parts) || '手动拼接'
+  const name = worksetForm.value.name.length ? worksetPartsText(worksetForm.value.name) : '上面归集依据的取值'
+  return `预览：按 ${basis} 归到一处的命中作品 → 一个作品集，集名取 ${name}`
+})
 
 // 提取元数据汇总卡文案（D 帧3「作者←{作者} 标题←{标题}」）
 const extractionSummaryText = computed((): string =>
   extractionRows.value.map((r) => extractionSummarySeg(r)).join(' ')
 )
 
-// 单条提取行的汇总段：「维度←来源摘要」（capture={词}、constant=常量值、其余=来源短词）
+// 单条提取行的汇总段：「维度←来源摘要」（capture={词}、结构面携卡名前缀——
+// 决策22 选卡再选占位词；constant=常量值、其余=来源短词）
 function extractionSummarySeg(row: ExtractionRow): string {
   const dim = row.dimension || '?'
   let src = row.from || '?'
-  if (row.from === 'capture') src = `{${aggIdentityWordOf(row.captureName) || row.captureName}}`
-  else if (row.from === 'constant' || row.from === 'adjudication') src = row.constant || '常量'
+  if (row.from === 'capture') {
+    const word = `{${aggIdentityWordOf(row.captureName) || row.captureName}}`
+    src = isStructureFace.value && row.cardKind ? `${structureCardLabelOf(row)}·${word}` : word
+  } else if (row.from === 'constant' || row.from === 'adjudication') src = row.constant || '常量'
   return `${dim}←${src}`
 }
 
-// 聚合绑定的分组声明/自动项展开为 identity 部分（保存序列化与闸门共用）
-const aggIdentityParts = computed((): IdentityPartForm[] => {
-  const r = aggGroupingRef.value
-  if (!r) return []
-  if (r.kind === 'auto') return groupAutoIdentityParts(r.item) || []
-  return groupDeclIdentityParts(groupDeclByUid(r.uid)) || []
+// 条件编辑弹窗的行号基（结构规则=轨/说明项/成员条件区的展平基位——漂移键换算
+// 用；其余=null）
+interface CondxEditionOwner {
+  kind: 'main' | 'track' | 'note' | 'member'
+  index: number
+  base: number
+}
+const condxRowEditOwner = ref<CondxEditionOwner | null>(null)
+// 条件编辑弹窗的行树（结构规则=所在轨/说明项/成员条件区的行表——相等值校验对方
+// 行在区内求值，与内核逐面编译同口径；其余=null=主行表）
+const condxRowEditRootRows = ref<CondxRowForm[] | null>(null)
+
+// 条件编辑弹窗的漂移键（结构规则=所在轨/说明项的区内键；其余=全局展平键）
+const condxRowEditOccurDrift = computed<Record<number, { group: string; word: string }[]>>(() => {
+  const owner = condxRowEditOwner.value
+  if (!owner || owner.kind === 'main') return occurDrift.value
+  const rows = owner.kind === 'track'
+    ? workForm.value.tracks[owner.index]?.rows || []
+    : owner.kind === 'note'
+      ? noteForm.value.notes[owner.index]?.rows || []
+      : worksetForm.value.memberRows
+  return workDriftSlice(owner.base, rows)
 })
-
-// 标识/分组键候选分组（按条件行号）：文件名捕获/目录行捕获/序列行群键同列
-// （分组声明弹窗的键部分选择与聚合闸门候选同源）
-const identityGroups = computed<{ row: number; candidates: AggIdentityCandidate[] }[]>(() => {
-  const out: { row: number; candidates: AggIdentityCandidate[] }[] = []
-  for (const c of aggIdentityCandidates(activeCondxRows.value)) {
-    const last = out[out.length - 1]
-    if (last && last.row === c.row) last.candidates.push(c)
-    else out.push({ row: c.row, candidates: [c] })
-  }
-  return out
-})
-
-// 「聚合成作品」所绑分组项的落档形态（保存载荷与闸门共用）：绑目录行自动项=
-// 所在目录分组（directory，带产生行，落 aggregate.grouping）；其余=标识分组
-//（键部分，落规则级 identity）。未绑定=undefined。
-const aggGroupingBinding = computed((): GroupingBindingForm | undefined =>
-  groupingBindingOfRef(aggGroupingRef.value)
-)
-
-// 聚合面保存闸门错误（纯函数派生；保存与预览共用——分组绑定=绑定声明/自动项
-// 的落档形态）。聚合产出在场才求值（耦合面8 顺批修复：无聚合产出时不产出
-//「缺少分组绑定/缺少分轨入口」类聚合配置错误提示，也不渲染）
-const aggErrors = computed((): string[] =>
-  aggProduction.value
-    ? aggFormErrors(activeCondxRows.value, aggGroupingBinding.value, aggProduction.value, props.aggTypes || [])
-    : []
-)
-
-// 产出卡摘要（「聚合成作品 · 视频（主体+字幕轨）」）
-const aggCardText = computed((): string => aggProductionSummary(props.aggTypes || [], aggProduction.value))
-
-// —— 聚合成作品弹窗（分组绑定+两步：类型→轨道分配）与分组声明弹窗 ——
-
-const trackDialogState = ref(false)
-const trackDraft = ref<AggregateProductionForm | null>(null)
-// 草稿的分组绑定引用（decl 声明引用/auto 自动项引用；自动项选定即绑、不物化
-// 为声明）
-const trackDraftGroupingRef = ref<GroupingRef | null>(null)
-
-// 类型下拉清单（滤除无结构角色类型；投影缺席=空清单→类型步不可用提示）
-const trackTypeOptions = computed(() => aggTypeOptions(props.aggTypes || []))
-
-// 草稿当前类型的规约（未选类型=null）
-const trackSpec = computed((): AggTypeSpec | null =>
-  trackDraft.value && trackDraft.value.workType ? aggTypeSpecOf(props.aggTypes || [], trackDraft.value.workType) : null
-)
-
-// 角色下拉条目（类型规约序——可用轨清单同序呈现）
-const trackRoleOptions = computed((): string[] => {
-  const spec = trackSpec.value
-  if (!spec) return []
-  return (spec.roles || []).map((r) => (r ? r.storeType : '')).filter((s) => s)
-})
-
-// 轨道分配行：各条件行（模板+扩展名谓词的整体形态）与其当前角色
-const trackAssignRows = computed<{ no: number; text: string }[]>(() => {
-  const out: { no: number; text: string }[] = []
-  for (const f of condxFlatRows(activeCondxRows.value)) {
-    const tpl = f.condx.format.mode === 'contains'
-      ? `含「${f.condx.format.word || '?'}」`
-      : condxNormalizeTpl(f.condx.format.tpl || '')
-    out.push({ no: f.row, text: `${tpl}${condxRowExtSuffix(f.condx)}` })
-  }
-  return out
-})
-
-// 草稿分组绑定的下拉取值（decl:uid=显式声明；auto:seqKey:N=序列行自动项；
-// auto:directory:N=目录行自动项）
-const trackGroupingValue = computed((): string => groupingRefValue(trackDraftGroupingRef.value))
-
-// 分组绑定改选（decl=绑声明引用；auto=绑自动项引用——目录行/序列行派生项，
-// 不物化为声明；空=未绑定）
-function setTrackGrouping(value: string): void {
-  trackDraftGroupingRef.value = groupingRefOfValue(value)
-}
-
-// 弹窗级错误（分组未绑/类型未选/未覆盖必含角色——确定闸门呈现）
-const trackDialogError = computed((): string => {
-  const draft = trackDraft.value
-  if (!draft) return ''
-  if (!groupingRefTarget(trackDraftGroupingRef.value)) return '分组未绑定——作品标识=绑定的分组，请先在分组区加分组声明（或在分组下拉选目录分组、序列群键）'
-  if (!draft.workType) return '作品类型未选择（类型先行：类型规约决定可用轨与角色基数）'
-  const spec = aggTypeSpecOf(props.aggTypes || [], draft.workType)
-  if (!spec) return `作品类型「${draft.workType}」不在资源类型注册表（可能已随插件停用或卸载注销）`
-  const covered = (draft.tracks || []).some((ta) => ta && aggRoleRequired(spec, ta.role))
-  if (!covered) return '分轨入口未覆盖必含角色（类型规约 Min≥1 的角色）——主导文件无从判定，请把某条件行分到必含轨'
-  return ''
-})
-
-// 开窗（产出卡〔编辑〕/「+ 聚合成作品」）：深拷贝草稿编辑，确定才回写
-function openTrackDialog(): void {
-  if (aggAdditionGated.value && !aggProduction.value) return
-  trackDraft.value = aggProduction.value
-    ? cloneJSON(aggProduction.value)
-    : { workType: '', tracks: [], companionUse: 'track' }
-  trackDraftGroupingRef.value = aggGroupingRef.value ? cloneJSON(aggGroupingRef.value) : null
-  trackDialogState.value = true
-}
-
-// 类型选定（下拉）：清轨道分配并把首个必含角色自动落给行 1（用户随后可逐行
-// 改选——角色下拉只出该类型可用轨）
-function onTrackTypeChange(type: string): void {
-  const draft = trackDraft.value
-  if (!draft) return
-  draft.workType = type
-  const spec = aggTypeSpecOf(props.aggTypes || [], type)
-  const required = (spec && spec.roles ? spec.roles : []).find((r) => r && r.min >= 1)
-  draft.tracks = required ? [{ row: 1, role: required.storeType }] : []
-}
-
-// 单条件行角色改选（清空=移除分配：该行只作分组键源、不入轨）
-function trackRoleOf(no: number): string {
-  const draft = trackDraft.value
-  const hit = draft && draft.tracks ? draft.tracks.find((t) => t && t.row === no) : undefined
-  return hit ? hit.role : ''
-}
-
-function setTrackRole(no: number, role: string): void {
-  const draft = trackDraft.value
-  if (!draft) return
-  if (!draft.tracks) draft.tracks = []
-  const idx = draft.tracks.findIndex((t) => t && t.row === no)
-  if (!role) {
-    if (idx >= 0) draft.tracks.splice(idx, 1)
-    return
-  }
-  if (idx >= 0) draft.tracks[idx] = { row: no, role }
-  else draft.tracks.push({ row: no, role })
-}
-
-// 〔确定〕：草稿过分组/类型/必含闸门后就地回写产出卡与分组绑定；不过不关窗
-//（错误行内在场）
-function confirmTrackDialog(): void {
-  if (trackDialogError.value) return
-  if (!trackDraft.value) return
-  aggProduction.value = cloneJSON(trackDraft.value)
-  aggGroupingRef.value = trackDraftGroupingRef.value ? cloneJSON(trackDraftGroupingRef.value) : null
-  trackDialogState.value = false
-}
-
-// 产出卡〔移除〕：去聚合产出（分组声明不动——其他产出可能仍绑定）
-function removeAggregateProduction(): void {
-  aggProduction.value = null
-  aggGroupingRef.value = null
-  trackDialogState.value = false
-  trackDraft.value = null
-}
-
-// —— 分组声明弹窗（键源+键，D 帧1） ——
-
-const groupDialogState = ref(false)
-const groupDialogEditIdx = ref(-1)
-const groupDraft = ref<{ keySource: GroupKeySource; parts: IdentityPartForm[] } | null>(null)
-
-// 「+ 加分组」：缺省键源=匹配行捕获、预置首个候选部分
-function addGroupDecl(): void {
-  const first = aggIdentityCandidates(activeCondxRows.value)[0]
-  groupDraft.value = {
-    keySource: 'capture',
-    parts: [first ? { row: first.row, capture: first.group } : { row: 1, capture: '' }]
-  }
-  groupDialogEditIdx.value = -1
-  groupDialogState.value = true
-}
-
-// 声明块〔编辑〕：草稿深拷贝（uid 不动——绑定引用稳定）
-function editGroupDecl(idx: number): void {
-  const d = groupDecls.value[idx]
-  if (!d) return
-  groupDraft.value = { keySource: d.keySource, parts: cloneJSON(d.parts || []) }
-  groupDialogEditIdx.value = idx
-  groupDialogState.value = true
-}
-
-// 声明块〔删〕：解除引用它的产出绑定（聚合产出绑定被解=其闸门拦补绑；
-//「作品集聚合」条目绑定被解=该条目按未选分组拦、其余输入保留）
-function removeGroupDecl(idx: number): void {
-  const d = groupDecls.value[idx]
-  if (!d) return
-  if (aggGroupingRef.value && aggGroupingRef.value.kind === 'decl' && aggGroupingRef.value.uid === d.uid) {
-    aggGroupingRef.value = null
-    removeAggregateProduction()
-  }
-  if (mfGroupingRef.value && mfGroupingRef.value.kind === 'decl' && mfGroupingRef.value.uid === d.uid) {
-    mfGroupingRef.value = null
-  }
-  for (const ws of workSetAggregations.value) {
-    if (ws.grouping && ws.grouping.kind === 'decl' && ws.grouping.uid === d.uid) ws.grouping = null
-  }
-  groupDecls.value.splice(idx, 1)
-}
-
-// 键源切换：按源形态重置键部分（capture=首个候选；seqKey=首个序列行）
-function onGroupKeySourceChange(): void {
-  const draft = groupDraft.value
-  if (!draft) return
-  if (draft.keySource === 'seqKey') {
-    const first = seqRowOptions.value[0]
-    draft.parts = [first ? { row: first.row, capture: 'groupKey' } : { row: 1, capture: 'groupKey' }]
-    return
-  }
-  const cand = aggIdentityCandidates(activeCondxRows.value)[0]
-  draft.parts = [cand ? { row: cand.row, capture: cand.group } : { row: 1, capture: '' }]
-}
-
-// 键部分取值拆装（值编码 行号/捕获名，从左拆一刀）
-function setGroupDraftPart(pi: number, value: string): void {
-  const idx = value.indexOf('/')
-  if (idx < 0) return
-  const part = groupDraft.value && groupDraft.value.parts[pi]
-  if (!part) return
-  part.row = Number(value.slice(0, idx)) || 1
-  part.capture = value.slice(idx + 1)
-}
-
-// 加一部分：缺省选中首个候选
-function addGroupDraftPart(): void {
-  const draft = groupDraft.value
-  if (!draft) return
-  const first = aggIdentityCandidates(activeCondxRows.value)[0]
-  draft.parts.push(first ? { row: first.row, capture: first.group } : { row: 1, capture: '' })
-}
-
-// 序列群键行选定
-function setGroupDraftSeqRow(value: string): void {
-  const draft = groupDraft.value
-  if (!draft) return
-  const row = Number(value) || 1
-  draft.parts = [{ row, capture: 'groupKey' }]
-}
-
-// 〔确定〕：键合法（capture=至少一部分且已选捕获；seqKey=已选序列行）才回写
-function confirmGroupDecl(): void {
-  const draft = groupDraft.value
-  if (!draft) return
-  if (draft.keySource === 'capture') {
-    const parts = draft.parts.filter((p) => p && p.capture)
-    if (!parts.length) return
-    draft.parts = parts
-  } else if (draft.keySource === 'seqKey') {
-    if (!draft.parts.length || !draft.parts[0].capture) return
-  }
-  if (groupDialogEditIdx.value >= 0) {
-    const d = groupDecls.value[groupDialogEditIdx.value]
-    if (d) {
-      d.keySource = draft.keySource
-      d.parts = cloneJSON(draft.parts)
-    }
-  } else {
-    groupDecls.value.push({ uid: groupDeclUidSeq++, keySource: draft.keySource, parts: cloneJSON(draft.parts) })
-  }
-  groupDialogState.value = false
-}
-
-// —— 元数据文件弹窗（元数据文件映射与聚合解耦·剧本A 帧1/帧2·三子句定稿轮）：
-//    「元数据文件」产出的唯一指派面（内容绑定+分组绑定，无聚合产出也可开窗指派） ——
-
-const metadataDialogState = ref(false)
-
-// 弹窗行清单（与条件行区同源）：行号+模板形态（剧本A 帧2 行文案「第 N 行 ·
-// {作品}_{序号}（.png）」——扩展名附加条件括注尾接、模板字面扩展名直拼）+
-// 轨道短词（按当前分轨入口的角色分配；空=未分配轨道；聚合产出在场才随行标注）
-const metadataDialogRows = computed<{ no: number; text: string; track: string }[]>(() => {
-  const roleByRow = new Map<number, string>()
-  if (aggProduction.value && aggProduction.value.tracks) {
-    for (const t of aggProduction.value.tracks) {
-      if (t) roleByRow.set(t.row, t.role)
-    }
-  }
-  return trackAssignRows.value.map((t) => ({
-    no: t.no,
-    text: metadataRowText(t.no),
-    track: roleByRow.has(t.no) ? aggRoleShortLabel(roleByRow.get(t.no) || '') : ''
-  }))
-})
-
-// 弹窗行模板形态：模板直拼+扩展名附加条件括注（fileExt 谓词承载的扩展名与
-// 模板字面扩展名在行文案上以括注区分）
-function metadataRowText(no: number): string {
-  for (const f of condxFlatRows(activeCondxRows.value)) {
-    if (f.row !== no) continue
-    const tpl = f.condx.format.mode === 'contains'
-      ? `含「${f.condx.format.word || '?'}」`
-      : condxNormalizeTpl(f.condx.format.tpl || '')
-    const ext = condxRowExtSuffix(f.condx)
-    return ext ? `${tpl}（${ext}）` : tpl
-  }
-  return ''
-}
-
-// 分组绑定下拉条目（「分组：[按 {作品}+{序号} 分组▾]」）：分组区全部分组项——显式
-// 声明 + 自动项（目录行每行一项目录分组、序列行每行一项序列分组；同形显式声明
-// 在场时自动项不重复出）。列表与「作品集聚合」卡的分组下拉同源（allGroupOptions），
-// 差别只在后者按 1:1 占用过滤——本产出的分组是说明内容的扇出依据、不参与聚合的
-// 1:1 占用判定，故不过滤（已被作品集聚合占用的分组项照常列出）。
-const metadataGroupOptions = computed<{ value: string; label: string }[]>(() =>
-  allGroupOptions.value.map((o) => ({ value: o.value, label: o.label }))
-)
-
-// 当前分组绑定的下拉取值（decl:uid / auto:seqKey:N / auto:directory:N；未绑定=''
-// ——并用形态可缺省）
-const mfBoundGroupValue = computed((): string => groupingRefValue(mfGroupingRef.value))
-
-// 产出区入口摘要（帧1「元数据文件（0）」/帧2 系统回应「元数据文件（1）：第 2 行
-// → 描述」，多目标连写「描述+标签」）
-const metadataFileSummary = computed((): string =>
-  aggMetadataFileSummary(metadataFileProduction.value ? metadataFileProduction.value.contentBindings : null)
-)
-
-// 「元数据文件」产出保存闸门（纯函数派生；保存与预览共用——与内核
-// validateMetadataFileProduction/validateGroupingBinding 同口径；grouping=绑定
-// 声明/自动项的展开，未绑定且聚合在场=undefined〔并用可缺省——缺省=聚合成
-// 作品所绑分组〕）
-const metadataFileErrors = computed((): string[] => {
-  const mf = metadataFileProduction.value
-  const groupingDerived = mf ? groupingBindingOfRef(mfGroupingRef.value) : undefined
-  return metadataFileFormErrors(
-    activeCondxRows.value,
-    mf ? { grouping: groupingDerived, contentBindings: mf.contentBindings } : null,
-    !!aggProduction.value
-  )
-})
-
-function openMetadataDialog(): void {
-  metadataDialogState.value = true
-}
-
-// 条目卡〔移除〕（产出移除入口——开窗清空勾选确定即移除）
-function removeMetadataFile(): void {
-  metadataFileProduction.value = null
-}
-
-// 绑定引用 → 分组绑定的落档形态（三产出保存序列化共用：decl=声明映射〔标识
-// 分组〕、auto=自动项映射〔目录分组带产生行 / 序列群键〕、null=未绑定〔元数据
-// 文件并用缺省——不落 grouping 键〕）
-function groupingBindingOfRef(r: GroupingRef | null): GroupingBindingForm | undefined {
-  if (!r) return undefined
-  if (r.kind === 'auto') return groupAutoGrouping(r.item)
-  return groupDeclGrouping(groupDeclByUid(r.uid))
-}
-
-// 弹窗〔确定〕：绑定清单与分组绑定回写「元数据文件」产出（空清单=移除该
-// 产出——该规则行为回到现状；非空=落规则级 metadataFile 键——grouping 由绑定
-// 声明/自动项序列化映射）；显式声明与自动项（目录分组/序列群键）选定即绑各自
-// 引用（自动项不物化为声明）
-function onMetadataConfirm(bindings: ContentBindingForm[], groupingValue: string): void {
-  mfGroupingRef.value = groupingRefOfValue(groupingValue)
-  metadataFileProduction.value = bindings.length
-    ? { contentBindings: cloneJSON(bindings) }
-    : null
-}
 
 // 条件卡〔编辑〕/〔+ 加条件〕开窗（顶层卡与组框内成员卡同一链路——成员卡经组框
 // 内编辑器逐层上浮至此）：空行按新增态开（首步条件种类选择）、已设内容按编辑态直达
@@ -1860,6 +1340,26 @@ function openCondxRowEdit(row: CondxRowForm, no: number): void {
   condxRowEditTarget.value = row
   condxRowEditNo.value = no
   condxRowEditMode.value = row.condition ? 'edit' : 'add'
+  condxRowEditOwner.value = null
+  condxRowEditRootRows.value = null
+  condxRowDialogState.value = true
+}
+
+// 结构规则的轨/说明项/成员条件区行卡〔编辑〕/〔+ 加条件〕开窗：同一弹窗，行树=
+// 所在行表（相等值校验对方行在区内求值）、漂移键=区内键。说明项开窗自决策25 起
+// 服务说明规则面（noteForm 的说明文件卡；work 面不再有说明项）
+function openWorkRowEdit(row: CondxRowForm, no: number, kind: 'track' | 'note' | 'member', index: number): void {
+  condxRowEditTarget.value = row
+  condxRowEditNo.value = no
+  condxRowEditMode.value = row.condition ? 'edit' : 'add'
+  const rows = kind === 'track'
+    ? workForm.value.tracks[index]?.rows || []
+    : kind === 'note'
+      ? noteForm.value.notes[index]?.rows || []
+      : worksetForm.value.memberRows
+  const base = kind === 'track' ? workTrackBases.value[index] ?? 1 : kind === 'note' ? workNoteBases.value[index] ?? 1 : 1
+  condxRowEditOwner.value = { kind, index, base }
+  condxRowEditRootRows.value = rows
   condxRowDialogState.value = true
 }
 
@@ -1874,7 +1374,7 @@ function onCondxRowEditConfirm(row: CondxRowForm, draft: CondxRowForm): void {
 // 同链移除；规整移除=删 0 位行后新首行接词清零）；编辑态不动（草稿即弃）
 function onCondxRowEditCancel(row: CondxRowForm): void {
   if (condxRowEditMode.value !== 'add') return
-  const hit = condxFindRowList(condxRows.value, row)
+  const hit = condxFindRowList(condxRowEditRootRows.value ?? condxRows.value, row)
   if (hit) condxRemoveRow(hit.list, hit.idx)
 }
 const condxText = ref('')
@@ -1904,9 +1404,12 @@ function normalizeCondxRows(raw: unknown): CondxRowForm[] | null {
 }
 
 // 提取动作 JSON → 行模型（seqOnly 由 when 内容派生；scan 行的范围默认 path；
-// capture 行的行号缺省 1——v4 前期档案单行即行 1）
+// capture 行的行号缺省 1——v4 前期档案单行即行 1；结构规则的按卡引用读入
+// cardKind/cardTrack/cardGroup——决策22·第九版：选卡再选占位词；说明卡随决策25
+// 退役（noteName 键消亡，携带该键的旧动作在构造校验即拒，装载面读不到）
 function actionToRow(action: ExtractionActionJSON): ExtractionRow {
   const when = action.when ?? null
+  const card = (action.card || {}) as ExtractionCardRefJSON
   return {
     dimension: action.dimension || '',
     from: action.from || 'capture',
@@ -1917,9 +1420,23 @@ function actionToRow(action: ExtractionActionJSON): ExtractionRow {
     scanScope: action.scanScope || 'path',
     roleName: action.roleName || '',
     seqOnly: checkRequiredConjunct(when),
-    when: when
+    when: when,
+    cardKind: card.trackRole ? 'track' : card.memberGroup ? 'member' : '',
+    cardTrack: card.trackRole || '',
+    cardGroup: card.memberGroup || 0
   }
 }
+
+// 结构规则面的按卡引用 → JSON（card 键；两类卡只携其一，与内核
+// StructureCardRef 的 json 标签逐键一致——决策22；说明文件卡随决策25 退役）
+function structureCardRefOf(row: ExtractionRow): ExtractionCardRefJSON {
+  if (row.cardKind === 'track') return { trackRole: row.cardTrack }
+  return { memberGroup: row.cardGroup || 1 }
+}
+
+// 结构规则面是否在编辑中（work/workset/note——提取来源=按卡引用、只出占位词
+// 来源、无 when/seqOnly；说明规则恒无提取动作，本旗标只影响装载缺省与行寻址面）
+const isStructureFace = computed((): boolean => isWorkFace.value || isWorksetFace.value || isNoteFace.value)
 
 // capture 行的「行N·{词}」下拉取值拆装
 function setRowCapture(row: ExtractionRow, value: string): void {
@@ -1942,9 +1459,22 @@ function setRowRefCapture(row: ExtractionRow, value: string): void {
 }
 
 // 行模型 → 提取动作 JSON（seqOnly 落到该行 when 的并入/移除；仅携带有值字段；
-// scan 行=范围 + 角色透传，不带 when/捕获组/常量——内核校验拒绝面同构）
+// scan 行=范围 + 角色透传，不带 when/捕获组/常量——内核校验拒绝面同构）。
+// 结构规则面（work/workset）走按卡引用（决策22）：card 键替代行号寻址、恒不
+// 落 when/row（后端同口径拒收——来源只支持占位词、无生效条件）。
 function rowsToActions(): ExtractionActionJSON[] {
   return extractionRows.value.map((row) => {
+    if (isStructureFace.value) {
+      // 结构规则面：来源恒占位词（capture）+按卡引用；角色名随声明透传；
+      // when/row 恒不落（内核 validateStructureExtractions 拒收面同构）。
+      const action: ExtractionActionJSON = { dimension: row.dimension, from: 'capture' }
+      if (row.cardKind === 'track' || row.cardKind === 'member') {
+        action.card = structureCardRefOf(row)
+      }
+      action.captureName = row.captureName
+      if (row.roleName) action.roleName = row.roleName
+      return action
+    }
     if (row.from === 'scan') {
       const scanAction: ExtractionActionJSON = {
         dimension: row.dimension,
@@ -1976,16 +1506,99 @@ function rowsToActions(): ExtractionActionJSON[] {
 
 // —— 识别段联动：上半改行/改模板 → 占位词清单与提取段下拉即时跟随 ——
 
-// 当前生效的条件行表（JSON 模式=最近一次成功解析；结构化模式=行列表）
-const activeCondxRows = computed<CondxRowForm[]>(() =>
-  condxJsonMode.value && condxParsed.value ? condxParsed.value : condxRows.value
-)
+// 当前生效的条件行表（JSON 模式=最近一次成功解析；结构化模式=行列表；结构
+// 规则=各轨/各说明项/成员条件区的行先序展平——提取段「行N·{词}」按全规则先序
+// 行号寻址，阶段1 行号口径延续；说明规则面=说明文件卡行展平——决策25）
+const activeCondxRows = computed<CondxRowForm[]>(() => {
+  if (isWorkFace.value) return workFlatRows.value
+  if (isWorksetFace.value) return worksetForm.value.memberRows
+  if (isNoteFace.value) return noteForm.value.notes.flatMap((n) => n.rows)
+  return condxJsonMode.value && condxParsed.value ? condxParsed.value : condxRows.value
+})
 
 const captureList = computed(() => condxCaptures(activeCondxRows.value))
 
 // 已声明的「行N·组名」寻址集合（提取行引用校验；captureName=英文组名——
 // 内核寻址口径）
 const declaredCaptures = computed<Set<string>>(() => new Set(captureList.value.map((c) => `${c.row}/${c.group}`)))
+
+// —— 结构规则面的按卡引用（决策22·第九版：来源选择器从「第 N 行·{词}」改为
+// 选卡再选占位词；结构规则下不列出占位词以外的来源、无 when）——
+
+// 卡候选：作品规则=参与的轨卡（角色值）；作品集规则=成员条件卡（组序——编辑面
+// 单一成员条件组，恒第 1 组）。卡只在承载匹配模式时入列（留空轨不参与——与求
+// 值面同口径）。说明文件卡随决策25 退役（作品规则不再有说明文件、说明规则没有
+// 提取动作）。
+interface StructureExtractionCardOption {
+  kind: 'track' | 'member'
+  value: string
+  label: string
+}
+
+const structureExtractionCards = computed<StructureExtractionCardOption[]>(() => {
+  const out: StructureExtractionCardOption[] = []
+  if (isWorkFace.value) {
+    for (const track of workForm.value.tracks || []) {
+      if (!track || !track.rows.length) continue
+      out.push({ kind: 'track', value: `t:${track.role}`, label: `轨卡 · ${aggRoleLabel(track.role)}` })
+    }
+  } else if (isWorksetFace.value) {
+    if ((worksetForm.value.memberRows || []).length) {
+      out.push({ kind: 'member', value: 'm:1', label: '成员条件卡（第 1 组）' })
+    }
+  }
+  return out
+})
+
+// 行的按卡引用 → 下拉取值键（t:角色 / m:组序）
+function structureCardKeyOf(row: ExtractionRow): string {
+  if (row.cardKind === 'track') return `t:${row.cardTrack}`
+  if (row.cardKind === 'member') return `m:${row.cardGroup || 1}`
+  return ''
+}
+
+// 下拉取值键 → 行的按卡引用（换卡后就地清空占位词——原词大概率不在新卡声明
+// 面内，行级红字指路重选）
+function setRowStructureCard(row: ExtractionRow, value: string): void {
+  const sep = value.indexOf(':')
+  if (sep < 0) return
+  const kind = value.slice(0, sep)
+  const rest = value.slice(sep + 1)
+  row.cardKind = kind === 't' ? 'track' : 'member'
+  row.cardTrack = kind === 't' ? rest : ''
+  row.cardGroup = kind === 'm' ? Number(rest) || 1 : 0
+  row.captureName = ''
+}
+
+// 所引用卡承载的行表（轨卡=该角色轨的行、成员条件卡=成员条件区行表）
+function structureCardRowsOf(row: ExtractionRow): CondxRowForm[] {
+  if (row.cardKind === 'track') {
+    const hit = (workForm.value.tracks || []).find((t) => t && t.role === row.cardTrack)
+    return hit ? hit.rows : []
+  }
+  if (row.cardKind === 'member') return worksetForm.value.memberRows || []
+  return []
+}
+
+// 所引用卡的占位词候选（裸组名按声明序去重、剔除重复段词——与内核
+// structureRowCaptures 同口径；{所在目录} 不是命中行占位词，不在列）
+function cardCaptureOptions(row: ExtractionRow): CondxCaptureDecl[] {
+  const out: CondxCaptureDecl[] = []
+  const seen = new Set<string>()
+  for (const c of condxCaptures(structureCardRowsOf(row), { includeRepeat: false })) {
+    if (seen.has(c.group)) continue
+    seen.add(c.group)
+    out.push(c)
+  }
+  return out
+}
+
+// 按卡引用的卡名呈现片段（产出卡摘要与占位词选项分组头共用）
+function structureCardLabelOf(row: ExtractionRow): string {
+  if (row.cardKind === 'track') return `轨卡·${aggRoleLabel(row.cardTrack)}`
+  if (row.cardKind === 'member') return `成员条件卡（第 ${row.cardGroup || 1} 组）`
+  return ''
+}
 
 // —— 作用域附件通路（剧本2）：供给方候选、供给方占位词声明与提取行接线校验 ——
 
@@ -2012,7 +1625,8 @@ const refScopeCandidates = computed<{ id: string; label: string }[]>(() => {
   const selfId = props.rule && !props.rule.isNew ? props.rule.id : ''
   const rules = (props.allRules || [])
     .filter((r) => {
-      if (!r || r.id === selfId || r.enabled === false || r.category === 'aggregate') return false
+      // aggregate 类别已随决策7 退役（载入即跳过、不进 allRules），不再过滤
+      if (!r || r.id === selfId || r.enabled === false) return false
       if (!Array.isArray(r.conditions) || !r.conditions.length) return false
       return condxRowsAllDirTarget(r.conditions)
     })
@@ -2108,9 +1722,25 @@ function toggleOutOpen(i: number): void {
   outOpenMap.value[i] = !outIsOpen(i)
 }
 
-// 产出卡摘要文本（纯函数派生：维度 ← 来源摘要+角色/仅序列成员小缀）
+// 产出卡摘要文本（纯函数派生：维度 ← 来源摘要+角色/仅序列成员小缀）；结构
+// 规则面的来源摘要携卡名前缀（决策22——「维度 ← 卡名·{词}」）
 function outCardText(row: ExtractionRow): string {
-  const v = extractionCardView(row, refRuleLabel)
+  const cardText = isStructureFace.value ? structureCardLabelOf(row) : ''
+  const v = extractionCardView(
+    {
+      dimension: row.dimension,
+      from: row.from,
+      captureName: row.captureName,
+      captureRow: row.captureRow,
+      refRule: row.refRule,
+      constant: row.constant,
+      scanScope: row.scanScope,
+      roleName: row.roleName,
+      seqOnly: row.seqOnly,
+      cardText: cardText || undefined
+    },
+    refRuleLabel
+  )
   return `${v.dimLabel} ← ${v.fromText}${v.roleSuffix}`
 }
 
@@ -2124,9 +1754,13 @@ const condxCardCount = computed(() => condxFlatRows(condxRows.value).length)
 // JSON 模式下移动按钮整体禁用（自决2），无 JSON 文本失同步面。
 function onCondxRowsMoved(map: CondxRowNoMap): void {
   condxMoveRemapRefs(condxRows.value, extractionRows.value, map)
-  // 位次漂移基线随行换位重挂（行号键改写）：换位属「行号重排」，不在漂移检测
-  // 「行集稳定、行内模板变更」覆盖面内——基线与既有漂移项按映射改键，避免合法
-  // 换位被误报为「模板位次已变化」（引用已由上方重映射跟随，无需用户复核）。
+  rekeyOccurDriftByMap(map)
+}
+
+// 位次漂移基线随行换位重挂（行号键改写）：换位属「行号重排」，不在漂移检测
+// 「行集稳定、行内模板变更」覆盖面内——基线与既有漂移项按映射改键，避免合法
+// 换位被误报为「模板位次已变化」（引用已由上方重映射跟随，无需用户复核）。
+function rekeyOccurDriftByMap(map: CondxRowNoMap): void {
   const snapshot = new Map<number, CondxOccEntry[]>()
   for (const [no, entries] of occurSnapshot) {
     const to = map[no]
@@ -2139,6 +1773,31 @@ function onCondxRowsMoved(map: CondxRowNoMap): void {
     if (to !== undefined) drift[to] = occurDrift.value[Number(no)]
   }
   occurDrift.value = drift
+}
+
+// 结构规则的轨/说明项/成员条件区行换位（moved 事件）：行卡行号=区内行号（图口径）、
+// 提取引用=全规则展平行号——区内映射换算为展平映射后只重写提取行引用；相等值校验
+// 的对方行（againstRow）按区内映射就地改写本区行表（与内核逐面编译同口径）。
+// 成员条件区=单一成员组、恒 1 基位（区内键即展平键）。
+function onWorkRowsMoved(kind: 'track' | 'note' | 'member', index: number, localMap: CondxRowNoMap): void {
+  const rows = kind === 'track'
+    ? workForm.value.tracks[index]?.rows || []
+    : kind === 'note'
+      ? noteForm.value.notes[index]?.rows || []
+      : worksetForm.value.memberRows
+  const base = kind === 'track' ? workTrackBases.value[index] ?? 1 : kind === 'note' ? workNoteBases.value[index] ?? 1 : 1
+  const offset = base - 1
+  // 相等值校验对方行：轨内键就地改写（仅本轨行表）
+  condxMoveRemapRefs(rows, [], localMap)
+  // 提取行引用（captureRow/when 树 rN.组名）：展平键=轨内键+基位偏移
+  const globalMap: CondxRowNoMap = {}
+  for (const key of Object.keys(localMap)) {
+    const from = Number(key)
+    const to = localMap[from]
+    globalMap[from + offset] = (to === undefined ? from : to) + offset
+  }
+  condxMoveRemapRefs([], extractionRows.value, globalMap)
+  rekeyOccurDriftByMap(globalMap)
 }
 
 // 摘要行（一行人话）：先序递归拼接（组=圆括号包成员、接词随行、行号=全局先序
@@ -2191,7 +1850,7 @@ function condxOccurEntriesEqual(a: CondxOccEntry[], b: CondxOccEntry[]): boolean
 }
 
 watch(
-  () => [condxRows.value, condxParsed.value] as const,
+  () => [condxRows.value, condxParsed.value, workForm.value.tracks.map((t) => t.rows), noteForm.value.notes.map((n) => n.rows), worksetForm.value.memberRows] as const,
   () => refreshOccurDrift(activeCondxRows.value),
   { deep: true }
 )
@@ -2210,8 +1869,10 @@ function allOccurDrift(): { row: number; group: string; word: string }[] {
 // 提取行的漂移提示：capture 引用受影响组名，或 when 条件（含组合接线限定名
 // rN.组名）文本命中受影响组名（词边界防 tag 命中 tag__2）。
 // 行内漂移提示（模板面/值校验面）随条件行区块迁入 CondxRowsEditor，经
-// occurDrift prop 读取本组件刷新结果。
+// occurDrift prop 读取本组件刷新结果。结构规则面走按卡引用（决策22）、无行号
+// 寻址面，恒无漂移提示。
 function extractionDriftWarn(row: ExtractionRow): string {
+  if (isStructureFace.value) return ''
   const drift = allOccurDrift()
   if (!drift.length) return ''
   if (row.from === 'capture' && row.captureName) {
@@ -2277,6 +1938,17 @@ function toggleCondxJson(): void {
 // —— 提取段行：增删与行级就地校验（组引用存在性随上半联动） ——
 
 function extractionRowHint(row: ExtractionRow): string {
+  if (isStructureFace.value) {
+    // 结构规则面（决策22·第九版）：来源恒占位词、按卡引用、无 when/行号。
+    if (!row.dimension) return '须选择维度'
+    if (row.when != null) return '结构规则的提取动作不支持生效条件（when）——请删除本行的条件'
+    if (row.from !== 'capture') return '结构规则的提取来源只支持占位词（capture）——请改回占位词来源'
+    if (row.cardKind === '') return '须选择来源卡（轨卡/成员条件卡）'
+    if (!row.captureName) return '须选择占位词'
+    const declared = new Set(cardCaptureOptions(row).map((c) => c.group))
+    if (!declared.has(row.captureName)) return '引用的占位词已不在所选卡的匹配模式声明面内'
+    return ''
+  }
   if (!row.dimension) return '须选择维度'
   if (row.from === 'capture') {
     if (!row.captureName) return '须选择占位词'
@@ -2328,7 +2000,10 @@ function addExtractionRow(): void {
     scanScope: 'path',
     roleName: '',
     seqOnly: false,
-    when: null
+    when: null,
+    cardKind: '',
+    cardTrack: '',
+    cardGroup: 0
   })
 }
 
@@ -2506,6 +2181,28 @@ function initFromProps(): void {
     const rule = props.rule
     descInput.value = (rule && rule.description) || ''
     enabledInput.value = rule ? rule.enabled !== false : true
+    // ✚1 类别与结构编辑面装载（阶段8/9；✚21 决策25）：category=work 装作品结构
+    // 表单（按类型规约补全轨骨架）、category=workset 装作品集结构表单（✚7/✚19）、
+    // category=note 装说明结构表单（✚22）；元数据类别沿条件行编辑面。各形态字段
+    // 互斥（内核 prepareRuleEntryJSON 保证），按类别分流装载。
+    categoryInput.value = rule && rule.category === 'work'
+      ? 'work'
+      : rule && rule.category === 'workset'
+        ? 'workset'
+        : rule && rule.category === 'note' ? 'note' : ''
+    const structure = (rule && rule.structure) || null
+    workForm.value = rule && rule.category === 'work' && structure
+      ? workStructureFormOf(structure as WorkStructureInput, props.aggTypes || [])
+      : { workType: '', tracks: [] }
+    noteForm.value = rule && rule.category === 'note' && structure
+      ? noteStructureFormOf(structure as NoteStructureInput)
+      : noteStructureFormOf(null)
+    worksetForm.value = rule && rule.category === 'workset' && structure
+      ? worksetStructureFormOf(structure as WorksetStructureInput)
+      : worksetStructureFormOf(null)
+    workExpandedRoles.value = new Set()
+    condxRowEditOwner.value = null
+    condxRowEditRootRows.value = null
     const synth = (rule && rule.synthesis) || {}
     roleRows.value = ((synth.roles || []) as { source: string; roleName: string }[]).map((r) => ({
       source: r.source || 'filename',
@@ -2519,52 +2216,7 @@ function initFromProps(): void {
     // 内容，本组件 setup 态跨开关存留——每个字段都须重置后再按初值分支）
     condxJsonMode.value = false
     condxText.value = ''
-    // 三子句编辑态复位：分组声明与产出绑定从档案键字段还原为声明（聚合
-    // identity→声明绑定聚合产出；映射 grouping→声明绑定元数据文件产出——两类
-    // 类别全部内容装进统一表单，类别步退役）
-    groupDecls.value = []
-    groupDeclUidSeq = 1
-    aggGroupingRef.value = null
-    mfGroupingRef.value = null
-    workSetAggregations.value = []
-    worksetUidSeq = 1
-    worksetSaveBlocked.value = false
-    const initIdentity = rule && Array.isArray(rule.identity) ? rule.identity : []
-    const initIdentityParts = initIdentity
-      .filter((p): p is { row: number; capture: string } => !!p && typeof p.row === 'number' && typeof p.capture === 'string')
-      .map((p) => ({ row: p.row || 1, capture: p.capture }))
-    const initAgg = rule && rule.aggregate ? rule.aggregate : null
-    aggProduction.value = initAgg
-      ? {
-          workType: initAgg.workType || '',
-          tracks: (Array.isArray(initAgg.tracks) ? initAgg.tracks : [])
-            .filter((t): t is { row: number; role: string } => !!t && typeof t.row === 'number' && typeof t.role === 'string')
-            .map((t) => ({ row: t.row, role: t.role })),
-          companionUse: initAgg.companionUse || 'track'
-        }
-      : null
-    // 「聚合成作品」与「元数据文件」的分组绑定引用在条件行装载之后统一还原（自动项
-    // 由条件行派生，所在目录分组按产生行回查目录行自动项——须以已装载的行为准，
-    // 见下方「分组绑定还原」）
-    // 「元数据文件」产出装载（规则级 metadataFile 键——内容绑定已从 aggregate
-    // 迁出，读写一律走本键；旧档 aggregate.contentBindings 由内核载入归一到
-    // 本键后经 rulesView 投影，前端不读旧键）
-    const initMf = rule && rule.metadataFile ? rule.metadataFile : null
-    metadataFileProduction.value = initMf
-      ? {
-          contentBindings: Array.isArray(initMf.contentBindings)
-            ? initMf.contentBindings
-                .filter(
-                  (b): b is { row: number; dimension: string } =>
-                    !!b && typeof b.row === 'number' && typeof b.dimension === 'string'
-                )
-                .map((b) => ({ row: b.row, dimension: b.dimension }))
-            : undefined
-        }
-      : null
-    trackDialogState.value = false
-    trackDraft.value = null
-    metadataDialogState.value = false
+    // 元数据类别编辑面复位（结构规则不落规则级条件行——workset/work 装结构表单）
     const defaultRows = (): CondxRowForm[] => [
       {
         connector: '',
@@ -2604,69 +2256,23 @@ function initFromProps(): void {
     // 取值不算变更，不产生漂移提示）
     occurSnapshot = new Map(condxFlatRows(activeCondxRows.value).map((f) => [f.row, condxRowAllPlaceholders(f.condx)] as const))
     occurDrift.value = {}
-    // 分组绑定还原（三产出一律在条件行装载之后——自动项由条件行派生）：所在目录
-    // 分组按产生行回查目录行自动项（内核装载归一后 directory 绑定恒带 row），标识
-    // 分组按形态键回查声明/序列行自动项、回查不到时物化为手写声明。「聚合成作品」
-    // 的绑定取 aggregate.grouping（在场），否则取规则级作品标识声明 identity（缺省
-    // 分组=该声明，行为不变）。
-    if (aggProduction.value) {
-      const aggGroupingForm = groupingFormOfInput(initAgg && initAgg.grouping)
-      if (aggGroupingForm) {
-        aggGroupingRef.value = groupRefFromBinding(aggGroupingForm)
-      } else {
-        const decl = groupDeclFromIdentity(initIdentityParts, groupDeclUidSeq++)
-        if (decl) {
-          groupDecls.value.push(decl)
-          aggGroupingRef.value = { kind: 'decl', uid: decl.uid }
-        }
-      }
-    }
-    // 「元数据文件」的分组绑定：显式绑定优先；显式绑定是否在场单独记下——回查
-    // 失败（该目录行已不在）时引用留空由保存闸门拦，不得落入下方的缺省物化。
-    let mfGroupingExplicit = false
-    if (metadataFileProduction.value) {
-      const mfGroupingForm = groupingFormOfInput(initMf && initMf.grouping)
-      if (mfGroupingForm) {
-        mfGroupingExplicit = true
-        mfGroupingRef.value = groupRefFromBinding(mfGroupingForm)
-      }
-    }
-    // 并用缺省绑定物化：聚合产出在场且元数据文件未落分组绑定（档案缺省）时，
-    // 编辑面把分组下拉物化为「聚合成作品」所绑分组项的同一引用（用户可换选、
-    // 保存落档——后端求值期缺省=同一分组，物化前后行为等值）
-    if (metadataFileProduction.value && !mfGroupingExplicit && aggGroupingRef.value) {
-      mfGroupingRef.value = cloneJSON(aggGroupingRef.value)
-    }
-    // 「作品集聚合」条目装载（规则级 workSetAggregation 键）：档案只落条目数组，
-    // 非数组一律按无条目处理（旧形态不做兼容）；每条还原分组绑定（复用分组区
-    // 既有项：声明或由条件行派生的自动项——分组区不加按钮，仅装载既有档案所需）
-    // + 集名来源（row/capture）；缺 nameExtraction 的条目集名留空、卡内提示补选
-    //（保存被拦）。
-    workSetAggregations.value = []
-    worksetUidSeq = 1
-    const rawWs: unknown = rule && rule.workSetAggregation ? rule.workSetAggregation : null
-    const wsItems: unknown[] = Array.isArray(rawWs) ? rawWs : []
-    for (const rawItem of wsItems) {
-      if (!rawItem || typeof rawItem !== 'object') continue
-      const item = rawItem as WorkSetAggregationInputItem
-      const ws: WorkSetAggregationRow = { seq: worksetUidSeq++, grouping: null, nameRow: 0, nameCapture: '' }
-      const wsGroupingForm = groupingFormOfInput(item.grouping)
-      if (wsGroupingForm) ws.grouping = groupRefFromBinding(wsGroupingForm)
-      const ne = item.nameExtraction
-      if (ne && typeof ne.row === 'number' && typeof ne.capture === 'string' && ne.capture) {
-        ws.nameRow = ne.row || 1
-        ws.nameCapture = ne.capture
-      }
-      workSetAggregations.value.push(ws)
-    }
+    // 旧聚合产出的编辑态还原已随决策7 退役：aggregate/metadataFile/workSetAggregation
+    // 键的条目内核载入即跳过（载入失败行），编辑弹窗不再读取这些键。
     extractionsJsonMode.value = false
     extractionsText.value = ''
-    // 复制条目（isNew+携提取数组）装载其内容；新建缺省样例起步
-    const rawExtractions: unknown = !rule
-      ? NEW_EXTRACTIONS_SAMPLE
-      : rule.isNew && !Array.isArray(rule.extractions)
+    // 复制条目（isNew+携提取数组）装载其内容；新建缺省样例起步。结构规则面
+    //（work/workset）新建=空提取集起步——缺省样例是元数据面的行寻址形态
+    //（captureName+row），对结构面是非法形态（须按卡引用，决策22）；编辑/复
+    // 制既有结构规则按卡引用数组原样装载。
+    const rawExtractions: unknown = isStructureFace.value
+      ? Array.isArray(rule && rule.extractions)
+        ? rule.extractions
+        : []
+      : !rule
         ? NEW_EXTRACTIONS_SAMPLE
-        : rule.extractions
+        : rule.isNew && !Array.isArray(rule.extractions)
+          ? NEW_EXTRACTIONS_SAMPLE
+          : rule.extractions
     if (Array.isArray(rawExtractions)) {
       extractionRows.value = (cloneJSON(rawExtractions) as ExtractionActionJSON[]).map(actionToRow)
     } else {
@@ -2707,11 +2313,23 @@ function cancel(): void {
 // 归一后的保存草稿（{公共段}/{作品标识} 旧词归一在 conditions 构造层执行），非原始表单值——
 // 预览=保存后口径。
 function buildRulePayload(): RuleSavePayload | null {
+  // 作品规则（结构编辑面，阶段8）：闸门走结构清单（workStructureFormErrors
+  // ——必含轨留空/参与的轨标识为空两处必拦，其余按后端校验同序镜像），载荷=category+structure
+  if (isWorkFace.value) return buildWorkRulePayload()
+  // 作品集规则（✚7/✚19 编辑面，阶段9）：闸门走 worksetStructureFormErrors
+  //（成员条件非空/归集依据三选一/占位词声明面——镜像内核 validateWorksetStructure），
+  // 载荷=category+structure（members/grouping/name；不落 conditions——内核拒收）
+  if (isWorksetFace.value) return buildWorksetRulePayload()
+  // 说明规则（✚21/✚22 编辑面，决策25）：闸门走 noteGateErrors（镜像内核
+  // validateNoteStructure＋决策25 收窄的提取动作/合成策略拒收），载荷=
+  // category+structure（只落 notes；提取动作与合成策略恒空——说明规则页没有
+  // 「产出」区与「合成策略」区，内核携非空即拒）
+  if (isNoteFace.value) return buildNoteRulePayload()
   // JSON 合法性闸门：识别/提取任一停在 JSON 模式且解析不过 → 不关窗不保存
   if (condxJsonMode.value) {
     if (condxError.value || !condxParsed.value) return null
   }
-  // 条件行完整性闸门（v4·全类别统一）：行表校验不过 → 行内已标红，此处拦住
+  // 条件行完整性闸门（v4·元数据类别）：行表校验不过 → 行内已标红，此处拦住
   if (!condxJsonMode.value) {
     const rowErr = condxRowsError(condxRows.value)
     if (rowErr) {
@@ -2719,18 +2337,10 @@ function buildRulePayload(): RuleSavePayload | null {
       return null
     }
   }
-  // 聚合面闸门（聚合产出在场才适用）：分组绑定（标识=绑定声明展开）/分轨
-  // 校验不过 → 产出区已逐条标红，此处拦住不保存
-  if (aggProduction.value && aggErrors.value.length) return null
-  // 「元数据文件」产出闸门：分组绑定/绑定行非法 → 产出区已逐条标红
-  if (metadataFileErrors.value.length) return null
-  // 未绑定分组声明拦截（微型闸门·三子句定稿轮）
-  if (groupDeclErrors.value.length) return null
   // 模板尾内联扩展名守卫（决策8 甲案·与内核同口径）：文件名行模板对去扩展名
   // 的文件名求值，尾字面白名单扩展名恒不命中——保存拦截并指路「扩展名是」
-  // 附加条件（结构化与 JSON 高级模式同拦）；聚合产出在场时由聚合面闸门
-  //（aggFormErrors「文件条件行」措辞）先行，此处不覆盖。
-  if (!aggProduction.value) {
+  // 附加条件（结构化与 JSON 高级模式同拦）
+  {
     const metaTailExtErr = condxFileRowInlineExtError(
       condxJsonMode.value ? condxParsed.value ?? [] : condxRows.value
     )
@@ -2743,16 +2353,39 @@ function buildRulePayload(): RuleSavePayload | null {
   // 语义等价）：结构化与
   // JSON 高级模式同路径——JSON 手写 {键}/{作品} 保存亦落档新词
   const conditions = condxNormalizeRows(condxJsonMode.value ? condxParsed.value : condxRows.value)
-  let extractions: unknown
+  const built = buildExtractionsPayload()
+  if (!built.ok) return null
+  const extractions = built.value
+  const rule = props.rule
+  // 落档类别：✚1 选择器生效——元数据规则缺省类别（category 键省略）；旧聚合
+  // 模型（aggregate 推导与 identity/aggregate/metadataFile/workSetAggregation
+  // 旧产出键）已随决策7 退役、载荷恒不产出这些键（内核读到即整条拒收）
+  return {
+    id: rule && !rule.isNew ? rule.id : '',
+    description: descInput.value,
+    source: (rule && rule.source) || 'manual',
+    enabled: enabledInput.value,
+    conditions: conditions,
+    extractions: extractions,
+    synthesis: {
+      dimPolicies: dimRows.value.filter((d) => d.dimension && d.strategy),
+      roles: roleRows.value.filter((r) => r.source && r.roleName)
+    }
+  }
+}
+
+// 提取段载荷构造（保存与作品结构载荷共用；不过=ok:false，extractionsError 就地
+// 标红）：JSON 高级模式=解析+占位词引用校验；结构化=行级校验+行序列化
+function buildExtractionsPayload(): { ok: true; value: unknown } | { ok: false } {
   if (extractionsJsonMode.value) {
     const parsed = tryParseJSON(extractionsText.value)
     if (!parsed.ok) {
       extractionsError.value = parsed.error || '解析失败'
-      return null
+      return { ok: false }
     }
     if (!Array.isArray(parsed.value)) {
       extractionsError.value = '顶层须为 JSON 数组'
-      return null
+      return { ok: false }
     }
     extractionsError.value = ''
     // 占位词引用校验（JSON 模式）：引用未声明「行N·{词}」→ 行号化错误就地列出
@@ -2774,52 +2407,34 @@ function buildRulePayload(): RuleSavePayload | null {
     })
     if (problems.length) {
       extractionsError.value = problems.join('；')
-      return null
+      return { ok: false }
     }
-    extractions = parsed.value
-  } else {
-    // 结构化行：任一行级校验不过 → 行内已标红，此处拦住不保存
-    if (extractionRows.value.some((row) => extractionRowHint(row))) return null
-    extractions = rowsToActions()
+    return { ok: true, value: parsed.value }
   }
-  // 「作品集聚合」条目闸门（BT·按分组绑定）：任一条目分组未选/分组已被其它聚合
-  // 占用/集名未选（含引用已失效）→ 保存被拦，相应条目卡红字、其余输入保留
-  if (worksetErrors.value.length) {
-    worksetSaveBlocked.value = true
-    return null
-  }
+  // 结构化行：任一行级校验不过 → 行内已标红，此处拦住不保存
+  if (extractionRows.value.some((row) => extractionRowHint(row))) return { ok: false }
+  return { ok: true, value: rowsToActions() }
+}
+
+// 作品规则（结构编辑面）保存载荷构造（阶段8 续做）：structure=阶段1 落档形态
+//（workStructureToSave——键序 workType/tracks 逐键对齐内核 json 标签；轨=
+// role/rows/identity，notes/grouping 不落——说明文件迁入说明规则〔决策25〕、
+// 归集依据属作品集规则〔决策20〕），键序紧跟 category；conditions 不落（结构
+// 声明取代）；提取段与合成策略照常并落（决策12：产出区只余「成员文件的元数据
+// （可选）」）。
+function buildWorkRulePayload(): RuleSavePayload | null {
+  if (workGateErrors.value.length) return null
+  const built = buildExtractionsPayload()
+  if (!built.ok) return null
   const rule = props.rule
-  // 落档类别推导（决策9：类别步退役——有「聚合成作品」产出=aggregate，否则
-  // metadata 键不落档）；聚合声明三件（category/identity/aggregate）随推导落档，
-  // identity=绑定分组声明的展开；提取动作与聚合并存（决策10 解除互斥）
-  worksetSaveBlocked.value = false
   return {
     id: rule && !rule.isNew ? rule.id : '',
     description: descInput.value,
     source: (rule && rule.source) || 'manual',
     enabled: enabledInput.value,
-    category: aggProduction.value ? 'aggregate' : undefined,
-    identity: aggProduction.value && aggIdentityParts.value.length
-      ? aggIdentityParts.value.map((p) => ({ row: p.row, capture: p.capture }))
-      : undefined,
-    aggregate: aggProduction.value
-      ? {
-          workType: aggProduction.value.workType,
-          // 所绑分组项为目录行自动项时落 grouping（directory 形态，带产生行）；标识/
-          // 群键分组落上方规则级 identity——两种分组绑定互斥，只落其一
-          grouping: aggGroupingBinding.value && aggGroupingBinding.value.mode === 'directory'
-            ? { mode: aggGroupingBinding.value.mode, row: aggGroupingBinding.value.row }
-            : undefined,
-          tracks: aggProduction.value.tracks.map((t) => ({ row: t.row, role: t.role })),
-          // 规则级处置维度恒归一 track（metadata 由行级指派合成表达——内核载入
-          // 对规则级 metadata 拒载；前端表单不出该值）
-          companionUse: 'track'
-        }
-      : undefined,
-    metadataFile: buildMetadataFilePayload(),
-    workSetAggregation: buildWorkSetAggregationPayload(),
-    conditions: conditions,
-    extractions: extractions,
+    category: 'work',
+    structure: workStructureToSave(workForm.value),
+    extractions: built.value,
     synthesis: {
       dimPolicies: dimRows.value.filter((d) => d.dimension && d.strategy),
       roles: roleRows.value.filter((r) => r.source && r.roleName)
@@ -2827,34 +2442,51 @@ function buildRulePayload(): RuleSavePayload | null {
   }
 }
 
-// 「元数据文件」产出的保存载荷构造：未加产出=undefined 键不落档（omitempty
-// 镜像）；分组绑定=绑定声明/自动项的序列化映射（capture/seqKey→identity 形态、
-// 目录行自动项→directory 形态〔带产生行 row〕、未绑定且聚合在场=不落键〔并用
-// 缺省——后端求值期取聚合成作品所绑分组〕）；绑定空数组不落键（该形态由闸门拦，构造层兜底不产出
-// 空键）；只落 grouping 新键（旧 pairing 键退役，内核载入归一）
-function buildMetadataFilePayload(): RuleSavePayload['metadataFile'] {
-  const mf = metadataFileProduction.value
-  if (!mf) return undefined
-  const grouping = groupingBindingOfRef(mfGroupingRef.value)
-  const contentBindings = (mf.contentBindings || []).map((b) => ({ row: b.row, dimension: b.dimension }))
-  return { grouping, contentBindings }
+// 作品集规则（✚7/✚19 编辑面）保存载荷构造（阶段9）：structure=阶段1 落档形态
+//（worksetStructureToSave——键序 members/grouping/name 逐键对齐内核 json 标签；
+// 分组=mode/（parts，manual 选法才落）；集名可空=键省略〔留空走兜底——决策13〕），
+// 键序紧跟 category；conditions 不落（workset 条目拒规则级条件行——内核
+// prepareRuleEntryJSON）；提取段与合成策略照常并落（决策12：产出区只余
+// 「成员作品的元数据（可选）」）。成员行号引用=成员区行先序展平。
+function buildWorksetRulePayload(): RuleSavePayload | null {
+  if (worksetGateErrors.value.length) return null
+  const built = buildExtractionsPayload()
+  if (!built.ok) return null
+  const rule = props.rule
+  return {
+    id: rule && !rule.isNew ? rule.id : '',
+    description: descInput.value,
+    source: (rule && rule.source) || 'manual',
+    enabled: enabledInput.value,
+    category: 'workset',
+    structure: worksetStructureToSave(worksetForm.value),
+    extractions: built.value,
+    synthesis: {
+      dimPolicies: dimRows.value.filter((d) => d.dimension && d.strategy),
+      roles: roleRows.value.filter((r) => r.source && r.roleName)
+    }
+  }
 }
 
-// 「作品集聚合」条目的保存载荷构造：未加条目=undefined 键不落档（omitempty 镜像）；
-// 恒落数组（旧单条对象形态不再落档）；每条 = 分组绑定的序列化映射（声明/自动项→
-// grouping：identity 形态或 directory 形态）+ 集名来源（nameExtraction：行号+捕获名）。
-// 分组未绑/集名未选由闸门拦，构造层跳过该条兜底不产出半截条目。
-function buildWorkSetAggregationPayload(): RuleSavePayload['workSetAggregation'] {
-  const items: WorkSetAggregationSaveItem[] = []
-  for (const ws of workSetAggregations.value) {
-    const grouping = groupingBindingOfRef(ws.grouping)
-    if (!grouping || !ws.nameCapture) continue
-    items.push({
-      grouping,
-      nameExtraction: { row: ws.nameRow || 1, capture: ws.nameCapture }
-    })
+// 说明规则（✚21/✚22 编辑面）保存载荷构造（决策25）：structure=落档形态
+//（noteStructureToSave——只落 notes，说明项键序 name/rows/content/identity 逐键
+// 对齐内核 json 标签），键序紧跟 category；conditions 不落（note 条目拒规则级
+// 条件行——内核 prepareRuleEntryJSON）；提取动作与合成策略恒空（决策25 收窄⑤
+// ——说明规则页没有「产出」区与「合成策略」区，携非空即拒；noteGateErrors 在
+// 表单态残留别的类别面的行时同样拦下）。
+function buildNoteRulePayload(): RuleSavePayload | null {
+  if (noteGateErrors.value.length) return null
+  const rule = props.rule
+  return {
+    id: rule && !rule.isNew ? rule.id : '',
+    description: descInput.value,
+    source: (rule && rule.source) || 'manual',
+    enabled: enabledInput.value,
+    category: 'note',
+    structure: noteStructureToSave(noteForm.value),
+    extractions: [],
+    synthesis: { dimPolicies: [], roles: [] }
   }
-  return items.length ? items : undefined
 }
 
 function save(): void {
@@ -3094,43 +2726,6 @@ function previewSampleLine(s: RulePreviewSampleView): string {
   gap: 6px;
   border-top: 1px dashed var(--app-border-color-lighter, var(--app-border-color-light));
   padding: 8px 0;
-}
-
-/* 作品集聚合卡正文（分组下拉/集名行/预览行，卡内纵向排列；可多条各一卡） */
-.li-workset-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  border-top: 1px dashed var(--app-border-color-lighter, var(--app-border-color-light));
-  padding: 8px 0;
-}
-
-.li-workset-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.li-workset-label {
-  flex: none;
-  font-size: 12px;
-  color: var(--app-text-regular);
-}
-
-.li-workset-text {
-  font-size: 12px;
-  color: var(--app-text-secondary);
-  line-height: 1.6;
-}
-
-.li-workset-group-select {
-  width: 240px;
-}
-
-.li-workset-capture-select {
-  width: 220px;
 }
 
 /* 产出卡摘要行（条目符号前缀已按 BT 决策5 全数去除，行首即文案） */
@@ -3489,15 +3084,6 @@ function previewSampleLine(s: RulePreviewSampleView): string {
   text-overflow: ellipsis;
 }
 
-/* 分组区只读自动项标注（决策17·A 帧1「（自动·只读）」——行派生分组素材的
-   提示，不可编辑） */
-.li-red-group-auto-note {
-  flex: none;
-  font-size: 11px;
-  color: var(--app-text-secondary);
-  white-space: nowrap;
-}
-
 /* 卡片徽标（引用/✗/⚠ 等）：小色块 */
 .li-condx-card-flag {
   flex: none;
@@ -3635,83 +3221,171 @@ function previewSampleLine(s: RulePreviewSampleView): string {
   color: var(--app-text-secondary);
 }
 
-/* 作品标识声明行：「作品标识:」标签+各部分下拉+删/加按钮（帧3 单行形态） */
-.li-red-agg-identity {
+/* 条件编辑弹窗目标卡同款的类型按钮区与轨道分配行样式已随旧聚合弹窗退役——
+   本组件 scoped 样式不再保留（阶段9 零引用收口） */
+
+/* —— 作品规则结构编辑面（多文件结构性匹配独立成层方案·第八版 阶段8 续做：
+      ✚1~✚6、✚18——✚13 弹窗与 ✚14 挂法已废）—— */
+
+/* ✚1 类别行：标签+下拉+三类别说明小字 */
+.li-red-category {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  margin-bottom: 8px;
 }
 
-.li-red-agg-ident {
-  width: 200px;
-}
-
-/* 分轨入口弹窗：步骤标签（第一步·作品类型:/第二步·轨道分配:） */
-.li-red-agg-step {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--app-text-primary);
-}
-
-/* 类型按钮区（第一步）：等宽卡片按钮，选中态主色描边（条件编辑弹窗目标卡同款
-   形态——本组件 scoped 样式不跨组件，故本地同名再造） */
-.li-red-types {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.li-red-type-card {
-  flex: 1;
-  min-width: 88px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px 10px;
-  border: 1px solid var(--app-border-color-lighter, var(--app-border-color-light));
-  border-radius: var(--app-radius);
-  background: transparent;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--app-text-primary);
-}
-
-.li-red-type-card.is-active {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-}
-
-/* 轨道分配行：「第 N 行 · 模板+扩展名 → 角色下拉」（D 帧2） */
-.li-red-agg-track {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* 分组绑定行（D 帧2「分组：[按 {作品}+{序号} 分组▾]」） */
-.li-red-agg-grouping {
-  margin-bottom: 4px;
-}
-
-.li-red-agg-role {
-  width: 180px;
+.li-wstruct-category {
+  width: 160px;
   flex: none;
 }
 
-/* 分轨入口弹窗体：纵向承载两步内容（弹窗壳高度封顶内滚） */
-.li-red-track-body {
-  max-height: 60vh;
-  overflow-y: auto;
+/* ✚2 类型行 */
+.li-wstruct-typerow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
-/* 分轨入口弹窗 footer 按钮行（恒两按钮、高度静态） */
-.li-cred-actions {
+.li-wstruct-type {
+  width: 200px;
+  flex: none;
+}
+
+/* ✚17 合并单行标题：标题后紧跟区块说明小字（旧区头的 margin-right:auto 不适用） */
+.li-wstruct-zone-title {
+  margin-right: 8px;
+}
+
+.li-wstruct-zonenote {
+  margin-right: auto;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--app-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ✚3 轨卡（已填/已展开）：纵向承载轨头+行编辑器；留空轨=细条卡（一行高） */
+.li-wstruct-track {
+  border: 1px solid var(--app-border-color-lighter, var(--app-border-color-light));
+  border-radius: var(--app-radius);
+  padding: 6px 10px;
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.li-wstruct-thin {
+  border: 1px solid var(--app-border-color-lighter, var(--app-border-color-light));
+  border-radius: var(--app-radius);
+  padding: 0 10px;
+}
+
+.li-wstruct-track-head {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  min-height: 28px;
+  min-width: 0;
+}
+
+.li-wstruct-track-name {
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-text-primary);
+}
+
+.li-wstruct-bound {
+  flex: none;
+  font-size: 12px;
+  color: var(--app-text-secondary);
+  border: 1px solid var(--app-border-color-lighter, var(--app-border-color-light));
+  border-radius: var(--app-radius);
+  padding: 2px 8px;
+}
+
+.li-wstruct-spacer {
+  flex: 1;
+}
+
+.li-wstruct-cell-label {
+  flex: none;
+  font-size: 12px;
+  color: var(--app-text-primary);
+}
+
+.li-wstruct-dims {
+  width: 170px;
+  flex: none;
+}
+
+.li-wstruct-addrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ✚18 标识拼接行（轨卡/说明文件卡同一控件，按图改）：占位项=下拉、字面项=框上
+   标「字面」小字的纯输入框（下拉选「字面分隔」即转字面项）；项间加号+每项后
+   「删」+行尾「+ 加一项」；相邻两项都是占位项时行下提示（决策21③，不拦截——
+   提示行复用 .li-red-hint） */
+.li-wstruct-idrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.li-wstruct-id-label {
+  flex: none;
+  font-size: 13px;
+  color: var(--app-text-secondary);
+}
+
+.li-wstruct-id-plus {
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-text-secondary);
+}
+
+.li-wstruct-id-select {
+  width: 150px;
+  flex: none;
+}
+
+/* 字面项：框上「字面」小标（图 11px 灰字）+纯输入框 */
+.li-wstruct-id-lit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  flex: none;
+}
+
+.li-wstruct-id-lit-label {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--app-text-secondary);
+}
+
+.li-wstruct-id-literal {
+  width: 90px;
+}
+
+.li-wstruct-id-add {
+  flex: none;
+}
+
+/* ✚19 手动拼接右注（图右侧灰注「（手动拼接时出现；候选项＝成员条件里的占位词）」
+   ——拼接行下方右对齐一行） */
+.li-wstruct-note-end {
+  text-align: right;
 }
 </style>

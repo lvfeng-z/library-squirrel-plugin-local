@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
 )
 
 // newCacheTestManager 建立接在读计数存储（countingSessionStore，session_payload_test.go）
@@ -33,7 +35,9 @@ func newCacheTestManager(t *testing.T, root string, gen int64, clock func() time
 	return m, ctx, store
 }
 
-// cacheTestSnapshot 缓存测试用最小快照（gen 为世代）。
+// cacheTestSnapshot 缓存测试用最小快照（gen 为世代）：六文件按单文件作品范围
+// 表各自成件——作品清单为唯一来源（阶段5 消费面口径），domain 分节才有非空
+// 作品域可分页。
 func cacheTestSnapshot(root string, gen int64) *RecognitionSnapshot {
 	snap := &RecognitionSnapshot{
 		SchemaVersion: recognitionSnapshotSchemaVersion,
@@ -45,12 +49,16 @@ func cacheTestSnapshot(root string, gen int64) *RecognitionSnapshot {
 		snap.Files = append(snap.Files, SnapFile{
 			RelPath: rel, FileName: fileNameOfRel(rel), DirRelKey: "甲", State: snapStatePlain,
 		})
+		snap.Works = append(snap.Works, SnapStructWork{
+			Key: "f:" + rel, WorkType: sdkdto.ResourceTypeImage, MainFile: rel,
+			Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleImage, Files: []string{rel}}},
+		})
 	}
 	return snap
 }
 
 // TestSessionCacheHitZeroStoreReads 缓存命中零存储读：保存成功即入缓存
-//（putSessionCache），随后 SessionOf 连读零存储读且同一共享实例；旁路逐出后
+// （putSessionCache），随后 SessionOf 连读零存储读且同一共享实例；旁路逐出后
 // 首读走全量解码（存储读增加），次读回零。
 func TestSessionCacheHitZeroStoreReads(t *testing.T) {
 	root := `D:\缓存库甲`
@@ -96,7 +104,7 @@ func TestSessionCacheHitZeroStoreReads(t *testing.T) {
 }
 
 // TestSessionCacheSaveInvalidation 保存后缓存更新：轻保存（赋值）与全保存
-//（识别轮落库）成功后，缓存读路径立即可见新值（变异立即可见）。
+// （识别轮落库）成功后，缓存读路径立即可见新值（变异立即可见）。
 func TestSessionCacheSaveInvalidation(t *testing.T) {
 	root := `D:\缓存库乙`
 	m, _, _ := newCacheTestManager(t, root, 1000, nil)
@@ -214,7 +222,7 @@ func TestSessionCacheCapacityEviction(t *testing.T) {
 
 // TestSessionMutationBypassNotPollutingCache 变异旁路不污染缓存：
 // loadSessionFresh 返回私有实例，其上改字段不落库不污染缓存；mutate 变异失败
-//（mutate 返回错误）时缓存项不被写坏。
+// （mutate 返回错误）时缓存项不被写坏。
 func TestSessionMutationBypassNotPollutingCache(t *testing.T) {
 	root := `D:\缓存库丁`
 	m, _, _ := newCacheTestManager(t, root, 1000, nil)

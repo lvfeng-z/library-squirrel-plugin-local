@@ -23,12 +23,12 @@ type rulesAdminView struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// Examples 例子模板表（v4 词条演示——格式模板写法参考，不参与求值）。
 	Examples []exampleTemplate `json:"examples"`
-	// ResourceTypes 资源类型注册表投影（聚合编辑面分轨入口的类型清单数据源：
-	// 内置 6 类+插件自定义类型；查询失败为空——对应告警随 Warnings 透出）。
+	// ResourceTypes 资源类型注册表投影（作品规则的类型清单数据源：内置 6 类+
+	// 插件自定义类型；查询失败为空——对应告警随 Warnings 透出）。
 	// JSON 形态为 camelCase 镜像（resourceTypeSpecJSON）：SDK proto 结构体的
-	// json 标签是 snake_case（protoc 生成），前端聚合编辑面按 camelCase 消费
-	// （ruleFormModel.ts AggTypeSpec）——直接内嵌 proto 结构体会令分轨入口的
-	// 类型清单恒空（2026-11-14 阶段7 live-test 实机发现）。
+	// json 标签是 snake_case（protoc 生成），前端编辑面按 camelCase 消费
+	// （ruleFormModel.ts AggTypeSpec）——直接内嵌 proto 结构体会令类型清单
+	// 恒空（2026-11-14 阶段7 live-test 实机发现）。
 	ResourceTypes []*resourceTypeSpecJSON `json:"resourceTypes,omitempty"`
 	// HitCounts 规则命中统计（会话识别快照 ruleStats 的 ID→命中件数投影；
 	// 无会话/无快照时缺省——呈现层按缺席省略命中段）。
@@ -147,16 +147,17 @@ func rulesAdminViewOf(profile *RuleProfile, warnings []string) (*rulesAdminView,
 }
 
 // adminTypeProjection 规则管理视图的类型投影拉取：一次 ListResourceTypes 同供
-// 两处消费——聚合规则的类型锚定（悬空停用+告警，与识别求值轮同口径）与编辑面
-// 分轨入口的类型清单（内置 6 类+插件自定义类型，类型先行的单一事实源）。上下文
-// 缺席或查询失败返回 nil 索引——锚定按类型悬空处理、类型清单为空。
+// 两处消费——作品规则的类型锚定（悬空停用+告警，与识别求值侧同口径；阶段3
+// 规则档案侧切换到 AnchorStructureRules）与编辑面的类型清单（内置 6 类+插件
+// 自定义类型，类型先行的单一事实源）。上下文缺席或查询失败返回 nil 索引——
+// 锚定按类型悬空处理、类型清单为空。
 func (m *SessionManager) adminTypeProjection() ([]*sdkdto.ResourceTypeSpec, *resourceTypeIndex) {
 	if m.ctx == nil {
 		return nil, nil
 	}
 	resp, err := m.ctx.ListResourceTypes()
 	if err != nil {
-		m.warnf("查询资源类型注册表失败（规则管理视图，聚合规则按类型悬空停用处理）: %v", err)
+		m.warnf("查询资源类型注册表失败（规则管理视图，作品规则按类型悬空停用处理）: %v", err)
 		return nil, nil
 	}
 	if resp == nil {
@@ -165,10 +166,11 @@ func (m *SessionManager) adminTypeProjection() ([]*sdkdto.ResourceTypeSpec, *res
 	return resp.Items, newResourceTypeIndex(resp.Items)
 }
 
-// RulesAdminView 载入规则管理视图：档案（坏条目跳过并结构化转错误态行）+ 聚合
-// 规则类型锚定（悬空停用+告警，与识别求值侧一致——否则悬空条目在管理面显示为
-// 启用而求值已停用）+ 类型清单投影 + 写前备份在场。档案不可载入（损坏/版本不符）
-// 时返回错误。只读，不加写锁；锚定只改内存态视图对象、不回写存储。
+// RulesAdminView 载入规则管理视图：档案（坏条目跳过并结构化转错误态行）+ 作品
+// 规则类型锚定（悬空停用+告警、必含轨与轨角色锚定——与识别求值侧一致，否则
+// 悬空/缺轨条目在管理面显示为启用而求值已停用）+ 类型清单投影 + 写前备份在
+// 场。档案不可载入（损坏/版本不符）时返回错误。只读，不加写锁；锚定只改内
+// 存态视图对象、不回写存储。
 func (m *SessionManager) RulesAdminView() (*rulesAdminView, error) {
 	profile, skips, errs := LoadProfileWithSkips(m.store)
 	if profile == nil {
@@ -176,7 +178,7 @@ func (m *SessionManager) RulesAdminView() (*rulesAdminView, error) {
 	}
 	items, typeIdx := m.adminTypeProjection()
 	warnings := errorTexts(errs)
-	warnings = append(warnings, errorTexts(AnchorAggregateRules(profile, typeIdx))...)
+	warnings = append(warnings, errorTexts(AnchorStructureRules(profile, typeIdx))...)
 	view, err := rulesAdminViewOf(profile, warnings)
 	if err != nil {
 		return nil, err
@@ -239,6 +241,17 @@ func (m *SessionManager) ApplySaveRule(ruleJSON []byte) (*rulesAdminView, error)
 	if err := validateCaptureExtractionDeclared(entry); err != nil {
 		return nil, err
 	}
+	// 作品规则保存入档面的必含轨完备性与轨角色在册性（阶段12 缺陷修复的后端
+	// 兜底——UI 已拦、API 直调面此前裸奔）：按识别求值同款锚定口径校验。悬空
+	// 类型不拦（悬空=运行期状态，管理视图锚定停用+告警的既有先例）；类型索引
+	// 缺席时无从比对，同样放行（锚定留给载入/求值面）。
+	if entry.Category == RuleCategoryWork && entry.Structure != nil {
+		if _, typeIdx := m.adminTypeProjection(); typeIdx != nil {
+			if err := workStructureAnchorGapError(entry, typeIdx); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var cycleErr error
 	if err := m.UpdateProfile(ArchiveWriteRuleEdit, func(p *RuleProfile) error {
 		if entry.ID == "" {
@@ -299,11 +312,19 @@ func refScopeSaveCycleError(profile *RuleProfile, entryID string) error {
 
 // validateCaptureExtractionDeclared 校验取值来源为捕获组的提取动作所引用的捕获
 // 组名在规则的捕获声明集合内，未声明的引用在运行期恒取值失败——规则照常命中但
-// 零声明。属编辑面的构造期即时报错（ruleFromJSON 内 validateExtractions 的
-// 双保险）。v4 条件行条目：声明集=declaredConditionCaptures（rN.组名 行号前缀
-// 口径，提取动作 Row 缺省按 1 兜底）；v3 pattern 条目：regex 节点 captures
-// （仅 filename / relpath 目标参与绑定）。
+// 零声明。属编辑面的构造期即时报错（ruleFromJSON 内同名校验的接线见
+// compileRuleEntry 结构分支——阶段12 缺陷修复，此处为保存/预览入口的双保险）。
+// v4 条件行条目：声明集=declaredConditionCaptures（rN.组名 行号前缀口径，提取
+// 动作 Row 缺省按 1 兜底）；v3 pattern 条目：regex 节点 captures（仅 filename /
+// relpath 目标的捕获组参与绑定）；结构条目（work / workset / note，Conditions/
+// Pattern 双空）分派给 validateStructureExtractions——决策22·第九版：按卡引用
+// 校验（被引用的卡存在且占位词在该卡匹配模式里声明过；来源只支持占位词、无
+// when、row 退役、集名维度拒；说明文件卡随决策25 退役），行号展平口径作废替
+// 换。说明规则恒无提取动作（决策25 收窄——prepare 已拒，本分派为防御双保险）。
 func validateCaptureExtractionDeclared(rule *RuleEntry) error {
+	if (rule.Category == RuleCategoryWork || rule.Category == RuleCategoryWorkset || rule.Category == RuleCategoryNote) && rule.Structure != nil {
+		return validateStructureExtractions(rule)
+	}
 	v4 := rule.Conditions != nil
 	declared := declaredPatternCaptures(rule.Pattern)
 	if v4 {
@@ -447,10 +468,10 @@ func (m *SessionManager) ApplyRollbackProfile() (*rulesAdminView, error) {
 	return m.RulesAdminView()
 }
 
-// ApplyRestorePresetRules 恢复预置种子（误删/改坏兜底）：把档案中缺席的预置聚合
-// 种子按稳定 ID 补回——在场条目（含用户改写过的）一律不动，改坏的条目先删除再
-// 恢复即回出厂形态。返回补回条数与恢复后的规则管理视图。持写锁（恢复=档案写，
-// 与回退一代同款串行口径）。
+// ApplyRestorePresetRules 恢复预置种子（误删/改坏兜底）：把档案中缺席的预置
+// 种子按稳定 ID 补回——在场条目（含用户改写过的）一律不动，改坏的条目先删除
+// 再恢复即回出厂形态。返回补回条数与恢复后的规则管理视图。持写锁（恢复=档案
+// 写，与回退一代同款串行口径）。
 func (m *SessionManager) ApplyRestorePresetRules() (int, *rulesAdminView, error) {
 	m.mu.Lock()
 	added, err := RestorePresetRules(m.store)

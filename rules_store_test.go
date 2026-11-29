@@ -97,7 +97,7 @@ func marshalForCompare(t *testing.T, p *RuleProfile) string {
 func TestProfileStoreRoundTrip(t *testing.T) {
 	store := newFakeProfileStore()
 	rules := []RuleEntry{testRule(t, "user-round-trip", true)}
-	saved := &RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: rules}
+	saved := &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: rules}
 
 	if err := SaveProfile(store, saved); err != nil {
 		t.Fatalf("保存档案失败: %v", err)
@@ -385,7 +385,7 @@ func TestContextProfileStoreAdapter(t *testing.T) {
 	if store == nil {
 		t.Fatalf("适配器不应为 nil")
 	}
-	saved := &RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: []RuleEntry{testRule(t, "user-adapter", true)}}
+	saved := &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{testRule(t, "user-adapter", true)}}
 	if err := SaveProfile(store, saved); err != nil {
 		t.Fatalf("经适配器保存失败: %v", err)
 	}
@@ -540,7 +540,7 @@ func TestProfileLegacyStripMigrationOnLoad(t *testing.T) {
 // 备份键、描述零变化（直接绿：现状载入路径本就不产生该键，锚定防回归）。
 func TestProfileNoStripNoMigrationBackup(t *testing.T) {
 	rule := testRule(t, "clean-rule", true)
-	profileJSON := marshalForCompare(t, &RuleProfile{SchemaVersion: CurrentSchemaVersion, ConnectorLiteralNoticed: true, Rules: []RuleEntry{rule}})
+	profileJSON := marshalForCompare(t, &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{rule}})
 	store := &fakeProfileStore{values: map[string]string{RuleProfileKVKey: profileJSON}}
 	loaded, errs := LoadProfile(store)
 	if len(errs) != 0 {

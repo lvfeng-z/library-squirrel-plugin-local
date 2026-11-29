@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/lvfeng-z/library-squirrel-sdk/contract"
@@ -17,22 +18,44 @@ func satConnectorRow(connector string, row CondxRow) CondxRow {
 	return row
 }
 
-// satAggRule 构造聚合规则条目（JSON 中间形态）：行直接给定，标识与分轨按
-// identityRow 声明（须指向带 {作品} 捕获的行）。
+// presetAggFileRow 构造文件名条件行夹具：格式模板 + 扩展名谓词（模板对去
+// 扩展名的文件名正文求值，扩展名由 ext 终结谓词承载——词汇分工）。
+func presetAggFileRow(tpl, ext string) CondxRow {
+	row := CondxRow{Condition: &Condx{
+		Target: CondxTargetFile,
+		Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: tpl},
+	}}
+	if ext != "" {
+		row.Condition.Attach = []CondxAttach{{Kind: CondxAttachFileExt, Value: ext}}
+	}
+	return row
+}
+
+// noticeProfileRaw 序列化档案原文（供 KV 桩直填的 JSON 文本形态）。
+func noticeProfileRaw(t *testing.T, rules ...ruleEntryJSON) string {
+	t.Helper()
+	data, err := json.Marshal(&ruleProfileJSON{
+		SchemaVersion: CurrentSchemaVersion,
+		Rules:         rules,
+	})
+	if err != nil {
+		t.Fatalf("序列化档案失败: %v", err)
+	}
+	return string(data)
+}
+
+// satAggRule 构造带行式条件的规则条目（JSON 中间形态）：行直接给定。阶段6 机械
+// 修复：原聚合类别与标识/分轨声明已随旧聚合模型退役，相容检查对规则级条件行生
+// 效、与类别无关——夹具改元数据类别（保存/预览入口的同一检查路径）。
 func satAggRule(id string, identityRow int, rows []CondxRow) ruleEntryJSON {
+	_ = identityRow // 形参保留（调用方签名不变）；标识声明已随旧模型退役
 	return ruleEntryJSON{
 		ID:          id,
 		Description: "测试规则 " + id,
 		Source:      RuleSourceManual,
 		Enabled:     true,
-		Category:    RuleCategoryAggregate,
-		Identity:    []IdentityPart{{Row: identityRow, Capture: "work"}},
-		Aggregate: &AggregateProduction{
-			WorkType:     sdkdto.ResourceTypeVideo,
-			Tracks:       []TrackAssign{{Row: identityRow, Role: contract.StoreTypeVideoMain}},
-			CompanionUse: CompanionUseTrack,
-		},
-		Conditions: rows,
+		Category:    RuleCategoryMetadata,
+		Conditions:  rows,
 	}
 }
 
@@ -175,7 +198,7 @@ func TestCondxConnectorSatisfiableSkipsNegatedRow(t *testing.T) {
 // 形态不拦：条目照常构造入档，不跳过、无告警。
 func TestCondxConnectorSatisfiableLoadNotBlocked(t *testing.T) {
 	store := newFakeProfileStore()
-	store.values[RuleProfileKVKey] = noticeProfileRaw(t, true,
+	store.values[RuleProfileKVKey] = noticeProfileRaw(t,
 		satAggRule("load-and-conflict", 1,
 			[]CondxRow{presetAggFileRow("{作品}", ".mp4"),
 				satConnectorRow("and", presetAggFileRow("{作品}", ".srt"))}))

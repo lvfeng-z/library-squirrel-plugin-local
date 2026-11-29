@@ -343,7 +343,7 @@ func TestConditionalExtractionEvaluation(t *testing.T) {
 		{FileName: "x.jpg", DirNames: []string{"作者甲"}, RelPath: "作者甲/x.jpg"},
 		{FileName: "y.jpg", RelPath: "y.jpg"},
 	}
-	decisions := RunPipeline(files, []RuleEntry{dirRule, condRule}, nil)
+	decisions, _ := RunPipeline(files, []RuleEntry{dirRule, condRule}, nil)
 	if len(decisions) != 2 {
 		t.Fatalf("结论数 = %d，期望 2", len(decisions))
 	}
@@ -572,7 +572,7 @@ func TestGeneralizeSequence(t *testing.T) {
 		{Path: `E:\lib\新目录\库内作者名_06.jpg`, FileName: "库内作者名_06.jpg", DirNames: []string{"新目录"}, RelPath: "新目录/库内作者名_06.jpg"},
 		{Path: `E:\lib\新目录\另一前缀_01.jpg`, FileName: "另一前缀_01.jpg", DirNames: []string{"新目录"}, RelPath: "新目录/另一前缀_01.jpg"},
 	}
-	rDecisions := RunPipeline(replicas, []RuleEntry{*rule}, nil)
+	rDecisions, _ := RunPipeline(replicas, []RuleEntry{*rule}, nil)
 	rBy := decisionsByName(t, rDecisions)
 	for _, name := range []string{"库内作者名_05.jpg", "库内作者名_06.jpg"} {
 		d := rBy[name]
@@ -616,7 +616,7 @@ func TestBuildSequenceRuleFallbackWrappedSeq(t *testing.T) {
 		{Path: `E:\lib\集盒\[画师]_[123456789]_[集名]_[01].png`, FileName: "[画师]_[123456789]_[集名]_[01].png", DirNames: []string{"集盒"}, RelPath: "集盒/[画师]_[123456789]_[集名]_[01].png"},
 		{Path: `E:\lib\集盒\[画师]_[123456789]_[集名]_[02].png`, FileName: "[画师]_[123456789]_[集名]_[02].png", DirNames: []string{"集盒"}, RelPath: "集盒/[画师]_[123456789]_[集名]_[02].png"},
 	}
-	decisions := RunPipeline(bracketFiles, []RuleEntry{rule}, nil)
+	decisions, _ := RunPipeline(bracketFiles, []RuleEntry{rule}, nil)
 	for i, d := range decisions {
 		if d.Group == nil || d.Group.Key != "[画师]_[123456789]_[集名]" || d.Group.Seq != i+1 || d.Group.Size != 2 {
 			t.Fatalf("括号序号应经模板定群: %+v", d.Group)
@@ -732,7 +732,7 @@ func TestGeneralizeSequenceFormFollows(t *testing.T) {
 		{Path: `E:\lib\别处\[作者乙]_[999888777]_画集_[01].jpg`, FileName: "[作者乙]_[999888777]_画集_[01].jpg", DirNames: []string{"别处"}, RelPath: "别处/[作者乙]_[999888777]_画集_[01].jpg"},
 		{Path: `E:\lib\别处\[作者乙]_[999888777]_画集_[02].jpg`, FileName: "[作者乙]_[999888777]_画集_[02].jpg", DirNames: []string{"别处"}, RelPath: "别处/[作者乙]_[999888777]_画集_[02].jpg"},
 	}
-	rDecisions := RunPipeline(replicas, []RuleEntry{*rule}, nil)
+	rDecisions, _ := RunPipeline(replicas, []RuleEntry{*rule}, nil)
 	for _, d := range rDecisions {
 		if d.Group == nil || d.Group.Key != "[作者乙]_[999888777]_画集" || d.Group.Size != 2 {
 			t.Fatalf("同形态新文件应复现定群（键=前缀剥尾 _、组大小=2），实际 %+v", d.Group)

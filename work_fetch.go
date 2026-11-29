@@ -28,11 +28,13 @@ import (
 // v3：FilePluginData 增加任务级赋值快照（assignment，工作台创建时固化的会话赋值，
 // 执行期重算优先消费）；v4：FilePluginData 增加成员轨道清单（tracks，聚合作品
 // 子行——一件聚合作品一个子行多轨，清单序=轨道发射序）；v5：FilePluginData
-// 增加产出四集归属的集名快照（setName，工作台创建时固化识别快照的成员集名，
-// 执行期按名挂集）；v0/v1/v2/v3/v4 旧数据无对应字段，读侧按零值走既有路径
+// 增加集归属的集名快照（setName，工作台创建时固化识别快照的成员集名，
+// 执行期按名挂集）；v6：FilePluginData 增加缩略图轨有成员标记
+// （thumbnailTrackPresent，执行期有成员即跳过缩略图生成——封面在场不生成缩略图）；
+// v0/v1/v2/v3/v4/v5 旧数据无对应字段，读侧按零值走既有路径
 // （无归属=local 回退、无赋值快照=纯档案求值、无轨道清单=单文件作品、无集名
-// 快照=集名只来自匹配层模板声明）
-const currentPluginDataVersion = 5
+// 快照=集名只来自匹配层模板声明、无标记=照常生成缩略图）
+const currentPluginDataVersion = 6
 
 // checkPluginDataVersion 校验 task PluginData 格式版本：
 // 0(旧数据，引入版本约定前写入)与当前支持版本走现有逻辑；高于当前=由更新版本插件写入，拒绝执行防静默数据损坏。
@@ -85,11 +87,16 @@ type FilePluginData struct {
 	// 结论按作品级并入规则合成。说明成员本身不导入不哈希，其内容声明只经本
 	// 字段进入作品元数据。空=无内容绑定（既有载荷零值兼容）。
 	ContentDecls []SnapDecl `json:"contentDecls,omitempty"`
-	// SetName 产出四集归属的集名快照（v5，创建时点识别快照的成员集归属集名，
-	// 空=无集归属）：集名的唯一元数据出口=产出四条目的 NameExtraction，创建链
-	// 据此按名挂集（成员未在本文件复现集名声明时同样成立——集名取自同组其他
-	// 成员）；与归属赋值（确认归集）声明的集名按业务键去重。
+	// SetName 作品集清单的集名快照（创建时点识别快照的作品集清单取值，空=无集
+	// 归属）：集名的唯一元数据出口=作品集规则的集名求值，创建链据此按名挂集
+	//（多文件作品整件挂集——集成员可为多文件作品）；与归属赋值（确认归集）声
+	// 明的集名按业务键去重。
 	SetName string `json:"setName,omitempty"`
+	// ThumbnailTrackPresent 缩略图轨有成员标记（v6，创建时点识别快照的作品清单
+	// 条目取值）：创建链把该事实固化进任务载荷，执行期有成员即跳过缩略图生成
+	//（封面已随缩略图轨导入为资源，不再产派生缩略图——验收8：该作品只有一个
+	// 缩略图存储位）。
+	ThumbnailTrackPresent bool `json:"thumbnailTrackPresent,omitempty"`
 }
 
 // hasRealAttribution PluginData 是否携带真实域归属（裁决出真实站点与页级作品 ID）
@@ -335,7 +342,7 @@ type batchFileItem struct {
 	af           attributedFile
 	metadata     []PathMeaning
 	contentDecls []SnapDecl
-	// setName 产出四集归属的集名快照（创建时点识别快照成员行取值；空=无集归属）
+	// setName 作品集清单的集名快照（创建时点识别快照的作品集清单取值；空=无集归属）
 	setName string
 }
 
@@ -497,9 +504,9 @@ func (p *progressThrottle) allow(final bool) bool {
 }
 
 // emitPipeline 发射流水线（乙3）：verify 按域序放行的子行逐批组装发射——双界
-//（16MB/2 万条）满批即发，落库与剩余哈希重叠；批界裁决与 splitChildBatches
+// （16MB/2 万条）满批即发，落库与剩余哈希重叠；批界裁决与 splitChildBatches
 // 同款（既有分帧函数不动，此处为流式增量的同一规则）。父块必带首批子行内联
-//（与 emitChildBatches 同形态，保宿主「无 children→独立叶」判定）；末批
+// （与 emitChildBatches 同形态，保宿主「无 children→独立叶」判定）；末批
 // last=true（契约 21 收批声明）。取消在场（ctx 已取消）时丢弃后续子行并置
 // aborted——末批 last 不发=宿主「流结束未收批」统一回滚（决策3/决策4）。
 type emitPipeline struct {
@@ -653,8 +660,8 @@ func (h *LocalImportWorkFetcher) childrenBatchBounds() (byteTarget, countLimit i
 // 已不存在，整次创建立即中断、对账文案经返回值（中止原因→SetReason 以 error 块
 // 收流——并行/取消路径下语义不回退：早放行单元已发射的批次无 last 末批，由
 // 宿主未收批统一回滚，用户可见结局与中断一致）；哈希计算失败仍为整件跳过
-//（轨道集原子、不产出半作品——作品恒单轨即失败仅弃该文件），失败样本聚合上报
-//（风险6）。产出完成后向会话
+// （轨道集原子、不产出半作品——作品恒单轨即失败仅弃该文件），失败样本聚合上报
+// （风险6）。产出完成后向会话
 // 管理器记录批次摘要（子行总数与非 local 子行的归属分布，编排动作通知文案的
 // 数据源——宿主 CreateTask RPC 同步消费完整产出流后才返回，记录必先于编排
 // 读取）；降级超限中止与取消中止时不产出、零簿记。
@@ -664,12 +671,24 @@ func (h *LocalImportWorkFetcher) childrenBatchBounds() (byteTarget, countLimit i
 // 其余收尾形态合并保留——见函数内 defer）。
 func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchSession, works []*SelectableWork, taskName string, ch chan<- *sdkdto.CreateStreamItem, reporter sdkdto.HeartbeatReporter) (reason string, cancelled bool) {
 	chains := dirMeaningChains(sess.Snapshot)
-	// 快照文件反查表：聚合归属（作品键/轨道角色）随文件行携带，聚合单元的判定
-	// 与成员角色取值都经此查照（快照与域推导同源，派生域只携作品结构）。
-	snapFileByPath := make(map[string]*SnapFile)
+	// 快照反查表（两张清单为唯一来源）：作品清单条目（SnapStructWork）供创建
+	// 链的作品形态（哈希面=主文件+轨道成员、声明作品类型、成员轨角色、缩略图
+	// 轨标记——规则作品判定随清单条目 RuleID 非空）；作品集清单供子行集名快照
+	//（集归属以清单为准，多文件作品整件挂集）。
+	structWorkByKey := make(map[string]*SnapStructWork, len(works))
+	setNameByWork := make(map[string]string)
 	if sess.Snapshot != nil {
-		for i := range sess.Snapshot.Files {
-			snapFileByPath[sess.Snapshot.Files[i].RelPath] = &sess.Snapshot.Files[i]
+		for i := range sess.Snapshot.Works {
+			w := &sess.Snapshot.Works[i]
+			structWorkByKey[w.Key] = w
+		}
+		for i := range sess.Snapshot.Worksets {
+			ws := &sess.Snapshot.Worksets[i]
+			for _, wk := range ws.MemberWorkKeys {
+				if _, seen := setNameByWork[wk]; !seen {
+					setNameByWork[wk] = ws.Name
+				}
+			}
 		}
 	}
 
@@ -752,15 +771,16 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	// 域序单元序列（乙1 作品粒度消费面）：目录序内先落单作品后集成员
 	//（集成员按上方集内序）——与串行基准同一序，单元只携计划素材（哈希在
 	// worker 池内做，归属裁决与子行构造在放行侧做，保序不变量锚定放行序）。
-	// aggKey 非空=聚合作品（成员文件携带聚合归属，Files 首位=主导文件）——产出
-	// 形态分叉：单子行（不再逐文件扁平），成员对账失败降为整件放弃。哈希面
-	// 剔除说明成员对归属/扇出作品通用（聚合与映射单用同款，见 workHashFaceOf——
-	// 成员清单与计数数据面仍是全量 Files，域推导不动，仅创建链消费过滤视图）。
+	// ruleWork=规则作品（作品清单条目 RuleID 非空）——产出形态分叉：单子行
+	//（多轨/声明类型），成员对账失败降为整件放弃；范围表单文件作品逐文件扁平。
+	// 哈希面=主文件+轨道成员（说明成员不哈希不导子行——structWorkHashFaceOf，
+	// 作品清单条目承载轨与说明的成员划分）。
 	type emitUnit struct {
 		work              *SelectableWork
 		metadata          []PathMeaning
 		classifiedSiteKey string
-		aggKey            string
+		structWork        *SnapStructWork
+		ruleWork          bool
 	}
 	units := make([]emitUnit, 0, len(works))
 	for _, dirKey := range dirOrder {
@@ -770,10 +790,11 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		// 目录问答产生，会话模式问答不可达，此处恒走文件名形态归属裁决）
 		classifiedSiteKey := resolveClassifiedSiteKey(metadata, h.resolveSiteKeyByID)
 		appendUnit := func(work *SelectableWork) {
-			aggKey := aggKeyOf(snapFileByPath, work)
+			sw := structWorkByKey[work.WorkID]
 			units = append(units, emitUnit{
-				work: workHashFaceOf(snapFileByPath, work),
-				metadata: metadata, classifiedSiteKey: classifiedSiteKey, aggKey: aggKey,
+				work:     structWorkHashFaceOf(sw, work),
+				metadata: metadata, classifiedSiteKey: classifiedSiteKey,
+				structWork: sw, ruleWork: sw != nil && sw.RuleID != "",
 			})
 		}
 		for _, work := range plan.loneWorks {
@@ -784,25 +805,24 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		}
 	}
 
-	// 组作品的内容声明（载荷固化面）：聚合单元或含说明成员的扇出归属作品在场时
-	// 一次收齐按作品键取用——元数据源与被绑定轨行/目标的内容产出经此并入
-	// 作品元数据（任务自包含，执行期重算不重读内容）；纯单文件批次零工作零
-	// 开销。
+	// 作品内容声明（载荷固化面）：规则作品或含说明成员的作品在场时一次收齐按
+	// 作品键取用——说明成员的内容产出经此并入作品元数据（任务自包含，执行期
+	// 重算不重读内容）；纯单文件批次零工作零开销。
 	var payloadContentDecls map[string][]SnapDecl
 	for _, u := range units {
-		if u.aggKey != "" || u.work.CompanionCount > 0 {
+		if u.ruleWork || u.work.CompanionCount > 0 {
 			payloadContentDecls = workPayloadContentDeclsByWork(sess.Snapshot)
 			break
 		}
 	}
 
-	// 聚合作品的类型锚定数据面：任一聚合单元在场时一次拉取资源类型注册表投影
-	//（声明作品类型的在册校验用——类型悬空=整件放弃；纯单文件批次零拉取——
-	// 既有路径零额外 IPC）。拉取失败（索引缺席）按信任声明值放行，宿主写入侧
-	// 严格校验兜底；上下文缺席同按缺席索引处理。
+	// 规则作品的类型锚定数据面：任一规则作品单元在场时一次拉取资源类型注册表
+	// 投影（声明作品类型的在册校验用——类型悬空=整件放弃；纯范围表单文件批次
+	// 零拉取——既有路径零额外 IPC）。拉取失败（索引缺席）按信任声明值放行，宿主
+	// 写入侧严格校验兜底；上下文缺席同按缺席索引处理。
 	aggTypes := (*resourceTypeIndex)(nil)
 	for _, u := range units {
-		if u.aggKey != "" {
+		if u.ruleWork {
 			var warnAggTypes func(string, ...any)
 			if h.ctx != nil {
 				warnAggTypes = h.ctx.Warnf
@@ -877,10 +897,10 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				defer wg.Done()
 				defer sem.release()
 				outcome := h.hashWorkFilesAllOrNothing(runCtx, root, unit.work, throttle, hcache)
-				// 聚合作品的成员对账失败降为整件放弃（放弃半径=作品级）：成员
+				// 规则作品的成员对账失败降为整件放弃（放弃半径=作品级）：成员
 				// Stat 缺失（文件被移动/删除）不再整次创建中断——宁可不导不导
 				// 半件，样本随哈希失败样本聚合上报；取消哨兵不在此转换之列。
-				if outcome.err != nil && unit.aggKey != "" &&
+				if outcome.err != nil && unit.ruleWork &&
 					!errors.Is(outcome.err, errCreateCancelled) && !errors.Is(outcome.err, context.Canceled) {
 					outcome = unitHashOutcome{dropErr: outcome.err}
 				}
@@ -903,20 +923,20 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	byteTarget, countLimit := h.childrenBatchBounds()
 
 	// 计划子行总数上界（发射行 total 的初值；整件放弃时递减修正，终值收敛到
-	// 实际产出）：单文件作品=文件数（逐文件扁平），聚合作品=1（单子行）。
+	// 实际产出）：单文件作品=文件数（逐文件扁平），规则作品=1（单子行）。
 	plannedTotal := 0
 	for _, u := range units {
-		if u.aggKey != "" {
+		if u.ruleWork {
 			plannedTotal++
 			continue
 		}
 		plannedTotal += len(u.work.Files)
 	}
-	var allItems []batchFileItem     // 子行素材全集（集序记录面）
+	var allItems []batchFileItem                           // 子行素材全集（集序记录面）
 	var degradedChildren []*sdkdto.TaskCreateChildResponse // 降级形态的全量子行
-	var dropSamples []hashDropSample // 哈希失败样本（风险6 聚合上报）
-	totalBuilt := 0                  // 实际构造子行数（批次摘要 total）
-	var nonLocalSiteKeys []string    // 真实域归属子行键序列（批次摘要归属分布）
+	var dropSamples []hashDropSample                       // 哈希失败样本（风险6 聚合上报）
+	totalBuilt := 0                                        // 实际构造子行数（批次摘要 total）
+	var nonLocalSiteKeys []string                          // 真实域归属子行键序列（批次摘要归属分布）
 
 	// 发射行进度：进度槽逐批落账（不受节流——部分完成信息源），事件经时间基
 	// 节流（终值恒发，风险7）
@@ -938,11 +958,31 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	// 放行循环：重排缓冲按域序逐件放行（进度计数=放行计数）——归属裁决、子行
 	// 构造、流水线发射与核对相进度都在此单线程串行（确定性锚定）；心跳按 20s
 	// 节拍上报（甲4，SDK 上报器内置 20s 限频）
+	//
+	// 决策16 身份相撞检查（创建前）：子行作品身份=真实域页级作品 ID 或 local
+	// 回退的主文件内容哈希（与作品拉取器的 SiteWorkId 同源同值）。同批有两件
+	// 作品身份相同（主文件内容相同、或归属同一站点同一页级作品）时并发导入会
+	// 写进同一存储行——本批创建整体拒绝并点名两件的主文件，用户取消勾选其中
+	// 一件后再创建。检查在各单元主文件哈希算完后的放行时点逐件进行（单线程
+	// 放行序=域序，首见者记名、再见者即撞）；识别阶段不读文件内容，此处是
+	// 唯一能以内容哈希裁决的收口点。
+	identityOwner := make(map[string]string) // 作品身份键 → 首见作品主文件相对路径
+	rejectIdentityCollision := func(attr workAttribution, main FileEntry) string {
+		idKey := "hash\x00" + main.Hash
+		if attr.isReal() {
+			idKey = "site\x00" + attr.SiteKey + "\x00" + attr.PageWorkID
+		}
+		if prev, seen := identityOwner[idKey]; seen {
+			return fmt.Sprintf("同批存在身份相同的两件作品：%s 与 %s。两件作品的身份相同（主文件内容相同或归属同一页级作品），并发导入会写进同一存储位，本次创建已拒绝——请取消勾选其中一件后再创建", prev, main.RelPath)
+		}
+		identityOwner[idKey] = main.RelPath
+		return ""
+	}
 	releaseOne := func(out indexedUnitOutcome) (string, bool) {
 		unit := units[out.idx]
-		// 单元计划子行数：单文件作品=文件数（逐文件扁平），聚合作品=1（单子行）
+		// 单元计划子行数：单文件作品=文件数（逐文件扁平），规则作品=1（单子行）
 		rowsOfUnit := len(unit.work.Files)
-		if unit.aggKey != "" {
+		if unit.ruleWork {
 			rowsOfUnit = 1
 		}
 		if out.err != nil {
@@ -952,23 +992,28 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 			return out.err.Error(), false
 		}
 		if !out.ok {
-			// 整件放弃：计划总数修正 + 样本聚合（风险6：不逐件告警）——聚合作品
+			// 整件放弃：计划总数修正 + 样本聚合（风险6：不逐件告警）——规则作品
 			// 的成员对账失败（缺失/不可读）经哈希 worker 已降为同一形态
 			plannedTotal -= rowsOfUnit
 			dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, err: out.dropErr})
-		} else if unit.aggKey != "" {
-			// 聚合作品=单子行：成员按轨道清单（哈希序=Files 序，首位=主导文件；
-			// 伴随说明成员已在哈希面剔除——清单只含轨道成员）构造 v4 载荷——
-			// 作品身份/归属/赋值快照/目录含义链均按主导文件结论，
-			// ResourceType=快照声明的作品类型（识别期聚合段落轨的规则声明值，
+		} else if unit.ruleWork {
+			// 规则作品=单子行：成员按轨道清单（哈希序=Files 序，首位=主文件；
+			// 说明成员不在哈希面——清单只含轨道成员）构造 v4 载荷——
+			// 作品身份/归属/赋值快照/目录含义链均按主文件结论，
+			// ResourceType=作品清单声明的作品类型（结构匹配落轨的规则声明值，
 			// 不做推断）。类型悬空（注册表已拉到而声明类型不在册）=整件放弃
 			//（宁可不导不错型）；注册表拉取失败（索引缺席）信任声明值直发，
 			// 宿主写入侧严格校验兜底。
-			workType := aggTypeOf(snapFileByPath, unit.work)
+			workType := ""
+			thumbHasMembers := false
+			if unit.structWork != nil {
+				workType = unit.structWork.WorkType
+				thumbHasMembers = unit.structWork.ThumbnailHasMembers
+			}
 			var typeDrop string
 			switch {
 			case workType == "":
-				typeDrop = "聚合作品类型声明缺席（识别结论可能过期），请重新识别后再创建"
+				typeDrop = "作品类型声明缺席（识别结论可能过期），请重新识别后再创建"
 			case aggTypes != nil && !aggTypes.has(workType):
 				typeDrop = fmt.Sprintf("作品类型 %s 已不可用（资源类型注册表无此类型），请检查类型定义后重试", workType)
 			}
@@ -976,23 +1021,32 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				plannedTotal -= rowsOfUnit
 				dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, err: errors.New(typeDrop)})
 			} else {
+				roleByPath := make(map[string]string)
+				if unit.structWork != nil {
+					for _, t := range unit.structWork.Tracks {
+						for _, rel := range t.Files {
+							if _, ok := roleByPath[rel]; !ok {
+								roleByPath[rel] = t.Role
+							}
+						}
+					}
+				}
 				members := make([]aggTrackMember, 0, len(out.files))
 				for _, f := range out.files {
-					role := ""
-					if rec := snapFileByPath[f.RelPath]; rec != nil {
-						role = rec.AggTrackRole
-					}
-					members = append(members, aggTrackMember{entry: f, role: role})
+					members = append(members, aggTrackMember{entry: f, role: roleByPath[f.RelPath]})
 				}
 				attr := resolveWorkAttribution(filepath.Base(out.files[0].FullPath), unit.classifiedSiteKey)
-				setName := snapshotSetNameOf(snapFileByPath, out.files[0].RelPath)
-				child := buildAggregatedChildResponse(members, attr, unit.metadata, sess.Assignments, workType, payloadContentDecls[unit.aggKey], setName)
+				if reason := rejectIdentityCollision(attr, out.files[0]); reason != "" {
+					return reason, false
+				}
+				setName := setNameByWork[unit.work.WorkID]
+				child := buildAggregatedChildResponse(members, attr, unit.metadata, sess.Assignments, workType, payloadContentDecls[unit.work.WorkID], setName, thumbHasMembers)
 				if child == nil {
 					// 构造期成员 Stat 失败（哈希刚完成的窄窗竞态）——同整件放弃半径
 					plannedTotal -= rowsOfUnit
 					dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, err: fmt.Errorf("成员文件构造期不可访问")})
 				} else {
-					// 集序记录面按作品身份落一条（主导文件条目——身份键与子行同源同值）
+					// 集序记录面按作品身份落一条（主文件条目——身份键与子行同源同值）
 					allItems = append(allItems, batchFileItem{
 						af: attributedFile{entry: out.files[0], attr: attr}, metadata: unit.metadata, setName: setName,
 					})
@@ -1012,15 +1066,18 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 			}
 		} else {
 			// 逐文件裁决归属后按原序扁平进批次（目录序内先落单作品后集成
-			// 员——同目录文件不按归属重排）。扇出归属作品（映射单用）哈希面
-			// 后恒目标单条：内容声明随目标子行固化进载荷（执行期作品级并入，
-			// 与聚合子行的显式参数形态同构）。
+			// 员——同目录文件不按归属重排）。范围表单文件作品哈希面恒单条：
+			// 内容声明随子行固化进载荷（执行期作品级并入）。
+			setName := setNameByWork[unit.work.WorkID]
 			unitItems := make([]batchFileItem, 0, len(out.files))
 			for i, f := range out.files {
 				attr := resolveWorkAttribution(filepath.Base(f.FullPath), unit.classifiedSiteKey)
+				if reason := rejectIdentityCollision(attr, f); reason != "" {
+					return reason, false
+				}
 				item := batchFileItem{
 					af: attributedFile{entry: f, attr: attr}, metadata: unit.metadata,
-					setName: snapshotSetNameOf(snapFileByPath, f.RelPath),
+					setName: setName,
 				}
 				if i == 0 {
 					item.contentDecls = payloadContentDecls[unit.work.WorkID]
@@ -1156,7 +1213,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 // 缓存（nil=不缓存）：命中（relPath+size+mtime 全符，决策2）直接复用 hash、
 // 跳过 ComputeFileHashCtx——零读盘字节进爬坡窗口与速率字段（风险5：noteReadBytes
 // 是窗口唯一进数口，命中不产生读 IO 不得进数）；未命中算后记入回写集
-//（record 先于结论投递——放行序保证中止前已放行单元的记录必已落账）。
+// （record 先于结论投递——放行序保证中止前已放行单元的记录必已落账）。
 func (h *LocalImportWorkFetcher) hashWorkFilesAllOrNothing(ctx context.Context, root string, work *SelectableWork, throttle *hashThrottle, hcache *hashCache) unitHashOutcome {
 	var onBytes func(int64)
 	if throttle != nil {
@@ -1343,60 +1400,40 @@ func buildBatchParentResponse(parentID, taskName, parentURL, siteKey string, chi
 	}
 }
 
-// —— 聚合作品子行（单子行形态）与执行面轨道清单 ——
+// —— 规则作品子行（单子行形态）与执行面轨道清单 ——
 
-// aggKeyOf 作品的聚合作品键：聚合作品=成员文件携带聚合归属（Files 首位查照，
-// 主导文件键=作品键），单文件作品无聚合归属恒空串。
-func aggKeyOf(fileByPath map[string]*SnapFile, work *SelectableWork) string {
-	if len(work.Files) == 0 {
-		return ""
-	}
-	if rec := fileByPath[work.Files[0]]; rec != nil {
-		return rec.AggWorkKey
-	}
-	return ""
+// aggTrackMember 作品子行的成员轨道：哈希完成的文件条目+该成员的结构角色
+// （作品清单条目的轨角色）。
+type aggTrackMember struct {
+	entry FileEntry
+	role  string
 }
 
-// snapshotSetNameOf 快照成员行的产出四集归属集名（无记录/无归属为空串）：
-// 创建链把该事实固化进子行载荷，执行期按名挂集（任务自包含，会话删除不影响
-// 在途任务）。
-func snapshotSetNameOf(snapFileByPath map[string]*SnapFile, relPath string) string {
-	if rec := snapFileByPath[relPath]; rec != nil {
-		return rec.SetName
-	}
-	return ""
-}
-
-// workHashFaceOf 创建链的作品哈希面：按说明成员落点（snapFileIsCompanionIn
-// ——「不导入、只作元数据来源」的成员关系判定）剔除两类说明成员——不带轨
-// 道角色的说明成员（扇出归属段标记的元数据源文件：仅绑定行命中、组内有落
-// 点，内容按扇出键集并入各目标作品；聚合段标记的绑定行说明成员：并用形态
-// 归进聚合作品、无轨）与带轨道角色的双身份成员在其它作品里的说明位（本作
-// 品键≠其归属键——文件本体只随归属作品导入）。两者文件本体都不哈希、不核
-// 对、不导子行（不进轨道清单与集序素材）；轨道成员（含被内容绑定的双重身
-// 份成员）在其归属作品里照常保留（绑定只叠加内容产出，不改写导入身份）。
-// 无说明成员的作品原样返回（零拷贝，含全部单文件作品——既有路径零变化）；
-// 主导文件恒为轨道成员/扇出目标，过滤不触及 Files 首位。
-func workHashFaceOf(fileByPath map[string]*SnapFile, work *SelectableWork) *SelectableWork {
-	if len(work.Files) == 0 {
+// structWorkHashFaceOf 创建链的作品哈希面（作品清单条目承载成员划分）：主文件
+// +全部轨道成员，说明成员不哈希不核对不导子行（只供内容——内容声明经载荷
+// 固化）；双身份成员（既落轨又供说明）随轨照常保留（绑定只叠加内容产出，
+// 不改写导入身份）。主文件恒居首位（作品级结论=主文件结论），成员按轨序去重
+// 追加。条目缺位（选择域与快照不同源的异常形态）原样返回既有清单（零拷贝）。
+func structWorkHashFaceOf(sw *SnapStructWork, work *SelectableWork) *SelectableWork {
+	if sw == nil || len(work.Files) == 0 {
 		return work
 	}
-	hasCompanion := false
-	for _, rel := range work.Files {
-		if rec := fileByPath[rel]; rec != nil && snapFileIsCompanionIn(rec, work.WorkID) {
-			hasCompanion = true
-			break
-		}
-	}
-	if !hasCompanion {
-		return work // 无说明成员：结构性零过滤（含单文件作品与纯轨聚合作品）
-	}
 	kept := make([]string, 0, len(work.Files))
+	seen := make(map[string]bool, len(work.Files))
 	for _, rel := range work.Files {
-		if rec := fileByPath[rel]; rec != nil && snapFileIsCompanionIn(rec, work.WorkID) {
-			continue
+		if rel == sw.MainFile {
+			kept = append(kept, rel)
+			seen[rel] = true
 		}
-		kept = append(kept, rel)
+	}
+	for _, t := range sw.Tracks {
+		for _, rel := range t.Files {
+			if seen[rel] {
+				continue
+			}
+			seen[rel] = true
+			kept = append(kept, rel)
+		}
 	}
 	if len(kept) == len(work.Files) {
 		return work
@@ -1406,35 +1443,16 @@ func workHashFaceOf(fileByPath map[string]*SnapFile, work *SelectableWork) *Sele
 	return &filtered
 }
 
-// aggTrackMember 聚合作品的成员轨道：哈希完成的文件条目+该成员的结构角色
-// （快照文件行的聚合轨道角色）。
-type aggTrackMember struct {
-	entry FileEntry
-	role  string
-}
-
-// aggTypeOf 聚合作品的声明作品类型：随成员文件行携带（选中规则声明的
-// AggregateProduction.WorkType，聚合段落轨时写入），主导文件行（Files 首位）
-// 查照；空=声明缺席（求值器产物不含该声明的过期形态）。
-func aggTypeOf(fileByPath map[string]*SnapFile, work *SelectableWork) string {
-	if len(work.Files) == 0 {
-		return ""
-	}
-	if rec := fileByPath[work.Files[0]]; rec != nil {
-		return rec.AggWorkType
-	}
-	return ""
-}
-
-// buildAggregatedChildResponse 聚合作品的子行构造：一件聚合作品恰一个子行
-// （不再逐文件扁平）——ResourceType=workType（识别期聚合段落轨的规则声明
-// 作品类型，调用方自快照成员行取值并完成悬空校验）；PluginData=v4 轨道清单
-// 形态（顶层字段=主导文件结论：路径/哈希/赋值快照/目录含义链，Tracks=全部
-// 成员的角色清单——伴随说明成员不在清单，其内容产出经 contentDecls 固化进
-// 载荷供执行期作品级并入）；作品身份/归属键与单文件子行同构（真实域=页级
-// 作品 ID、local 回退=主导文件内容哈希）。成员 Stat 失败（构造期窄窗竞态）
-// 返回 nil，调用方按整件放弃处理。
-func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution, metadata []PathMeaning, assigns map[string]SessionAssignment, workType string, contentDecls []SnapDecl, setName string) *sdkdto.TaskCreateChildResponse {
+// buildAggregatedChildResponse 规则作品的子行构造：一件规则作品恰一个子行
+// （不再逐文件扁平）——ResourceType=workType（作品清单条目声明的作品类型，
+// 调用方自清单取值并完成悬空校验）；PluginData=v4 轨道清单
+// 形态（顶层字段=主文件结论：路径/哈希/赋值快照/目录含义链，Tracks=全部
+// 成员的角色清单——说明成员不在清单，其内容产出经 contentDecls 固化进
+// 载荷供执行期作品级并入）；thumbHasMembers=作品清单的缩略图轨有成员标记
+// （固化进载荷，执行期据此跳过缩略图生成）；作品身份/归属键与单文件子行同构
+// （真实域=页级作品 ID、local 回退=主文件内容哈希）。成员 Stat 失败（构造期
+// 窄窗竞态）返回 nil，调用方按整件放弃处理。
+func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution, metadata []PathMeaning, assigns map[string]SessionAssignment, workType string, contentDecls []SnapDecl, setName string, thumbHasMembers bool) *sdkdto.TaskCreateChildResponse {
 	if len(members) == 0 {
 		return nil
 	}
@@ -1454,15 +1472,16 @@ func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution
 	}
 	lead := &members[0]
 	fp := &FilePluginData{
-		SchemaVersion: currentPluginDataVersion,
-		FullPath:      lead.entry.FullPath,
-		RelPath:       lead.entry.RelPath,
-		Hash:          lead.entry.Hash,
-		Size:          tracks[0].Size,
-		Metadata:      metadata,
-		Tracks:        tracks,
-		ContentDecls:  contentDecls,
-		SetName:       setName,
+		SchemaVersion:         currentPluginDataVersion,
+		FullPath:              lead.entry.FullPath,
+		RelPath:               lead.entry.RelPath,
+		Hash:                  lead.entry.Hash,
+		Size:                  tracks[0].Size,
+		Metadata:              metadata,
+		Tracks:                tracks,
+		ContentDecls:          contentDecls,
+		SetName:               setName,
+		ThumbnailTrackPresent: thumbHasMembers,
 	}
 	// 作品身份：真实域=解析出的页级作品 ID，local 回退=主导文件内容哈希
 	workID := lead.entry.Hash
@@ -1599,7 +1618,7 @@ func (h *LocalImportWorkFetcher) logPendingSynthesis(fullPath string, pending []
 // （无标题声明回退整个文件名去扩展名，扩展名由 Resource.Format 单独提供）、
 // 作者→本地作者声明（带声明级角色）、标签→本地标签声明；作品集→作品集按名声
 // 明只保留归属赋值（确认归集）来源——「提取元数据」的 collection 维度已按决策
-// 7 甲退役，集名的唯一元数据出口=产出四条目的 NameExtraction（经子行 SetName
+// 7 甲退役，集名的唯一元数据出口=作品集清单的集名求值（经子行 SetName
 // 快照落到本入口）；路径含义（PathMeaning）的 workSet 项同批退役、不再产集名。
 // 归属裁决按内置 pixiv 规则重算：命中即真实域键
 // （捕获值=页级作品 ID），未命中走非 pixiv 路径（PluginData 携带的创建期归属，
@@ -1667,7 +1686,7 @@ func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.W
 		case DimCollection:
 			// 集维度声明 → 作品集按名声明，仅归属赋值（确认归集）来源：决策7
 			// 甲把「提取元数据」的 collection 维度退役（不再产集名），集名的唯一
-			// 元数据出口=产出四条目的 NameExtraction（经子行 SetName 快照在下方
+			// 元数据出口=作品集清单的集名求值（经子行 SetName 快照在下方
 			// 落集）；确认归集写的是归属赋值、不是元数据提取，故保留本条通路。
 			// 遗留旧档里未归一的 collection 提取声明（以及内容绑定的集维度声明）
 			// 在此按无集名处理，不再产集。
@@ -1736,11 +1755,11 @@ func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.W
 		}
 	}
 
-	// 集名唯一元数据出口：任务载荷携带的产出四条目集名快照（创建时点识别快照的
-	// 成员集归属集名，取该条目 NameExtraction 的捕获值）。成员可能未在本文件复现
-	// 集名声明（分组集名取自同组其他成员的匹配层模板产出），重算结论里没有集维度
-	// 声明也不影响——按集名声明补位（宿主按业务键 upsert 的同名同集通路）；与归属
-	// 赋值（确认归集）声明的集名同名只声明一次。
+	// 集名唯一元数据出口：任务载荷携带的作品集清单集名快照（创建时点识别快照
+	// 的作品集清单取值，集名=作品集规则的占位词组合求值或兜底标识值）。作品可能
+	// 未在其主文件复现集名占位词的命中，重算结论里没有集维度声明也不影响——按
+	// 集名声明补位（宿主按业务键 upsert 的同名同集通路）；与归属赋值（确认归集）
+	// 声明的集名同名只声明一次。
 	if fp.SetName != "" {
 		bizKey := workSetBizKey(fp.SetName)
 		declared := false
@@ -1814,8 +1833,10 @@ func (h *LocalImportWorkFetcher) Start(ctx context.Context, task *sdkdto.TaskDTO
 		})
 	}
 
-	// 缩略图(derived):按扩展名生成;无生成器或不适用则不产出该轨
-	if wantsRole(storeRoles, sdkdto.StoreRoleThumbnail) {
+	// 缩略图(derived):按扩展名生成;无生成器或不适用则不产出该轨。缩略图轨有
+	// 成员（载荷标记）即跳过——封面已随缩略图轨导入为资源，不再产派生缩略图
+	//（验收8：该作品只有一个缩略图存储位）。
+	if wantsRole(storeRoles, sdkdto.StoreRoleThumbnail) && !fp.ThumbnailTrackPresent {
 		if thumbData, thumbFormat, _ := generateThumbnail(fp.FullPath); len(thumbData) > 0 {
 			if thumbFormat == "" {
 				thumbFormat = "jpg"
@@ -1854,11 +1875,12 @@ func wantsRole(storeRoles []string, role string) bool {
 	return slices.Contains(storeRoles, role)
 }
 
-// startAggregated 聚合作品的 Start 多轨形态：按成员轨道清单（清单序=发射序，
+// startAggregated 多文件作品的 Start 多轨形态：按成员轨道清单（清单序=发射序，
 // 首位=主导文件）逐轨开本地文件流——每轨独立声明扫描期哈希（任一成员在导入前
 // 被改动即触发主程序侧资源完整性校验失败，与单文件主资源轨同一防静默语义）；
 // 同角色多轨的 store_seq 由主程序按本序编号（subtitle×N 等）。缩略图轨由主导
-// 文件生成（作品级缩略图，与单文件路径同一生成器分派）。已开句柄登记
+// 文件生成（作品级缩略图，与单文件路径同一生成器分派）；载荷携带缩略图轨有
+// 成员标记时跳过（封面已随缩略图轨导入为资源）。已开句柄登记
 // multiReaders（Pause/Stop 一并关闭）；任一轨打开失败时已开句柄全部回收。
 func (h *LocalImportWorkFetcher) startAggregated(ctx context.Context, task *sdkdto.TaskDTO, storeRoles []string, fp *FilePluginData) ([]*sdkdto.StoreSpec, *sdkdto.WorkResponse, error) {
 	taskID := fmt.Sprintf("%d", task.Id)
@@ -1898,8 +1920,10 @@ func (h *LocalImportWorkFetcher) startAggregated(ctx context.Context, task *sdkd
 		})
 	}
 
-	// 缩略图(derived):按主导文件扩展名生成;无生成器或不适用则不产出该轨
-	if wantsRole(storeRoles, sdkdto.StoreRoleThumbnail) {
+	// 缩略图(derived):按主文件扩展名生成;无生成器或不适用则不产出该轨。缩略图
+	// 轨有成员（载荷标记）即跳过——封面已随缩略图轨导入为资源，不再产派生缩略
+	// 图（验收8：该作品只有一个缩略图存储位）。
+	if wantsRole(storeRoles, sdkdto.StoreRoleThumbnail) && !fp.ThumbnailTrackPresent {
 		if thumbData, thumbFormat, _ := generateThumbnail(fp.Tracks[0].FullPath); len(thumbData) > 0 {
 			if thumbFormat == "" {
 				thumbFormat = "jpg"

@@ -42,10 +42,10 @@ func (c *stepClock) advance(d time.Duration) {
 
 // emitDirectCfg 直驱 emitSelectedWorks 的夹具配置（零值=生产默认行为面）。
 type emitDirectCfg struct {
-	pinned     int                // 偏好钉死并发（0=自动轨）
-	batchCount int                // 单批条数界（0=生产 2 万；小值驱动多批流水线）
-	clockStep  time.Duration      // 进度时钟步长（缺省 0=冻结时钟——中间值全被节流）
-	fileBytes  int                // 每文件内容字节数（缺省=小内容；心跳测试放大）
+	pinned     int           // 偏好钉死并发（0=自动轨）
+	batchCount int           // 单批条数界（0=生产 2 万；小值驱动多批流水线）
+	clockStep  time.Duration // 进度时钟步长（缺省 0=冻结时钟——中间值全被节流）
+	fileBytes  int           // 每文件内容字节数（缺省=小内容；心跳测试放大）
 	reporter   sdkdto.HeartbeatReporter
 }
 
@@ -63,9 +63,11 @@ func newParallelEmitFixture(t *testing.T, dirs, files int, cfg emitDirectCfg) (s
 		}
 	}
 	m := NewSessionManagerWithStore(ctx, nil, store)
-	content := "parallel-fixture-content"
+	// 内容基线：决策16 身份相撞护栏要求同批主文件内容哈希互异——按目录+文件
+	// 序号派生异内容（公式确定，跨夹具同式等值：串行/并行指纹比对不受影响）。
+	base := "parallel-fixture-content"
 	if cfg.fileBytes > 0 {
-		content = strings.Repeat("b", cfg.fileBytes)
+		base = strings.Repeat("b", cfg.fileBytes)
 	}
 	var works []*SelectableWork
 	for d := 0; d < dirs; d++ {
@@ -73,7 +75,7 @@ func newParallelEmitFixture(t *testing.T, dirs, files int, cfg emitDirectCfg) (s
 		for f := 0; f < files; f++ {
 			name := fmt.Sprintf("文件%02d.jpg", f)
 			rel := dirKey + "/" + name
-			writeTestFile(t, root+"/"+dirKey+"/"+name, content)
+			writeTestFile(t, root+"/"+dirKey+"/"+name, fmt.Sprintf("%s-%02d-%02d", base, d, f))
 			works = append(works, &SelectableWork{
 				WorkID: "f:" + rel, DirRelKey: dirKey, Files: []string{rel},
 			})
@@ -136,7 +138,7 @@ func itemFingerprint(t *testing.T, root string, items []*sdkdto.CreateStreamItem
 		if batch := it.ChildrenBatch(); batch != nil {
 			b, err := json.Marshal(struct {
 				Items []*sdkdto.TaskCreateChildResponse `json:"i"`
-				Last  bool                             `json:"l"`
+				Last  bool                              `json:"l"`
 			}{batch.Items, batch.Last})
 			if err != nil {
 				t.Fatalf("序列化批次块失败: %v", err)
@@ -214,7 +216,7 @@ func TestParallelEmitByteIdenticalToSerialBaseline(t *testing.T) {
 }
 
 // 退出标准②：爬坡控制器决策表（决策1 会话内自适应）——注入吞吐序列覆盖升
-//（+2 上限 8）/降（跌超 20% 减半）/定格（降后不再升）/缓存命中零字节（风险5：
+// （+2 上限 8）/降（跌超 20% 减半）/定格（降后不再升）/缓存命中零字节（风险5：
 // 缓存命中不产生读 IO 不计入窗口，虚高吞吐不得误升档）与速率 seam（窗口字节/秒
 // 与裁决同源）。
 func TestHashThrottleDecisionTable(t *testing.T) {
@@ -223,7 +225,7 @@ func TestHashThrottleDecisionTable(t *testing.T) {
 		var adjusts []int
 		var remembered []int
 		th := newHashThrottle(hashThrottleConfig{initial: 4, now: clock.now,
-			adjust: func(n int) { adjusts = append(adjusts, n) },
+			adjust:   func(n int) { adjusts = append(adjusts, n) },
 			remember: func(n int) { remembered = append(remembered, n) }})
 		// 每窗投喂一次真实读盘字节（时钟步进一个窗长——窗界即投喂边界；裁决在
 		// 下一窗滚动时对该窗执行，即断言滞后一拍）
@@ -249,7 +251,7 @@ func TestHashThrottleDecisionTable(t *testing.T) {
 		if th.limit() != 8 {
 			t.Fatalf("上限 8 不得再升，实际 %d", th.limit())
 		}
-		feed(50)  // 裁决 100<500×0.8 → 减半 8→4 并定格
+		feed(50)   // 裁决 100<500×0.8 → 减半 8→4 并定格
 		feed(2000) // 裁决 50<100×0.8：再跌——已定格不动
 		feed(3000) // 裁决 2000>50：回升——已定格不动
 		if th.limit() != 4 {
@@ -267,7 +269,7 @@ func TestHashThrottleDecisionTable(t *testing.T) {
 		var adjusts []int
 		var remembered []int
 		th := newHashThrottle(hashThrottleConfig{initial: 16, pinned: true, now: clock.now,
-			adjust: func(n int) { adjusts = append(adjusts, n) },
+			adjust:   func(n int) { adjusts = append(adjusts, n) },
 			remember: func(n int) { remembered = append(remembered, n) }})
 		for _, b := range []int64{100, 1000, 1, 10000} { // 连升后骤跌
 			clock.advance(hashRampWindow)
@@ -493,7 +495,7 @@ func TestVerifyHeartbeatDuringEmit(t *testing.T) {
 
 // hookedHostCtx 宿主桩：同步递归消费插件过滤产出流（与 recursiveCreateTaskCtx
 // 同构），叠加三个注入钩子——preConsume（RPC 入口=零发射阶段取消面）、onItem
-//（每收一个批次块=发射中取消面）、onDrained（流收完=已收批取消竞态面，风险10）。
+// （每收一个批次块=发射中取消面）、onDrained（流收完=已收批取消竞态面，风险10）。
 type hookedHostCtx struct {
 	workbenchTestCtx
 	fetcher      *LocalImportWorkFetcher
@@ -567,7 +569,7 @@ func (c *hookedHostCtx) cancelNow() {
 }
 
 // newCreateChainFixture 全链环境（样例树+全量识别+宿主桩）：selection=6 作品
-//（多轨 2 件、已识别 1 件、f:序列三成员）→ 6 子行；fetcher 可注入面直改。
+// （多轨 2 件、已识别 1 件、f:序列三成员）→ 6 子行；fetcher 可注入面直改。
 func newCreateChainFixture(t *testing.T, onItem func(int), preConsume func(), onDrained func()) (string, *SessionManager, *hookedHostCtx) {
 	t.Helper()
 	root := t.TempDir()
@@ -803,7 +805,9 @@ func TestHashFailureWarningAggregated(t *testing.T) {
 				t.Fatalf("构造不可读轨道失败: %v", err)
 			}
 		} else {
-			writeTestFile(t, root+"/"+rel, "ok")
+			// 异内容（决策16）：可读作品间主文件内容哈希必须互异，否则身份相撞
+			// 护栏会拒绝整批——本测试锚定的是哈希失败聚合告警，不该撞护栏。
+			writeTestFile(t, root+"/"+rel, fmt.Sprintf("ok-%02d", d))
 		}
 		works = append(works, &SelectableWork{
 			WorkID: "f:" + rel, DirRelKey: dirKey, Files: []string{rel},
@@ -849,52 +853,93 @@ func (c *warnCountingCtx) Warnf(format string, args ...any) {
 	c.warns = append(c.warns, fmt.Sprintf(format, args...))
 }
 
-// TestCreateAggregatedReconcileFailureDropsWholeWork 聚合作品成员对账失败=整件
-// 放弃（放弃半径=作品级）：任一成员缺失/不可读时视频与字幕都不导入（宁可不导
-// 不导半件），不整次中断创建——其余作品照常产出，放弃计数与样本随批次摘要进
-// 创建结果文案（帧6 语义的数据面）；主导文件完好也不得产出半件。
-func TestCreateAggregatedReconcileFailureDropsWholeWork(t *testing.T) {
+// TestCreateAggregatedReconcileFailureAbortsBatch 规则作品成员对账失败（缺失，
+// 主导文件完好）=严格对账中止。阶段7 重锚：方案对「缺成员时创建链行为」留白
+// （技术方案与决策详述均无明文），现行实现=任一所选文件 Stat 失败即整次创建
+// 中断（work_fetch.go hashWorkFilesAllOrNothing 的对账出口），对账文案点名缺失
+// 文件——不再按「整件放弃」降级：在先好作品照常放行发射，坏作品处中止，中止
+// 路径不落批次摘要（无簿记）。
+func TestCreateAggregatedReconcileFailureAbortsBatch(t *testing.T) {
 	healthyKey := "f:剧集甲/ep01.mp4"
 	brokenKey := "f:剧集乙/ep02.mp4"
-	root, h, m, sess, works := aggEmitFixture(t, []SnapFile{
-		{RelPath: "剧集甲/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集甲", State: snapStateIdentified,
-			AggWorkKey: healthyKey, AggTrackRole: sdkdto.StoreRoleVideoMain, AggWorkType: sdkdto.ResourceTypeVideo},
-		{RelPath: "剧集甲/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集甲", State: snapStatePlain,
-			AggWorkKey: healthyKey, AggTrackRole: contract.StoreTypeSubtitle, AggWorkType: sdkdto.ResourceTypeVideo},
-		{RelPath: "剧集乙/ep02.mp4", FileName: "ep02.mp4", DirRelKey: "剧集乙", State: snapStateIdentified,
-			AggWorkKey: brokenKey, AggTrackRole: sdkdto.StoreRoleVideoMain, AggWorkType: sdkdto.ResourceTypeVideo},
-		{RelPath: "剧集乙/ep02.zh.srt", FileName: "ep02.zh.srt", DirRelKey: "剧集乙", State: snapStatePlain,
-			AggWorkKey: brokenKey, AggTrackRole: contract.StoreTypeSubtitle, AggWorkType: sdkdto.ResourceTypeVideo},
+	root, h, m, sess, works := aggEmitFixture(t, &RecognitionSnapshot{
+		// 阶段6 机械修复：成员与产出关系由作品清单承载（旧文件行聚合字段已删除）
+		Works: []SnapStructWork{
+			{Key: healthyKey, WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集甲/ep01.mp4", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集甲/ep01.mp4"}},
+				{Role: contract.StoreTypeSubtitle, Files: []string{"剧集甲/ep01.zh.srt"}},
+			}},
+			{Key: brokenKey, WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集乙/ep02.mp4", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集乙/ep02.mp4"}},
+				{Role: contract.StoreTypeSubtitle, Files: []string{"剧集乙/ep02.zh.srt"}},
+			}},
+		},
+		Files: []SnapFile{
+			{RelPath: "剧集甲/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集甲", State: snapStateIdentified},
+			{RelPath: "剧集甲/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集甲", State: snapStatePlain},
+			{RelPath: "剧集乙/ep02.mp4", FileName: "ep02.mp4", DirRelKey: "剧集乙", State: snapStateIdentified},
+			{RelPath: "剧集乙/ep02.zh.srt", FileName: "ep02.zh.srt", DirRelKey: "剧集乙", State: snapStatePlain},
+		},
 	})
 	// 创建前字幕被移走：坏作品的成员缺失（主导 mp4 完好）
 	if err := removeFile(t, root+"/剧集乙/ep02.zh.srt"); err != nil {
 		t.Fatalf("移除成员文件失败: %v", err)
 	}
 
-	items, reason, cancelled := runEmitDirect(t, h, root, sess, works, sdkdto.NoopHeartbeat{})
-	if reason != "" || cancelled {
-		t.Fatalf("聚合成员缺失应整件放弃而非中止创建: reason=%s cancelled=%v", reason, cancelled)
+	_, reason, cancelled := runEmitDirect(t, h, root, sess, works, sdkdto.NoopHeartbeat{})
+	if cancelled {
+		t.Fatalf("对账中止是失败收尾而非取消收尾")
 	}
-	var names []string
-	var children []*sdkdto.TaskCreateChildResponse
-	for _, item := range items {
-		if task := item.Task(); task != nil {
-			children = append(children, task.Children...)
-		} else if batch := item.ChildrenBatch(); batch != nil {
-			children = append(children, batch.Items...)
+	if reason == "" || !strings.Contains(reason, "磁盘对账未通过") || !strings.Contains(reason, "剧集乙/ep02.zh.srt") {
+		t.Fatalf("成员缺失应严格对账中止并点名缺失文件，实际 %q / cancelled=%v", reason, cancelled)
+	}
+	// 中止路径不落簿记（批次摘要是成功收尾专属）；已发射批次无 last 的回滚面
+	// 由 TestReconcileAbortUnderPipelineKeepsNoLastSemantics 专项锚定
+	if summary := m.takeCreateBatchSummary(root); summary.total != 0 {
+		t.Fatalf("对账中止不应记录批次摘要，实际 %+v", summary)
+	}
+}
+
+// TestCreateRejectsIdentityCollision 决策16 身份相撞拦截（创建前护栏的正向锚）：
+// 同批两件规则作品的主文件内容相同（local 回退身份=主文件内容哈希——同哈希即
+// 同身份）时创建整体拒绝，对账式文案点名两件的主文件相对路径、非取消收尾、
+// 不落簿记——用户取消勾选其中一件后再创建（work_fetch.go rejectIdentityCollision
+// 在各单元主文件哈希算完后的放行时点逐件进行）。
+func TestCreateRejectsIdentityCollision(t *testing.T) {
+	root, h, m, sess, works := aggEmitFixture(t, &RecognitionSnapshot{
+		Works: []SnapStructWork{
+			{Key: "f:剧集甲/ep01.mp4", RuleID: "work-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集甲/ep01.mp4", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集甲/ep01.mp4"}},
+			}},
+			{Key: "f:剧集乙/ep02.mp4", RuleID: "work-b", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集乙/ep02.mp4", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集乙/ep02.mp4"}},
+			}},
+		},
+		Files: []SnapFile{
+			{RelPath: "剧集甲/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集甲", State: snapStateIdentified},
+			{RelPath: "剧集乙/ep02.mp4", FileName: "ep02.mp4", DirRelKey: "剧集乙", State: snapStateIdentified},
+		},
+	})
+	// 把第二件的主文件内容改成与第一件逐字节相同：两件 local 身份（主文件内容
+	// 哈希）相撞
+	same, err := os.ReadFile(root + "/剧集甲/ep01.mp4")
+	if err != nil {
+		t.Fatalf("读取首件主文件失败: %v", err)
+	}
+	writeTestFile(t, root+"/剧集乙/ep02.mp4", string(same))
+
+	_, reason, cancelled := runEmitDirect(t, h, root, sess, works, sdkdto.NoopHeartbeat{})
+	if cancelled {
+		t.Fatalf("身份相撞拒绝是失败收尾而非取消收尾")
+	}
+	for _, want := range []string{"同批存在身份相同的两件作品", "剧集甲/ep01.mp4", "剧集乙/ep02.mp4", "取消勾选其中一件"} {
+		if !strings.Contains(reason, want) {
+			t.Fatalf("拒绝文案应含 %q（点名两件主文件并指路），实际 %q", want, reason)
 		}
 	}
-	for _, child := range children {
-		names = append(names, child.TaskName)
-	}
-	// 好作品单子行产出；坏作品零子行（主导 mp4 完好也不导出半件）
-	if len(children) != 1 || names[0] != "ep01.mp4" {
-		t.Fatalf("坏作品应整件放弃（无 ep02 子行），好作品单子行，实际子行 %v", names)
-	}
-	// 批次摘要携带放弃计数与样本（创建结果「放弃 1 件」的数据面）
-	summary := m.takeCreateBatchSummary(root)
-	if summary.total != 1 || summary.dropped != 1 || summary.dropSample != "剧集乙/ep02.mp4" {
-		t.Fatalf("批次摘要应为 1 产出+1 放弃（样本=坏作品主导文件），实际 %+v", summary)
+	// 拒绝路径不落簿记（批次摘要是成功收尾专属）
+	if summary := m.takeCreateBatchSummary(root); summary.total != 0 {
+		t.Fatalf("身份相撞拒绝不应记录批次摘要，实际 %+v", summary)
 	}
 }
 

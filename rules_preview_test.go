@@ -6,9 +6,13 @@
 package main
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/lvfeng-z/library-squirrel-sdk/contract"
+	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
 )
 
 // previewFixtureTree 命中预览测试的样例树（相对库根；快照序=扫描的字典序：
@@ -158,7 +162,7 @@ func TestPreviewRuleHitSetEqualsPostSaveRecognition(t *testing.T) {
 		}
 	}
 
-	conclusions, entry, err := m.previewRuleConclusions(root, draft)
+	conclusions, entry, _, err := m.previewRuleConclusions(root, draft)
 	if err != nil {
 		t.Fatalf("预览求值失败: %v", err)
 	}
@@ -193,7 +197,7 @@ func TestPreviewRuleHitSetEqualsPostSaveRecognition(t *testing.T) {
 
 // TestPreviewRuleLibraryBadgeAlignment 参数面对齐用例一（在库名单小标）：带
 // library 小标的规则依赖库内谓词索引——预览命中与声明须与保存后真实识别一致
-//（索引缺席时小标门恒不命中，命中数即偏离）。
+// （索引缺席时小标门恒不命中，命中数即偏离）。
 func TestPreviewRuleLibraryBadgeAlignment(t *testing.T) {
 	m, _, _, root := newPreviewFixture(t)
 	draft := []byte(`{"id":"preview-badge","description":"预览草稿：标签在库名单","source":"manual","enabled":true,` +
@@ -253,7 +257,7 @@ func TestPreviewRuleLibraryBadgeAlignment(t *testing.T) {
 
 // TestPreviewRuleScanExtractionAlignment 参数面对齐用例二（贪婪识别提取）：
 // FromScan 动作依赖库内集合比对——预览命中与声明须与保存后真实识别一致
-//（索引缺席时规则照常命中但零声明，样例声明即偏离）。
+// （索引缺席时规则照常命中但零声明，样例声明即偏离）。
 func TestPreviewRuleScanExtractionAlignment(t *testing.T) {
 	m, _, _, root := newPreviewFixture(t)
 	draft := []byte(`{"id":"preview-scan","description":"预览草稿：贪婪识别提取作者","source":"manual","enabled":true,` +
@@ -300,7 +304,7 @@ func TestPreviewRuleScanExtractionAlignment(t *testing.T) {
 
 // TestPreviewRuleNoExtractionSampleDegradation 零提取草稿：命中照常计数，
 // 样例退化为仅文件名+目录（无产出声明可显）；跨目录样例优先、不足回落同目录。
-//（纯门组合〔refs 空 conditions〕形态随组合规则退役消亡，样例退化面由本
+// （纯门组合〔refs 空 conditions〕形态随组合规则退役消亡，样例退化面由本
 // 零提取普通草稿承载。）
 func TestPreviewRuleNoExtractionSampleDegradation(t *testing.T) {
 	m, _, _, root := newPreviewFixture(t)
@@ -333,7 +337,7 @@ func TestPreviewRuleNoExtractionSampleDegradation(t *testing.T) {
 		t.Fatalf("零提取草稿样例应仅文件名+目录（result 键缺省）: %s", mustMarshalPreview(t, preview.Samples))
 	}
 
-	conclusions, entry, err := m.previewRuleConclusions(root, draft)
+	conclusions, entry, _, err := m.previewRuleConclusions(root, draft)
 	if err != nil {
 		t.Fatalf("预览求值失败: %v", err)
 	}
@@ -370,7 +374,7 @@ func TestPreviewRuleSeqMemberNeedsSiblings(t *testing.T) {
 		`"conditions":[{"condition":{"target":"seq","format":{"mode":"template","tpl":"{键}_{序号}"}}}],` +
 		`"extractions":[{"dimension":"collection","from":"capture","captureName":"key","row":1}],"synthesis":{}}`)
 
-	conclusions, entry, err := m.previewRuleConclusions(root, draft)
+	conclusions, entry, _, err := m.previewRuleConclusions(root, draft)
 	if err != nil {
 		t.Fatalf("预览求值失败: %v", err)
 	}
@@ -558,14 +562,14 @@ func previewResponseOf(t *testing.T, m *SessionManager, root string, draft []byt
 // 强制整库全量路径），返回两路结论。
 func previewConclusionsOf(t *testing.T, m *SessionManager, root string, draft []byte) (fast, forcedFull []FileConclusion) {
 	t.Helper()
-	fastConclusions, _, err := m.previewRuleConclusions(root, draft)
+	fastConclusions, _, _, err := m.previewRuleConclusions(root, draft)
 	if err != nil {
 		t.Fatalf("预览求值失败: %v", err)
 	}
 	restore := previewFastPathDisabled
 	previewFastPathDisabled = true
 	defer func() { previewFastPathDisabled = restore }()
-	fullConclusions, _, err := m.previewRuleConclusions(root, draft)
+	fullConclusions, _, _, err := m.previewRuleConclusions(root, draft)
 	if err != nil {
 		t.Fatalf("整库全量路径预览求值失败: %v", err)
 	}
@@ -573,7 +577,7 @@ func previewConclusionsOf(t *testing.T, m *SessionManager, root string, draft []
 }
 
 // assertPreviewResponsesByteEqual 逐字节全等锚：两路应答 JSON 序列化字节相等
-//（方案口径「逐字节」——json.Marshal 后整体比对，含样例序与缺省键形态）。
+// （方案口径「逐字节」——json.Marshal 后整体比对，含样例序与缺省键形态）。
 func assertPreviewResponsesByteEqual(t *testing.T, fast, full *rulesPreviewResult) {
 	t.Helper()
 	fastJSON, fullJSON := mustMarshal(t, fast), mustMarshal(t, full)
@@ -646,8 +650,8 @@ func TestPreviewRuleFastPathByteEquality(t *testing.T) {
 }
 
 // TestPreviewRuleFastPathFallbackBins 等值锚·形态二/四/五：替换条目、被引用
-//（替换与悬空引用）、定群草稿——全部显式回退整库全量路径
-//（探针增量 0），应答与强制全量路径等值。（组合草稿〔refs 非空〕形态随
+// （替换与悬空引用）、定群草稿——全部显式回退整库全量路径
+// （探针增量 0），应答与强制全量路径等值。（组合草稿〔refs 非空〕形态随
 // 组合规则退役消亡——refs 草稿在新语法中不可构造，构造期即拒。）
 func TestPreviewRuleFastPathFallbackBins(t *testing.T) {
 	// 形态二：替换条目（草稿 ID 与档案条目同 ID，原位替换）
@@ -873,3 +877,136 @@ func TestPreviewRuleFastPathGuardFallbacks(t *testing.T) {
 // 已移除、携带该词条的草稿在保存闸即拒，锚定层命中预览语义失去构造入口；
 // 多段目录模板的预览通道由后续阶段用例承接（DirHit 记落地段层——自决6）。
 
+// previewStructureDraftJSON 结构规则草稿（work 类别·按卡引用形态——决策22 落
+// 档键形；决策25 后作品规则不带说明文件）：视频作品规则（视频主体/字幕/缩略图
+// 三轨，各卡标识={作品}），提取动作=主文件卡 {作品}→作品名。轨行沿用「模板匹
+// 配去扩展名基名+fileExt 附加条件」写法。
+const previewStructureDraftJSON = `{"id":"preview-struct","description":"预览草稿：视频作品规则","source":"manual","enabled":true,` +
+	`"category":"work",` +
+	`"structure":{"workType":"video","tracks":[` +
+	`{"role":"videoMain","rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".mp4"}]}}],"identity":[{"capture":"work"}]},` +
+	`{"role":"subtitle","rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".srt"}]}}],"identity":[{"capture":"work"}]},` +
+	`{"role":"thumbnail","rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".jpg"}]}}],"identity":[{"capture":"work"}]}]},` +
+	`"extractions":[{"dimension":"title","from":"capture","captureName":"work","card":{"trackRole":"videoMain"}}],"synthesis":{}}`
+
+// previewNoteDraftJSON 说明规则草稿（note 类别——决策25 落档键形）：说明文件
+// txt→描述、标识={作品}，无提取动作与合成策略（决策25 收窄）。
+const previewNoteDraftJSON = `{"id":"preview-note","description":"预览草稿：说明规则","source":"manual","enabled":true,` +
+	`"category":"note",` +
+	`"structure":{"notes":[{"name":"说明","rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],"content":["description"],"identity":[{"capture":"work"}]}]},` +
+	`"extractions":[],"synthesis":{}}`
+
+// TestPreviewStructureDraftFastPathRetiredAndHitCount 决策23 锚：结构规则草稿
+// 点「预览命中」不走快路径（探针零增量——快路径只对草稿做逐文件求值、结构草
+// 稿恒计 0），走整库全量路径跑结构匹配（草稿并入档案参与求值）；命中数口径沿
+// 用规则管理页（structureRuleHitFileSets——作品规则=成员文件与未成件注记行的
+// 并集），与保存后重识别的命中数一致（验收13 单测锚定）；成员文件的提取声明
+// 走提取求值一步落在结论终选（决策22——甲.mp4 从主文件卡取 {作品}）。
+func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
+	root := t.TempDir()
+	store := newFakeSessionStore()
+	videoSpec := []*sdkdto.ResourceTypeSpec{{
+		ResourceType: sdkdto.ResourceTypeVideo,
+		Roles: []*sdkdto.StoreRoleSpec{
+			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: contract.StoreTypeSubtitle},
+			{StoreType: sdkdto.StoreRoleThumbnail, Min: 0, Max: 1},
+		},
+	}}
+	ctx := &workbenchTestCtx{store: store, resourceTypes: videoSpec}
+	m := NewSessionManagerWithStore(ctx, nil, store)
+	for _, name := range []string{"甲.mp4", "甲.srt", "甲.jpg", "甲.txt", "乙.srt"} {
+		writeTestFile(t, filepath.Join(root, name), "x")
+	}
+	if _, err := m.CreateSession(root); err != nil {
+		t.Fatalf("建立会话失败: %v", err)
+	}
+	if err := m.runFullRecognition(root); err != nil {
+		t.Fatalf("全量识别失败: %v", err)
+	}
+	draft := []byte(previewStructureDraftJSON)
+
+	// 快路径退役：结构草稿预览探针零增量（不进快路径）。
+	before := previewFastPathTaken.Load()
+	preview, err := m.PreviewRule(root, draft)
+	if err != nil {
+		t.Fatalf("结构草稿命中预览失败: %v", err)
+	}
+	if previewFastPathTaken.Load() != before {
+		t.Fatal("结构规则草稿不应走预览快路径（决策23）")
+	}
+	// 命中数口径=规则管理页（决策25 后作品规则不带说明文件）：主/字幕/封面成员
+	//（3）∪ 乙.srt（未成件注记行）=4。
+	if preview.HitCount != 4 {
+		t.Fatalf("结构草稿命中数 = %d，期望 4（成员文件 ∪ 未成件注记行）: %+v", preview.HitCount, preview.Samples)
+	}
+	if preview.HitTotal != 5 {
+		t.Fatalf("求值面总数 = %d，期望 5", preview.HitTotal)
+	}
+	// 说明规则草稿（决策25）同走全量路径——但需已成立作品作挂靠目标，先入档
+	// 作品草稿再预览说明草稿（说明规则在全部作品规则之后跑）。命中数=挂靠的说
+	// 明文件（甲.txt）。
+	if _, err := m.ApplySaveRule(draft); err != nil {
+		t.Fatalf("结构草稿入档失败: %v", err)
+	}
+	notePreview, err := m.PreviewRule(root, []byte(previewNoteDraftJSON))
+	if err != nil {
+		t.Fatalf("说明草稿命中预览失败: %v", err)
+	}
+	if notePreview.HitCount != 1 {
+		t.Fatalf("说明规则草稿命中数 = %d，期望 1（挂靠的说明文件）: %+v", notePreview.HitCount, notePreview.Samples)
+	}
+	// 成员文件的提取声明在预览结论终选在场（全量路径跑了结构段+提取求值一步）。
+	conclusions, entry, structs, err := m.previewRuleConclusions(root, draft)
+	if err != nil {
+		t.Fatalf("结构草稿预览求值失败: %v", err)
+	}
+	if structs == nil {
+		t.Fatal("结构草稿预览应返回结构匹配产物")
+	}
+	if entry.Category != RuleCategoryWork || entry.Structure == nil {
+		t.Fatalf("草稿条目应为结构条目: %+v", entry)
+	}
+	main := aggConclusionOf(t, conclusions, "甲.mp4")
+	titleOK := false
+	for _, d := range main.Final {
+		if d.Dimension == DimTitle && d.Value == "甲" && d.RuleID == "preview-struct" {
+			titleOK = true
+		}
+	}
+	if !titleOK {
+		t.Fatalf("甲.mp4 预览终选应含草稿按卡提取的 作品名=甲: %+v", main.Final)
+	}
+	// 乙.srt 未成件：行注记指向草稿规则、零声明（未成件文件不产声明——决策22
+	// 第 2 条）。
+	unformed := aggConclusionOf(t, conclusions, "乙.srt")
+	if unformed.StructNote.UnformedRuleID != "preview-struct" {
+		t.Fatalf("乙.srt 行注记应指向草稿规则: %+v", unformed.StructNote)
+	}
+	if len(unformed.Final) != 0 {
+		t.Fatalf("未成件文件不应有声明: %+v", unformed.Final)
+	}
+
+	// 验收13 锚定：草稿入档 + 全量重识别后的命中数与预览一致（规则管理页口径
+	// ——structureRuleHitCounts；说明规则草稿同锚——决策25）。
+	if _, err := m.ApplySaveRule([]byte(previewNoteDraftJSON)); err != nil {
+		t.Fatalf("说明草稿入档失败: %v", err)
+	}
+	if err := m.runFullRecognition(root); err != nil {
+		t.Fatalf("全量重识别失败: %v", err)
+	}
+	sess, err := m.SessionOf(root)
+	if err != nil {
+		t.Fatalf("读取会话失败: %v", err)
+	}
+	if sess.Snapshot == nil {
+		t.Fatal("识别后快照不在场")
+	}
+	counts := structureRuleHitCounts(sess.Snapshot)
+	if counts["preview-struct"] != preview.HitCount {
+		t.Fatalf("保存后重识别命中数 = %d，预览命中数 = %d（决策23 应一致）", counts["preview-struct"], preview.HitCount)
+	}
+	if counts["preview-note"] != notePreview.HitCount {
+		t.Fatalf("说明规则保存后重识别命中数 = %d，预览命中数 = %d（决策25 应一致）", counts["preview-note"], notePreview.HitCount)
+	}
+}

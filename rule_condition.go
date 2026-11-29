@@ -147,8 +147,8 @@ var attachAllowed = map[CondxTargetKind]map[string]bool{
 	CondxTargetDir: {
 		CondxAttachChildrenAllFormat: true, CondxAttachChildrenAtLeastN: true,
 		CondxAttachChildDirCount: true, CondxAttachChildTypeIs: true,
-		CondxAttachParentFormat:  true, CondxAttachParentContains: true,
-		CondxAttachRefScope:      true,
+		CondxAttachParentFormat: true, CondxAttachParentContains: true,
+		CondxAttachRefScope: true,
 	},
 	CondxTargetSeq: {
 		CondxAttachSeqMinLength: true, CondxAttachSeqMemberType: true,
@@ -547,9 +547,9 @@ func condxClassEscape(s string) string {
 // 决策2 跨段连续编号——整条模板一次出现序流）与 {作品标识}×{作品号} 互斥登记
 // 均按整条模板计；单段推导不共享（每次新建），行为与既有完全一致。
 type deriveState struct {
-	occ        map[string]int
-	sawWork    bool
-	sawWorkID  bool
+	occ       map[string]int
+	sawWork   bool
+	sawWorkID bool
 }
 
 // deriveCondxTemplate 把占位词模板推导为锚定正则：字面段转义；数字类 {日期}
@@ -1284,7 +1284,8 @@ type condxLeafRow struct {
 
 // condxLeafRowsOf 条件行列表的先序展平叶子行序列（行号 1..N 连续）：括号
 // 子组递归下潜、组结构不产叶子行（布尔组合由 aggregateBooleanGate 消费整条
-// 求值）；供聚合/扇出/内容绑定段的行级命中寻址（决策10：行级命中照常按行）。
+// 求值）；供行级命中寻址（内容绑定的说明项匹配行等——决策10：行级命中照常
+// 按行）。
 func condxLeafRowsOf(rows []CondxRow) []condxLeafRow {
 	var out []condxLeafRow
 	var walk func(list []CondxRow)

@@ -53,7 +53,7 @@ func TestRunPipelineSiblingGrouping(t *testing.T) {
 		{Path: `E:\lib\作者A\work_03.jpg`, FileName: "work_03.jpg", DirNames: []string{"作者A"}, RelPath: "作者A/work_03.jpg"},
 		{Path: `E:\lib\作者A\cover.png`, FileName: "cover.png", DirNames: []string{"作者A"}, RelPath: "作者A/cover.png"},
 	}
-	decisions := RunPipeline(files, rules, nil)
+	decisions, _ := RunPipeline(files, rules, nil)
 	if len(decisions) != len(files) {
 		t.Fatalf("结论数 %d 与输入文件数 %d 不一致", len(decisions), len(files))
 	}
@@ -147,7 +147,7 @@ func TestRunPipelineExampleTemplateDeclarations(t *testing.T) {
 		{"【小明】夏天的风.jpg", "tpl-bracket", "小明", "夏天的风"},
 		{"夜航船_code42.png", "tpl-title-any", "", "夜航船"},
 	}
-	decisions := RunPipeline(files, EffectiveRules(profile), nil)
+	decisions, _ := RunPipeline(files, EffectiveRules(profile), nil)
 	byName := decisionsByName(t, decisions)
 	for _, tc := range cases {
 		decision := byName[tc.fileName]
@@ -212,7 +212,7 @@ func TestRunPipelineNoEffectiveMatches(t *testing.T) {
 				{Path: `E:\lib\散页\b.jpg`, FileName: "b.jpg", DirNames: []string{"散页"}, RelPath: "散页/b.jpg"},
 				{Path: `E:\lib\散页\c.png`, FileName: "c.png", DirNames: []string{"散页"}, RelPath: "散页/c.png"},
 			}
-			decisions := RunPipeline(files, tc.rules, nil)
+			decisions, _ := RunPipeline(files, tc.rules, nil)
 			if len(decisions) != len(files) {
 				t.Fatalf("结论数 %d 与输入文件数 %d 不一致", len(decisions), len(files))
 			}
@@ -260,7 +260,7 @@ func TestRunPipelineUserRulePrecedesBuiltin(t *testing.T) {
 	files := []ScanFile{
 		{Path: `E:\lib\【小明】夏天的风.jpg`, FileName: "【小明】夏天的风.jpg", DirNames: nil, RelPath: "【小明】夏天的风.jpg"},
 	}
-	decisions := RunPipeline(files, EffectiveRules(profile), nil)
+	decisions, _ := RunPipeline(files, EffectiveRules(profile), nil)
 	if len(decisions) != 1 {
 		t.Fatalf("结论数 %d，期望 1", len(decisions))
 	}

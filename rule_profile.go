@@ -125,15 +125,26 @@ const (
 type RuleCategory string
 
 const (
-	// RuleCategoryMetadata 表示元数据规则：条件行+元数据产出（既有「条件+提取
-	// 动作」路径的综合命名，求值零改动）。缺省值——旧档与既有条目不带类别
-	// 字段即属此类，零迁移。
+	// RuleCategoryMetadata 表示元数据规则：条件行+提取动作+合成策略（三类规则
+	// 之一）。缺省值——旧档与既有条目不带类别字段即属此类。
 	RuleCategoryMetadata RuleCategory = "metadata"
-	// RuleCategoryAggregate 表示聚合规则：条件行（四种源任选，模板可带捕获；
-	// 布尔自由——括号子组/行级非放开，决策10）+作品标识声明+分轨入口（聚合成
-	// 作品产出）。条件行照常进逐文件求值循环（可携提取动作），并组判定挂汇流
-	// 后的聚合段（见 pipeline.go）。
+	// RuleCategoryAggregate 旧聚合规则类别（已退役——多文件结构性匹配独立成层
+	// 方案·决策7）：档案不再接受该类别，条目载入跳过+原因
+	//（aggRulesRetiredReason）、保存拒绝。常量保留供载入/保存拦截与求值入口的
+	// 类别防御过滤（metadataRules/isGroupingRule）判等。
 	RuleCategoryAggregate RuleCategory = "aggregate"
+	// RuleCategoryWork 表示作品规则：多件文件按结构声明（structure）组成一件
+	// 作品——类型先行的轨逐轨匹配+说明文件+作品标识（取值相同即同一件作品）。
+	RuleCategoryWork RuleCategory = "work"
+	// RuleCategoryWorkset 表示作品集规则：成员作品按成员条件认领、按作品集
+	// 标识归集、集名取占位词组合（structure 声明）。
+	RuleCategoryWorkset RuleCategory = "workset"
+	// RuleCategoryNote 表示说明规则（多文件结构性匹配独立成层方案·决策25，
+	// 第四类）：说明文件只在这一类里写（structure.notes 唯一落档位）——识别
+	// 时在全部作品规则之后按档案序跑，说明文件按标识值相等挂到任一已成立的
+	// 作品上（跨规则、跨作品类型）；不产出作品、不参与未成件注记，也没有提
+	// 取动作与合成策略（决策25 收窄）。
+	RuleCategoryNote RuleCategory = "note"
 )
 
 // MetadataDeclaration 为提取产物：一条带来源载体与出处的元数据声明。
@@ -279,13 +290,22 @@ type ExtractionAction struct {
 	// 对 refCapture 动作要求非空且属本规则供给方集。
 	RefRule string `json:"refRule,omitempty"`
 	// CaptureName 为 From 为 capture 时的捕获组名；v4 条件规则（Row>0）中为
-	// 占位词的英文组名，实际绑定名为行号前缀形态 rN.组名（见 Row 字段）。
+	// 占位词的英文组名，实际绑定名为行号前缀形态 rN.组名（见 Row 字段）；结构
+	// 规则（work / workset）中为所引用卡匹配模式里声明过的占位词（裸组名，
+	// 取值时按命中行的行号前缀绑定取值——见 Card 字段）。
 	CaptureName string `json:"captureName"`
 	// Row 为 v4 条件行引用（1 起先序展平行号）：From 为 capture 时取该行的
 	// 前缀绑定；库名单小标（形变归一）命中时优先取 rN.组名#canon 规范名绑定
 	//（T1 的作者产出即库内规范名），无小标回落原始绑定。0 = 旧式裸组名
-	//（机器构造的内部规则未迁移前的过渡形态）。
+	//（机器构造的内部规则未迁移前的过渡形态）。仅元数据规则的行号寻址形态——
+	// 结构规则的提取动作按卡引用（Card），携带 Row 即构造校验拒绝（决策22：
+	// 行号引用对结构规则退役）。
 	Row int `json:"row,omitempty"`
+	// Card 为结构规则（work / workset）提取动作的按卡引用（决策22·第九版）：
+	// 资源轨卡用角色值、说明文件卡用名称、作品集成员条件卡用组序（1 起落档
+	// 序）；三类二选一，携带两类及以上为构造校验拒绝。元数据规则不携带本字段
+	//（行号寻址照旧——Row）。
+	Card *StructureCardRef `json:"card,omitempty"`
 	// Constant 为 From 为 constant / adjudication 时的常量值。
 	Constant string `json:"constant"`
 	// ScanScope 为 From 为 scan 时的扫描范围："path"=文件名去扩展名+各级目录名
@@ -468,280 +488,720 @@ type SynthesisPolicy struct {
 	Roles []RoleBinding `json:"roles"`
 }
 
-// IdentityPart 为作品标识声明的一个部分：选自「条件行号·捕获名」——文件名捕获
-// 与目录名捕获按行内命名捕获组取值（目录捕获被选=同目录文件共享该值，目录
-// 成组）；序列群键用保留名 identityGroupKeyCapture（非序号捕获按序拼接，每
-// 序列组一作品，聚合规则该行须为序列目标）。多个部分按声明序拼成复合标识。
-type IdentityPart struct {
-	// Row 为条件行号（1 起先序展平——括号子组内层行照常占号，组行占组内首
-	// 行号；纯平行行的展平行号即顶层序号）。
-	Row int `json:"row"`
-	// Capture 为捕获名（英文组名，如 {作品}→work）；保留名 groupKey=取该行
-	// 序列求值写入的群组键。
-	Capture string `json:"capture"`
+// —— 作品/作品集规则的结构声明（多文件结构性匹配独立成层方案·第八版）——
+//
+// structure 键为 work / workset 类别的成员与产出唯一落档位（阶段3 起档案面
+// 完成切换，阶段5 旧聚合模型类型与 RuleEntry 旧字段已全部移除：档案面不落这
+// 些键、不校验与归一，携带任一退役键的条目载入跳过+原因
+//（aggRulesRetiredReason））。校验语义按方案「技术要点·六、校验要点」与
+// 决策17 至决策21：元数据规则不得带结构；作品规则的作品类型在册、规约下界
+// ≥1 的每一轨都有匹配模式（类型面归 AnchorStructureRules 锚定出口）、参与的
+// 每一轨都有标识（占位词须在本轨模板里声明过，{所在目录} 保留名免声明——
+// 决策17/决策19）、字面项非空且不含花括号（决策21）；说明项的内容去向合法
+// （说明项标识可空——决策18：为空不挂、恒可选）；作品集规则的成员条件非空、
+// 归集依据三选一必选（决策20：选「序列群键」须成员条件含序列行；选「手动拼
+// 接」须非空且占位词都在成员条件里声明过）、集名组合里的占位词须在成员条件
+// 里声明过（可空——留空走兜底）；成员的行沿用行级限制（不得带作用域附件）。
+
+// StructureIdentityPart 结构标识组合的一个部分（资源轨标识 / 说明项标识 /
+// 归集依据拼接项 / 集名的组成项）：占位词与字面项二选一、各自非空，项序自由
+// （决策21①——不必交替）。
+type StructureIdentityPart struct {
+	// Capture 为占位词对应的捕获组名（词表英文组名，如 作者→author、序号→seq）；
+	// 保留名 structureIdentityDirectoryCapture（{所在目录}）取命中文件的直接
+	// 父目录、无须在本轨模板里声明（决策19）。
+	Capture string `json:"capture,omitempty"`
+	// Literal 为字面项：按原文拼进标识值（如 "_"）；写出即须非空且不含花括号
+	// （决策21②——花括号是占位词的记号，字面里不能出现）。
+	Literal string `json:"literal,omitempty"`
 }
 
-// TrackAssign 为分轨入口的单行角色分配：条件行→结构角色。
-type TrackAssign struct {
-	// Row 为条件行号（1 起先序展平，与 IdentityPart.Row 同口径）。序列行=集合
-	// 轨（整序列组=N 存储位）；目录行可作标识源或集合轨（子树命中文件共享同
-	// 一角色）。
-	Row int `json:"row"`
-	// Role 为结构角色（如 video 的 videoMain、subtitle；article 的 document
-	// 与内嵌 image）：必含轨所在行（角色在类型规约中 Min≥1）承载聚合作品的
-	// 主导文件，角色选项按所选类型规约过滤。
+// structureIdentityDirectoryCapture 为标识占位项的保留名（{所在目录}）：取
+// 命中文件的直接父目录（决策19——「一个目录一件作品、文件名里没有可用段落」
+// 的结构由此可写），占位项写本名即免于「占位词须在本轨模板里声明过」的校验。
+const structureIdentityDirectoryCapture = "directory"
+
+// StructureGrouping 归集依据（作品集规则 structure.grouping，决策20 三选一）：
+// 前两种选法不受「占位词须在成员条件里声明过」约束——取值出自成员作品的主
+// 文件，不经占位词。
+type StructureGrouping struct {
+	// Mode 为选法（三选一取值见下方常量）：seqKey=序列群键（成员条件含序列行
+	// 时取这一套的群键）；directory=所属目录（成员作品主文件的直接父目录——
+	// 允许「一个目录一个集」）；manual=手动拼接（Parts 的占位词须在成员条件里
+	// 声明过，可拼接可加字面）。
+	Mode string `json:"mode"`
+	// Parts 为手动拼接的项（manual 选法必填；其余选法不落档）。
+	Parts []StructureIdentityPart `json:"parts,omitempty"`
+	// Scope 为成套范围（决策24，seqKey 选法专属落档）：缺省不写=同目录内成套
+	// （键=成员主文件所在目录的目录键加序列各段——同一目录里多套序列按各段
+	// 分成几个集）；crossDir=跨目录成套（键=序列各段、不含目录——不同目录里
+	// 文件名构成同一序列的文件并成一个集）。跨目录成套而序列行模板只有
+	// {序号} 时没有可用的键，保存拦截。旧 seqKey 规则无此字段，读入按缺省
+	// 解释（项目未上线，不迁移）；其余选法写出 scope 拒。
+	Scope string `json:"scope,omitempty"`
+}
+
+// 归集依据的三种选法取值（StructureGrouping.Mode）。
+const (
+	// StructureGroupingSeqKey 序列群键：取成员作品主文件那一条序列行求值得到
+	// 的群键（成套范围见 StructureGrouping.Scope）。
+	StructureGroupingSeqKey = "seqKey"
+	// StructureGroupingDirectory 所属目录：取成员作品主文件的直接父目录（从
+	// 库根算起的完整路径）。
+	StructureGroupingDirectory = "directory"
+	// StructureGroupingManual 手动拼接：按 Parts 逐项取值（占位词取成员条件
+	// 命中行里的捕获、字面原样）。
+	StructureGroupingManual = "manual"
+)
+
+// StructureGroupingScopeCrossDir 跨目录成套（StructureGrouping.Scope，决策24）：
+// 键=序列各段、不含目录。缺省不写（空串）=同目录内成套。
+const StructureGroupingScopeCrossDir = "crossDir"
+
+// StructureTrack 作品规则的资源轨声明：轨角色 + 匹配模式行 + 本轨的标识。轨
+// 的出现约束与数量不落档，每次求值时取自类型规约。
+type StructureTrack struct {
+	// Role 为结构角色（类型规约的轨角色值）：必含轨（规约 Min≥1）必须填匹配
+	// 模式；角色在册性与必含轨完备性按类型规约锚定（AnchorStructureRules）。
 	Role string `json:"role"`
+	// Rows 为该轨的匹配模式行（条件行，写法不变）；留空即该轨不参与（可选轨
+	// 可缺省）。
+	Rows []CondxRow `json:"rows,omitempty"`
+	// Identity 为本轨的标识（决策17：每个资源轨有自己的标识，取本轨模板里的
+	// 占位词拼接、可含字面项与{所在目录}；各轨拼出的值相等即同一件作品——
+	// 主文件轨的值决定是哪件作品）。参与的轨（填了匹配模式）标识非空，留空
+	// 保存拦截（「这一轨没有标识，挂不上任何作品」）；标识不预填。
+	Identity []StructureIdentityPart `json:"identity,omitempty"`
 }
 
-// 处置维度取值：伴随轨行处置的规则级历史两值。处置语义由行级指派合成表达
-// ——分轨入口指派角色=轨道行（导入为资源）；内容绑定勾选=内容产出元数据；
-// 两者兼有=双重身份（轨道行照常导入+内容来源，导入身份不受绑定影响）；仅
-// 绑定未分轨=伴随说明文件处置（归进作品、无轨、不导入、不独立成作品）；两
-// 者皆无=不参与成员判定。规则级字段仅为旧档兼容归一保留（空串归一 track）。
-const (
-	// CompanionUseTrack 表示轨道承载：随作品导入成为资源的轨（规则级唯一可写
-	// 值，空串载入归一为此值）。
-	CompanionUseTrack = "track"
-	// CompanionUseMetadata 表示纯元数据承载：该处置由行级指派合成表达（仅被
-	// 内容绑定勾选且未分配轨道的行）；规则级此值不再使用——档案载入校验拒绝
-	// 并指路行级指派。
-	CompanionUseMetadata = "metadata"
-)
-
-// ContentBinding 为「元数据文件」产出的一条内容绑定（行→维度指派）：把本
-// 规则一条条件行命中文件的伴随说明内容整段声明到某含义维度。绑定行可为轨
-// 行（照常导入，内容叠加产出——双重身份）或说明行（仅绑定行命中=元数据源
-// 文件，不导入——内容按分组绑定扇出给组内全部作品）；一期零参数（整段→
-// 单维度），「单文件解析逻辑→多维度」为该结构的参数化扩展位、本批不设计；
-// 一行内容可整段同时映射多个维度（多目标=同行多条绑定），同一行同一维度
-// 唯一。
-type ContentBinding struct {
-	// Row 为被指派的条件行号（1 起先序展平，须在本规则条件行范围内——括号
-	// 子组内层行照常占号）。
-	Row int `json:"row"`
-	// Dimension 为内容整段声明到的含义维度。
-	Dimension MetadataDimension `json:"dimension"`
+// StructureNote 说明文件声明（决策25：说明项整体迁入说明规则——本类型是说明
+// 规则 structure.notes 的条目形态）：不占轨，可加多份，填匹配模式、内容去向
+// 与本项的标识（决策18：与资源轨的标识并列，各算各的，标识必须与某件作品的
+// 值相等才挂上）。
+type StructureNote struct {
+	// Name 为说明项名（编辑面与解析视图呈现用）。
+	Name string `json:"name"`
+	// Rows 为该说明项的匹配模式行（条件行，写法不变）。
+	Rows []CondxRow `json:"rows,omitempty"`
+	// Content 为内容去向（含义维度列表；同一维度至多一项）。
+	Content []MetadataDimension `json:"content,omitempty"`
+	// Identity 为本说明项的标识（写法同轨标识；可为空——为空不挂、恒可选，
+	// 没匹配上不影响作品，求值面按挂不上处置）。
+	Identity []StructureIdentityPart `json:"identity,omitempty"`
 }
 
-// GroupingMode 为「元数据文件」产出分组绑定的键形态。
-type GroupingMode string
-
-const (
-	// GroupingModeIdentity 表示标识分组：分组键=若干「行·捕获名」部分按声明
-	// 序拼成的复合标识（序列群键保留名可用），捕获值相等（共享捕获跨行汇流）
-	// 的文件归为一组——说明文件与资源文件各自从自己的命中行取同名捕获
-	// （如 无题_01.txt↔无题_01.png 经同名 {作品标识} 同键入组）。
-	GroupingModeIdentity GroupingMode = "identity"
-	// GroupingModeDirectory 表示所在目录分组：分组键=文件所在目录——同目录
-	// 的文件归为一组，说明内容扇出给组内全部作品（组内无其他文件时说明
-	// 文件按独立作品导入——孤文件回退）。
-	GroupingModeDirectory GroupingMode = "directory"
-)
-
-// GroupingBinding 为产出的分组绑定声明：产出声明自己消费哪个分组。「元数据
-// 文件」产出、「作品集聚合」条目与「聚合成作品」产出的目录分组共用本结构，
-// 一个绑定指向一个分组项——所在目录分组以产生行（Row，目录条件行）表达，
-// 标识分组以键部分表达；分组键求值与聚合标识共用同一实现（统一分组求值器，
-// 见 aggregation.go 的 groupingMembersOf 与 aggFileRowHits.identityValueWithSource）。
-//
-// 取值源约定：标识分组的序列群键保留名（groupKey）只读行内序列行群产物——
-// 本结构（「元数据文件」产出的分组绑定）不启库级取值源，行内无群产物的文件
-// 不入组语义保持不变。产出四「作品集聚合」的组键绑定复用本结构形态，但其
-// 求值由产出形态授权库级取值源（行内优先、库级群卡键兜底）；取值源由消费
-// 产出形态静态决定，不在本声明上落档。
-type GroupingBinding struct {
-	// Mode 为分组键形态（identity=标识分组 | directory=所在目录分组）。
-	Mode GroupingMode `json:"mode"`
-	// Row 为所在目录分组绑定的产生行行号（口径同 IdentityPart.Row：1 起先序
-	// 展平，括号子组内层行照常占号）：必填，须指向本规则的一条目录条件行——
-	// 该分组的键集只由这一行命中文件的所在目录构成，集名也只取这一行的捕获。
-	// 标识分组不使用本字段（不落档）：单序列群键部分的产生行即该部分的行
-	// 号，手写拼接的产生行由键部分决定。
-	Row int `json:"row,omitempty"`
-	// Identity 为标识分组的键部分（形态同聚合的标识声明：行号+捕获名，序列
-	// 群键保留名可用）；所在目录分组不携带（在场即载入拒绝）。
-	Identity []IdentityPart `json:"identity,omitempty"`
+// StructureMember 作品集规则的成员条件组：以成员作品的主文件求条件。
+type StructureMember struct {
+	// Rows 为该成员组的匹配模式行（条件行，写法不变；沿用行级限制——不得带
+	// 作用域附件）。
+	Rows []CondxRow `json:"rows,omitempty"`
 }
 
-// MetadataFileProduction 为「元数据文件」产出的独立落档位（规则级产出、与
-// 聚合成作品产出平级，可各自单独使用或同规则并用）：内容绑定列表（哪些条
-// 件行的文件内容→哪个元数据维度）+ 分组绑定声明（说明内容按哪个分组内的
-// 作品集扇出）。绑定行命中文件的内容声明扇出给分组内全部作品（各自成件=
-// 各带一份、被聚合成一件=那件带一份；轨行兼绑定的双重身份文件内容同样
-// 扇出）；仅绑定行命中的未收编文件=元数据源文件（组内有落点时成立：不导入、
-// 不独立成件），组内无落点（全为绑定行命中或分组键不可得）按独立作品导入
-// （孤文件回退）。并用（有聚合产出）而分组绑定缺省时，求值期缺省绑聚合成
-// 作品所绑分组（便利缺省，显式可换——本结构不落档物化）。
-type MetadataFileProduction struct {
-	// Grouping 为分组绑定声明：映射单用（本规则无聚合产出）时必填——说明
-	// 内容无分组可依即无落点；并用（有聚合产出）时可缺省（缺省=聚合成作品
-	// 所绑分组，求值期取用、载入不物化）。
-	Grouping *GroupingBinding `json:"grouping,omitempty"`
-	// ContentBindings 为内容绑定列表（行→维度，一行可多条目=多目标）：绑定
-	// 行命中文件的伴随说明内容产声明。空=无内容产出（该形态载入拒绝）。
-	ContentBindings []ContentBinding `json:"contentBindings,omitempty"`
-	// legacyPairing 为旧档配对键（metadataFile.pairing）的载入暂存位：分组
-	// 绑定改以 metadataFile.grouping 落档，旧档读入即归一（键位迁移，见
-	// normalizeLegacyPairingKey），不参与序列化（非导出字段）。
-	legacyPairing *GroupingBinding
+// StructureCardRef 结构规则提取动作的按卡引用（决策22·第九版——提取动作的
+// `row` 行号引用对结构规则退役，改为引用一张卡）：两类卡二选一——资源轨卡按
+// 轨角色值、作品集成员条件卡按组序（1 起落档序）。JSON 键形取与落档字段同名
+// 的最自洽键（trackRole / memberGroup，包在提取动作的 card 键内）；被引用的卡
+// 须存在，且动作占位词在该卡匹配模式里声明过（校验见 validateStructureExtractions）。
+// 说明文件卡（noteName）随决策25 退役：作品规则不再有说明文件（说明文件写在
+// 说明规则里），说明规则又没有提取动作（决策25 收窄）——说明卡引用两面无处
+// 落地，键随之消亡（携带该键的旧条目本就属被拒形态，载入按卡不存在拒绝）。
+type StructureCardRef struct {
+	// TrackRole 为资源轨卡引用：轨角色值（与 StructureTrack.Role 同域；须为
+	// 该规则参与轨——填了匹配模式的轨）。
+	TrackRole string `json:"trackRole,omitempty"`
+	// MemberGroup 为作品集成员条件卡引用：组序（1 起，structure.members 落档
+	// 序）。
+	MemberGroup int `json:"memberGroup,omitempty"`
 }
 
-// UnmarshalJSON 从 JSON 载入「元数据文件」产出：字段直读之外，另把旧档的
-// 配对键（pairing）读入载入暂存位，供条目构造路径归一到分组绑定落档位
-// （载入即归一、不拒收——两形态 JSON 同构，归一只是键位迁移）；序列化方向
-// 按结构体标签展开，暂存位非导出、不再随档落旧键。
-func (m *MetadataFileProduction) UnmarshalJSON(data []byte) error {
-	type metadataFileJSON struct {
-		Grouping        *GroupingBinding `json:"grouping,omitempty"`
-		Pairing         *GroupingBinding `json:"pairing,omitempty"`
-		ContentBindings []ContentBinding `json:"contentBindings,omitempty"`
+// RuleStructure 规则的结构声明（work / workset / note 类别专属落档位）：
+// 作品规则填 WorkType / Tracks，作品集规则填 Members / Grouping / Name，说明
+// 规则只填 Notes（决策25）——对方的形态字段在场即构造校验拒绝。规则级标识
+// 已退役（第八版·决策17 至决策20）：作品规则的标识挂在每个资源轨上，作品集
+// 规则的归集依据为 structure.grouping；说明项的标识随决策25 整体迁入说明规则
+// （StructureNote.Identity 写法不变）。
+type RuleStructure struct {
+	// WorkType 为作品类型（资源类型值；work 形态必填，在册性按类型规约锚定）。
+	WorkType string `json:"workType,omitempty"`
+	// Tracks 为资源轨声明（work 形态；每轨自带标识）。
+	Tracks []StructureTrack `json:"tracks,omitempty"`
+	// Notes 为说明文件声明（note 形态专属——决策25：说明文件只写在说明规则
+	// 里，作品规则携带即拒并指路；每项自带标识、可空）。
+	Notes []StructureNote `json:"notes,omitempty"`
+	// Members 为成员条件组（workset 形态）。
+	Members []StructureMember `json:"members,omitempty"`
+	// Grouping 为归集依据（workset 形态，三选一必选——决策20）。
+	Grouping *StructureGrouping `json:"grouping,omitempty"`
+	// Name 为集名组合（workset 形态，可空——留空走兜底）：占位词只认成员条件
+	// 里声明过的；取不到或组内不一致时用本组的归集依据取值兜底。
+	Name []StructureIdentityPart `json:"name,omitempty"`
+}
+
+// validateRuleStructure 结构声明的形态与内容校验（work / workset / note 各自的
+// 字段面，严格形态与载入形态共用；类型在册性与必含轨完备性须类型索引，归
+// AnchorStructureRules 锚定出口）。
+func validateRuleStructure(rj *ruleEntryJSON) error {
+	if rj.Structure == nil {
+		return fmt.Errorf("规则 %q 为%s，缺少结构声明（structure）", rj.ID, ruleCategoryLabel(rj.Category))
 	}
-	var in metadataFileJSON
-	if err := json.Unmarshal(data, &in); err != nil {
-		return fmt.Errorf("元数据文件产出反序列化失败: %w", err)
+	switch rj.Category {
+	case RuleCategoryWork:
+		return validateWorkStructure(rj.ID, rj.Structure)
+	case RuleCategoryNote:
+		return validateNoteStructure(rj.ID, rj.Structure)
 	}
-	m.Grouping = in.Grouping
-	m.legacyPairing = in.Pairing
-	m.ContentBindings = in.ContentBindings
+	return validateWorksetStructure(rj.ID, rj.Structure)
+}
+
+// ruleCategoryLabel 类别的呈现名（校验文案用；空串=元数据缺省类别）。
+func ruleCategoryLabel(c RuleCategory) string {
+	switch c {
+	case RuleCategoryWork:
+		return "作品规则"
+	case RuleCategoryWorkset:
+		return "作品集规则"
+	case RuleCategoryNote:
+		return "说明规则"
+	}
+	return "元数据规则"
+}
+
+// validateStructureIdentityParts 结构标识组合的逐项形态校验：占位词与字面项
+// 二选一、字面项非空且不含花括号（决策21②——「花括号是占位词的记号，字面
+// 里不能出现」）；占位项与字面项顺序自由（决策21①，不另立约束）；相邻两项
+// 都是占位项时只提示不拦——提示归前端，校验侧不拦（决策21③）。
+func validateStructureIdentityParts(ruleID, label string, parts []StructureIdentityPart) error {
+	for i := range parts {
+		p := &parts[i]
+		switch {
+		case p.Capture != "" && p.Literal != "":
+			return fmt.Errorf("规则 %q 的%s第 %d 项形态非法：占位词（capture）与字面项（literal）二选一", ruleID, label, i+1)
+		case p.Capture == "" && p.Literal == "":
+			return fmt.Errorf("规则 %q 的%s第 %d 项为空：占位词与字面项至少写一项，字面项不得留空", ruleID, label, i+1)
+		case p.Literal != "" && strings.ContainsAny(p.Literal, "{}"):
+			return fmt.Errorf("规则 %q 的%s第 %d 项字面含花括号：花括号是占位词的记号，字面里不能出现", ruleID, label, i+1)
+		}
+	}
 	return nil
 }
 
-// NameExtraction 为「作品集聚合」条目的集名来源声明：集名取自本规则条件行
-// （匹配区）里的命名捕获——行号+捕获名（行号口径同 IdentityPart：1 起先序
-// 展平，括号子组内层行照常占号、组行占组内首行号），该行的捕获值即本条归集
-// 出的作品集的集名。集名的唯一来源就是本声明（决策7 甲案）：不再从提取动作
-// 的作品集维度取、目录含义也不产集名。
-type NameExtraction struct {
-	// Row 为条件行号（1 起先序展平——括号子组内层行照常占号，组行占组内首行号）。
-	Row int `json:"row"`
-	// Capture 为捕获名（英文组名，如 {集名}→setname），须在该行声明。
-	Capture string `json:"capture"`
-}
-
-// WorkSetAggregationProduction 为「作品集聚合」产出的单个条目（规则级产出，与
-// 聚合产出、「元数据文件」产出、提取声明并列，可各自单独使用或同规则并用，
-// 与三者零互斥）：一条 = 一个分组绑定 + 一个集名来源——命中文件各自成作品、
-// 按 Grouping 声明的组键归入同一作品集（同键成组；无分组键的文件不入集、独立
-// 成作品），集名取自 NameExtraction 指到的条件行捕获。规则可携带多条：多条
-// 各自绑一个分组、各取一个集名；分组与聚合条目 1:1——同一分组不得被两个
-// 条目选中，也不得与「聚合成作品」的分组绑定（标识声明 identity）相同。
-//
-// 落档形态：档案只落条目数组（workSetAggregation: [{…}]）；旧形态（规则级单条
-// 对象 {…}）不做兼容——读到即按明确错误拒收（须为条目数组）。
-type WorkSetAggregationProduction struct {
-	// Grouping 为归集依据（组键绑定，形态复用 GroupingBinding）：identity=行捕获
-	// 复合（序列群键保留名可用）、directory=目录分组（产生行为 Row 指向的目录
-	// 条件行）。必填——无归集依据即无成组语义（载入/保存拒绝）。组键取值源由
-	// 本产出形态静态授权库级来源：序列群键行内群产物优先、库级群卡键兜底
-	// （取值源以 groupKeySource 入参随求值传入，兜底分支见 aggregation.go 的
-	// identityPart）。
-	Grouping *GroupingBinding `json:"grouping,omitempty"`
-	// NameExtraction 为集名来源（行号+捕获名，指本规则条件行的命名捕获）：
-	// 必填——取不到集名的条目无集名可声明（载入跳过+告警、编辑保存被拦）。
-	// 集名只能取自所绑分组的产生行：所在目录分组与单序列群键分组要求行号
-	// 等于产生行，手写拼接分组要求（行号·捕获名）是该分组键的一个部分——
-	// 键可得则集名必可得。
-	NameExtraction *NameExtraction `json:"nameExtraction,omitempty"`
-}
-
-// workSetAggregationField 为规则级「作品集聚合」条目列表的落档中间形态：档案只
-// 认条目数组（workSetAggregation: [{…}]）——单条对象等旧形态不做兼容，读到即
-// 拒收。序列化恒写数组。
-type workSetAggregationField struct {
-	// Entries 为条目列表。
-	Entries []WorkSetAggregationProduction
-}
-
-// UnmarshalJSON 只接受条目数组：null 视为无条目（字段缺席同义）；单条对象
-// （{…}）不做兼容转换，返回明确错误。
-func (f *workSetAggregationField) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
+// validateStructureIdentityCaptures 标识占位词的声明面校验：占位词须在承载
+// 模板（轨/说明项自己的匹配模式）里声明过，保存拦截；{所在目录} 保留名免
+// 声明（决策19——取命中文件的直接父目录）。label 为「〈承载者〉的标识」形态
+// 的呈现片段。
+func validateStructureIdentityCaptures(ruleID, label string, parts []StructureIdentityPart, captures map[string]bool) error {
+	for _, p := range parts {
+		if p.Capture != "" && p.Capture != structureIdentityDirectoryCapture && !captures[p.Capture] {
+			return fmt.Errorf("规则 %q 的%s占位词 %q 未在匹配模式的声明面内（占位词须在本轨模板里声明过；{所在目录} 可直接写）", ruleID, label, p.Capture)
+		}
 	}
-	if trimmed[0] == '{' {
-		return fmt.Errorf("工作集聚合须为条目数组（workSetAggregation: [{…}]）：不支持单条对象旧形态")
-	}
-	var list []WorkSetAggregationProduction
-	if err := json.Unmarshal(trimmed, &list); err != nil {
-		return fmt.Errorf("作品集聚合产出反序列化失败: %w", err)
-	}
-	f.Entries = list
 	return nil
 }
 
-// MarshalJSON 恒按条目数组落档。
-func (f workSetAggregationField) MarshalJSON() ([]byte, error) {
-	if f.Entries == nil {
-		return []byte("null"), nil
+// structureRowCaptures 收集条件行列表声明面内的裸捕获组名（不含行号前缀与
+// 库名单规范名后缀）：结构声明的标识项按轨内名字引用，与提取
+// 引用的行号前缀口径（declaredConditionCaptures）不同源不同名。
+func structureRowCaptures(rows []CondxRow) map[string]bool {
+	out := map[string]bool{}
+	for _, leaf := range condxLeafRowsOf(rows) {
+		caps, _, err := condxCapturesOf(leaf.row.Condition)
+		if err != nil {
+			continue // 模板非法由行编译校验另行拦截
+		}
+		for _, en := range caps {
+			out[en] = true
+		}
 	}
-	return json.Marshal(f.Entries)
+	return out
 }
 
-// workSetAggregationJSON 把内存条目列表转为落档中间形态：无条目即无该产出
-// （nil，随档省略）。
-func workSetAggregationJSON(entries []WorkSetAggregationProduction) *workSetAggregationField {
-	if len(entries) == 0 {
+// structureCardRows 结构规则的按卡引用 → 该卡承载的匹配模式行（决策22 取值
+// 声明面与提取求值共用）：资源轨卡=参与轨（填了匹配模式）的行表、成员条件卡
+// =第 memberGroup 组的行表。卡缺席（角色不在档、组序越界、引用类别错位）返
+// 回 nil 与 false——构造校验拒绝的形态，求值面按零产出防御。
+func structureCardRows(s *RuleStructure, ref *StructureCardRef) ([]CondxRow, bool) {
+	if s == nil || ref == nil {
+		return nil, false
+	}
+	switch {
+	case ref.TrackRole != "" && ref.MemberGroup == 0:
+		for i := range s.Tracks {
+			if s.Tracks[i].Role == ref.TrackRole && len(s.Tracks[i].Rows) > 0 {
+				return s.Tracks[i].Rows, true
+			}
+		}
+	case ref.MemberGroup > 0 && ref.TrackRole == "":
+		if ref.MemberGroup <= len(s.Members) && len(s.Members[ref.MemberGroup-1].Rows) > 0 {
+			return s.Members[ref.MemberGroup-1].Rows, true
+		}
+	}
+	return nil, false
+}
+
+// validateStructureExtractions 结构规则提取动作的按卡引用校验（决策22·第九版
+// 返工说明③①——行号展平口径作废替换，不是保留叠加）：来源只支持占位词一种
+// （其余来源依赖逐文件求值段上下文或作用域，本批不接，风险8——编辑面同口径
+// 不列出）；生效条件（when）同理不支持；集名维度维持退役（提取到集名=拒，
+// 技术要点十第 7 条）；`row` 行号引用退役（携带即拒）；引用面=「被引用的卡
+// 存在（work：参与轨；workset：成员条件组序在档），且占位词在该卡的匹配模式
+// 里声明过（裸组名口径，structureRowCaptures）」。三面共用（构造/保存/预览
+// 入口经 validateCaptureExtractionDeclared 分派）。说明规则没有提取动作（决
+// 策25 收窄——本函数经 prepareRuleEntryJSON 之外的入口到达时，说明规则条目
+// 已被带提取动作即拒拦下，到不了这里）。
+func validateStructureExtractions(rule *RuleEntry) error {
+	s := rule.Structure
+	work := rule.Category == RuleCategoryWork
+	workset := rule.Category == RuleCategoryWorkset
+	for i := range rule.Extractions {
+		action := &rule.Extractions[i]
+		label := fmt.Sprintf("规则 %q 的第 %d 条提取动作", rule.ID, i+1)
+		if action.When != nil {
+			return fmt.Errorf("%s携带生效条件（when）：结构规则的提取动作不支持生效条件（决策22 第 5 条）", label)
+		}
+		if action.From != FromCapture {
+			return fmt.Errorf("%s的取值来源 %q 非法：结构规则只支持占位词来源（capture，取自命中行的捕获；其余来源本批不接，须另写一条元数据规则）", label, string(action.From))
+		}
+		if action.Dimension == DimCollection {
+			return fmt.Errorf("%s声明到集名维度：集名维度已退役，结构规则不能把值提取到集名（决策22 第 7 条）", label)
+		}
+		if action.Row != 0 {
+			return fmt.Errorf("%s携带行号引用（row）：行号引用对结构规则已退役，改为按卡引用（card：资源轨卡 trackRole / 作品集成员条件卡 memberGroup）", label)
+		}
+		if action.Card == nil {
+			return fmt.Errorf("%s缺少按卡引用（card）：须引用一张卡（资源轨卡 trackRole / 作品集成员条件卡 memberGroup）", label)
+		}
+		cardSet := 0
+		if action.Card.TrackRole != "" {
+			cardSet++
+		}
+		if action.Card.MemberGroup > 0 {
+			cardSet++
+		}
+		if cardSet != 1 {
+			return fmt.Errorf("%s的按卡引用形态非法：两类卡二选一（trackRole / memberGroup 只携其一）", label)
+		}
+		if work && action.Card.MemberGroup > 0 {
+			return fmt.Errorf("%s引用成员条件卡（memberGroup）：成员条件属作品集规则，作品规则的卡为资源轨卡（trackRole）", label)
+		}
+		if workset && action.Card.TrackRole != "" {
+			return fmt.Errorf("%s引用资源轨卡（trackRole）：轨属作品规则，作品集规则的卡为成员条件卡（memberGroup 组序）", label)
+		}
+		rows, ok := structureCardRows(s, action.Card)
+		if !ok {
+			return fmt.Errorf("%s引用的卡不存在：按引用核对该规则的%s（角色值须在档且参与——填了匹配模式；组序在 1..N 内）", label, structureCardKindLabel(action.Card))
+		}
+		if action.CaptureName == "" {
+			return fmt.Errorf("%s缺少占位词（captureName）：值取自所引用卡命中行里同名占位词的捕获", label)
+		}
+		if !structureRowCaptures(rows)[action.CaptureName] {
+			return fmt.Errorf("%s引用的%s里占位词 %q 未在该卡匹配模式中声明（占位词须在被引用卡的模板里声明过）",
+				label, structureCardKindLabel(action.Card), action.CaptureName)
+		}
+	}
+	return nil
+}
+
+// structureCardKindLabel 按卡引用的类别呈现片段（错误文案用）。
+func structureCardKindLabel(ref *StructureCardRef) string {
+	if ref.TrackRole != "" {
+		return fmt.Sprintf("资源轨卡（trackRole=%q）", ref.TrackRole)
+	}
+	return fmt.Sprintf("成员条件卡（memberGroup=%d）", ref.MemberGroup)
+}
+
+// structureRowsHaveSeqTarget 报告条件行列表是否含序列目标行（作品集归集依据
+// 选「序列群键」的前提，与分组绑定「保留名只选自序列目标行」同口径）。
+func structureRowsHaveSeqTarget(rows []CondxRow) bool {
+	for _, leaf := range condxLeafRowsOf(rows) {
+		if leaf.row.Condition.Target == CondxTargetSeq {
+			return true
+		}
+	}
+	return false
+}
+
+// structureSeqRowKeyless 报告一条序列行模板除 {序号} 外的必选键段是否为空
+// （决策24① 保存闸判据——与行内群键同源：键段=必选非序号捕获，{序号} 位次
+// 变体（seq__N）与可选词位捕获不进键，字面段跨成员恒同也不进键；键段为空即
+// 「模板只有 {序号}」的形态，行内群键恒为空串、跨目录成套没有可用的键）。
+// 模板非法按无键保守判 true（行编译校验另行拦截）。
+func structureSeqRowKeyless(c *Condx) bool {
+	_, captures, _, optCaptures, err := deriveCondxTemplate(c.Format.Tpl, deriveOpts{allowKey: true, requireSeq: true})
+	if err != nil {
+		return true
+	}
+	optSet := make(map[string]bool, len(optCaptures))
+	for _, name := range optCaptures {
+		optSet[name] = true
+	}
+	for _, name := range captures {
+		if condxRepeatEnOfCapture(name) == "seq" || optSet[name] {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// validateWorkStructure 作品规则的结构校验（第八版·决策17/21，第十一版·决策25
+// 收口）：类型非空、不带说明文件（决策25——带着即拒并指路「说明文件写在说明
+// 规则里」）、轨角色唯一、参与的每一轨（填了匹配模式）都有标识且标识占位词须
+// 在本轨模板里声明过（{所在目录} 保留名免声明）、字面项非空且不含花括号；「占
+// 位词须已声明」的缺口保存拦截。标识留空=挂不上任何作品（求值面按挂不上处置）。
+func validateWorkStructure(ruleID string, s *RuleStructure) error {
+	if s.WorkType == "" {
+		return fmt.Errorf("规则 %q 的结构声明缺少作品类型（structure.workType）", ruleID)
+	}
+	if len(s.Notes) > 0 {
+		return fmt.Errorf("规则 %q 的结构声明携带说明文件（notes）：说明文件写在说明规则里（决策25——作品规则不再有说明文件，说明项整体迁入第四类「说明规则」）", ruleID)
+	}
+	if len(s.Members) > 0 || s.Grouping != nil || len(s.Name) > 0 {
+		return fmt.Errorf("规则 %q 的结构声明携带作品集形态字段（members / grouping / name）：作品规则只填 workType / tracks", ruleID)
+	}
+	seenRoles := make(map[string]bool, len(s.Tracks))
+	for i := range s.Tracks {
+		track := &s.Tracks[i]
+		if track.Role == "" {
+			return fmt.Errorf("规则 %q 的资源轨缺少角色（role）", ruleID)
+		}
+		if seenRoles[track.Role] {
+			return fmt.Errorf("规则 %q 的资源轨角色重复: %q（该类型的轨逐轨一张卡，每角色至多一轨）", ruleID, track.Role)
+		}
+		seenRoles[track.Role] = true
+		if len(track.Rows) == 0 {
+			if len(track.Identity) > 0 {
+				return fmt.Errorf("规则 %q 的轨 %q 没有匹配模式（不参与），标识声明无效", ruleID, track.Role)
+			}
+			continue
+		}
+		if _, err := CompileRuleConditions(track.Rows); err != nil {
+			return fmt.Errorf("规则 %q 的轨 %q 匹配模式非法: %w", ruleID, track.Role, err)
+		}
+		// 参与的轨标识非空（自决校验口径：留空=挂不上，保存拦截并提示）。
+		if len(track.Identity) == 0 {
+			return fmt.Errorf("规则 %q 的轨 %q 没有标识，挂不上任何作品（标识取本轨模板里的占位词拼接，可含字面项与{所在目录}）", ruleID, track.Role)
+		}
+		label := fmt.Sprintf("轨 %q 的标识", track.Role)
+		if err := validateStructureIdentityParts(ruleID, label, track.Identity); err != nil {
+			return err
+		}
+		if err := validateStructureIdentityCaptures(ruleID, label, track.Identity, structureRowCaptures(track.Rows)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateNoteStructure 说明规则的结构校验（决策25——说明文件的唯一落档位）：
+// 只填 notes 且至少一份，带作品类型、资源轨或成员条件（work/workset 形态字段）
+// 即拒；说明项的校验自作品规则原样迁入——名称、匹配模式、内容去向合法（同一
+// 维度至多一项），标识可空（决策18——为空不挂、恒可选，不在保存面拦截），非空
+// 时形态（二选一/非空/字面不含花括号）与占位词声明面（本项模板）照校验。
+func validateNoteStructure(ruleID string, s *RuleStructure) error {
+	if s.WorkType != "" || len(s.Tracks) > 0 || len(s.Members) > 0 || s.Grouping != nil || len(s.Name) > 0 {
+		return fmt.Errorf("规则 %q 的结构声明携带作品/作品集形态字段（workType / tracks / members / grouping / name）：说明规则只填 notes（说明文件写在说明规则里，不认作品、不认成员）", ruleID)
+	}
+	if len(s.Notes) == 0 {
+		return fmt.Errorf("规则 %q 的结构声明缺少说明文件（structure.notes）：说明规则至少有一份说明文件", ruleID)
+	}
+	for i := range s.Notes {
+		note := &s.Notes[i]
+		if note.Name == "" {
+			return fmt.Errorf("规则 %q 的说明项缺少名称（name）", ruleID)
+		}
+		if len(note.Rows) == 0 {
+			return fmt.Errorf("规则 %q 的说明项 %q 缺少匹配模式", ruleID, note.Name)
+		}
+		if _, err := CompileRuleConditions(note.Rows); err != nil {
+			return fmt.Errorf("规则 %q 的说明项 %q 匹配模式非法: %w", ruleID, note.Name, err)
+		}
+		if len(note.Content) == 0 {
+			return fmt.Errorf("规则 %q 的说明项 %q 缺少内容去向（content）", ruleID, note.Name)
+		}
+		seenDims := make(map[MetadataDimension]bool, len(note.Content))
+		for _, dim := range note.Content {
+			if !knownBindingDimensions[dim] {
+				return fmt.Errorf("规则 %q 的说明项 %q 内容去向非法: %q（作者/标签/标题/作品集/描述）", ruleID, note.Name, string(dim))
+			}
+			if seenDims[dim] {
+				return fmt.Errorf("规则 %q 的说明项 %q 内容去向重复: %q（同一维度至多一项）", ruleID, note.Name, string(dim))
+			}
+			seenDims[dim] = true
+		}
+		if len(note.Identity) > 0 {
+			label := fmt.Sprintf("说明项 %q 的标识", note.Name)
+			if err := validateStructureIdentityParts(ruleID, label, note.Identity); err != nil {
+				return err
+			}
+			if err := validateStructureIdentityCaptures(ruleID, label, note.Identity, structureRowCaptures(note.Rows)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validateWorksetStructure 作品集规则的结构校验（第八版·决策20/21）：成员条
+// 件非空、成员行沿用行级限制（不得带作用域附件）、归集依据三选一必选（选
+// 「序列群键」须成员条件含序列行；选「手动拼接」须非空且占位词都在成员条件
+// 里声明过；「所属目录」不受声明面约束）、集名组合可空（留空走兜底），非空
+// 时占位词须在成员条件里声明过（集名只认成员条件里的占位词）。
+func validateWorksetStructure(ruleID string, s *RuleStructure) error {
+	if s.WorkType != "" || len(s.Tracks) > 0 || len(s.Notes) > 0 {
+		return fmt.Errorf("规则 %q 的结构声明携带作品形态字段（workType / tracks / notes）：作品集规则只填 members / grouping / name", ruleID)
+	}
+	if len(s.Members) == 0 {
+		return fmt.Errorf("规则 %q 的结构声明缺少成员条件（structure.members）", ruleID)
+	}
+	declared := map[string]bool{}
+	haveSeq := false
+	for i := range s.Members {
+		member := &s.Members[i]
+		if len(member.Rows) == 0 {
+			return fmt.Errorf("规则 %q 的第 %d 个成员条件缺少匹配模式", ruleID, i+1)
+		}
+		if err := validateStructureMemberRows(ruleID, i, member.Rows); err != nil {
+			return err
+		}
+		if _, err := CompileRuleConditions(member.Rows); err != nil {
+			return fmt.Errorf("规则 %q 的第 %d 个成员条件匹配模式非法: %w", ruleID, i+1, err)
+		}
+		for name := range structureRowCaptures(member.Rows) {
+			declared[name] = true
+		}
+		if structureRowsHaveSeqTarget(member.Rows) {
+			haveSeq = true
+		}
+	}
+	// 归集依据三选一必选（决策20）。
+	if s.Grouping == nil {
+		return fmt.Errorf("规则 %q 的结构声明缺少归集依据（structure.grouping：seqKey=序列群键 / directory=所属目录 / manual=手动拼接 三选一）", ruleID)
+	}
+	// 成套范围 scope 为序列群键选法专属（决策24），其余选法写出即拒。
+	if s.Grouping.Scope != "" && s.Grouping.Mode != StructureGroupingSeqKey {
+		return fmt.Errorf("规则 %q 的成套范围（scope）只在归集依据选「序列群键」时有效，选法 %q 不得携带", ruleID, s.Grouping.Mode)
+	}
+	switch s.Grouping.Mode {
+	case StructureGroupingSeqKey:
+		if !haveSeq {
+			return fmt.Errorf("规则 %q 的归集依据选了序列群键（seqKey），成员条件里没有序列行（须含序列行才能取这一套的群键）", ruleID)
+		}
+		switch s.Grouping.Scope {
+		case "":
+			// 缺省＝同目录内成套（旧 seqKey 规则无 scope 字段，读入按缺省解释）。
+		case StructureGroupingScopeCrossDir:
+			// 跨目录成套而序列行模板只有 {序号}（除 {序号} 外无必选键段，判
+			// 据与行内群键同源——structureSeqRowKeyless）时键恒空，保存拦截
+			// （决策24·技术要点六）。
+			for i := range s.Members {
+				for _, leaf := range condxLeafRowsOf(s.Members[i].Rows) {
+					if leaf.row.Condition.Target == CondxTargetSeq && structureSeqRowKeyless(leaf.row.Condition) {
+						return fmt.Errorf("规则 %q 的第 %d 个成员条件的第 %d 行序列行模板只有 {序号}（除 {序号} 外无必选取值词），选「跨目录成套」没有可用的键：请在序列行模板里保留 {序号} 以外的必选取值词，或改选缺省的「同目录内成套」", ruleID, i+1, leaf.no)
+					}
+				}
+			}
+		default:
+			return fmt.Errorf("规则 %q 的成套范围非法: %q（不写=同目录内成套 / crossDir=跨目录成套）", ruleID, s.Grouping.Scope)
+		}
+	case StructureGroupingDirectory:
+		// 所属目录：取成员作品主文件的直接父目录，不受「占位词须声明」约束。
+	case StructureGroupingManual:
+		if len(s.Grouping.Parts) == 0 {
+			return fmt.Errorf("规则 %q 的归集依据选了手动拼接（manual），缺少拼接项（parts）", ruleID)
+		}
+		if err := validateStructureIdentityParts(ruleID, "归集依据", s.Grouping.Parts); err != nil {
+			return err
+		}
+		for _, p := range s.Grouping.Parts {
+			if p.Capture != "" && !declared[p.Capture] {
+				return fmt.Errorf("规则 %q 的归集依据占位词 %q 未在成员条件中声明过（候选项只列成员条件里出现过的占位词）", ruleID, p.Capture)
+			}
+		}
+	default:
+		return fmt.Errorf("规则 %q 的归集依据非法: %q（seqKey=序列群键 / directory=所属目录 / manual=手动拼接 三选一）", ruleID, s.Grouping.Mode)
+	}
+	// 集名可空（留空走兜底）；非空时逐项校验形态与声明面，且至少含一个占位
+	// 词项（集名只认占位词，不设手打名字）。
+	if len(s.Name) > 0 {
+		if err := validateStructureIdentityParts(ruleID, "集名", s.Name); err != nil {
+			return err
+		}
+		hasCapture := false
+		for _, item := range s.Name {
+			if item.Capture != "" {
+				hasCapture = true
+			}
+			if item.Capture != "" && !declared[item.Capture] {
+				return fmt.Errorf("规则 %q 的集名占位词 %q 未在成员条件中声明过（集名只认成员条件里的占位词；想用目录名，就在成员条件里加一行目录名并留占位词）", ruleID, item.Capture)
+			}
+		}
+		if !hasCapture {
+			return fmt.Errorf("规则 %q 的集名组合至少含一个占位词项（集名只认占位词，不设手打名字；想留空走兜底就删掉集名组合）", ruleID)
+		}
+	}
+	return nil
+}
+
+// validateStructureMemberRows 成员行的行级限制：不得带作用域附件（refScope
+// ——成员条件面向成员作品的主文件，无跨规则引用语义）。
+func validateStructureMemberRows(ruleID string, index int, rows []CondxRow) error {
+	for _, leaf := range condxLeafRowsOf(rows) {
+		for _, a := range leaf.row.Condition.Attach {
+			if a.Kind == CondxAttachRefScope {
+				return fmt.Errorf("规则 %q 的第 %d 个成员条件的第 %d 行携带作用域附件（refScope）：成员行不得带作用域附件", ruleID, index+1, leaf.no)
+			}
+		}
+	}
+	return nil
+}
+
+// AnchorStructureRules 结构规则（work 类别）的类型锚定：引用的作品类型不在
+// 资源类型注册表投影即停用并告警（沿聚合规则的悬空先例）；类型规约里下界
+// ≥1 的每一轨（必含轨）都必须有匹配模式、轨角色须在规约之内，缺口整条停用
+// 并告警（识别求值随之跳过）。作品集规则无类型引用，不参与锚定。类型索引
+// 缺席（查询失败/上下文不可用）时全部作品规则按悬空处理。纯函数，改动只落
+// 内存态档案对象、不回写存储——每次载入按当轮投影重新锚定；识别轮与规则
+// 管理页的调用接线随调用位置切换阶段一并接入。
+func AnchorStructureRules(profile *RuleProfile, types *resourceTypeIndex) []error {
+	if profile == nil {
 		return nil
 	}
-	return &workSetAggregationField{Entries: entries}
+	var warns []error
+	for i := range profile.Rules {
+		rule := &profile.Rules[i]
+		if rule.Category != RuleCategoryWork || rule.Structure == nil || !rule.Enabled {
+			continue
+		}
+		s := rule.Structure
+		label := rule.Description
+		if label == "" {
+			label = rule.ID
+		}
+		if !types.has(s.WorkType) {
+			rule.Enabled = false
+			warns = append(warns, fmt.Errorf(
+				"作品规则『%s』引用的作品类型 %q 不在资源类型注册表（可能已随插件停用或卸载注销），已停用该条目",
+				label, s.WorkType))
+			continue
+		}
+		var unknown []string
+		for _, track := range s.Tracks {
+			if !structureRoleInSpec(types, s.WorkType, track.Role) {
+				unknown = append(unknown, track.Role)
+			}
+		}
+		if len(unknown) > 0 {
+			rule.Enabled = false
+			warns = append(warns, fmt.Errorf(
+				"作品规则『%s』声明了类型规约之外的轨角色 %s，已停用该条目",
+				label, strings.Join(unknown, "、")))
+			continue
+		}
+		var missing []string
+		for _, role := range structureRequiredRoles(types, s.WorkType) {
+			filled := false
+			for _, track := range s.Tracks {
+				if track.Role == role && len(track.Rows) > 0 {
+					filled = true
+					break
+				}
+			}
+			if !filled {
+				missing = append(missing, role)
+			}
+		}
+		if len(missing) > 0 {
+			rule.Enabled = false
+			warns = append(warns, fmt.Errorf(
+				"作品规则『%s』的必含轨 %s 没有匹配模式（必含的轨必须填），已停用该条目",
+				label, strings.Join(missing, "、")))
+		}
+	}
+	return warns
 }
 
-// workSetAggregationEntries 把落档中间形态还原为内存条目列表：字段缺席或空
-// 列表=nil（无该产出）。
-func workSetAggregationEntries(f *workSetAggregationField) []WorkSetAggregationProduction {
-	if f == nil || len(f.Entries) == 0 {
+// structureRequiredRoles 取类型规约里下界 ≥1 的轨角色（必含轨清单，按规约序）。
+func structureRequiredRoles(types *resourceTypeIndex, workType string) []string {
+	if types == nil {
 		return nil
 	}
-	return f.Entries
+	spec, ok := types.byType[workType]
+	if !ok {
+		return nil
+	}
+	var roles []string
+	for _, r := range spec.Roles {
+		if r != nil && r.StoreType != "" && r.Min >= 1 {
+			roles = append(roles, r.StoreType)
+		}
+	}
+	return roles
 }
 
-// AggregateProduction 为聚合规则的分轨入口（聚合成作品产出）：类型先行——
-// 作品类型选自运行时资源类型注册表投影（内置 6 类+插件自定义类型），轨行→
-// 角色分配按所选类型的轨规约过滤。
-type AggregateProduction struct {
-	// WorkType 为作品类型（资源类型值；引用的类型不在册=悬空，档案载入停用
-	// 该条目并告警、识别求值跳过）。
-	WorkType string `json:"workType"`
-	// Grouping 为「聚合成作品」的分组绑定（可选）：在场时即本规则作品的分组
-	// 依据——作品按该分组项归并（所在目录分组的产生行须为目录条件行）；与规则
-	// 级作品标识声明（identity）互斥——两种分组绑定只能选一种，同时在场载入
-	// 拒绝；缺席时作品键=作品标识声明的复合值。
-	Grouping *GroupingBinding `json:"grouping,omitempty"`
-	// Tracks 为各轨行的角色分配。
-	Tracks []TrackAssign `json:"tracks"`
-	// CompanionUse 为伴随轨行的处置维度（track|metadata；空串按 track 载入）。
-	// 处置语义由行级指派合成表达（分轨入口+内容绑定），本字段仅为旧档兼容
-	// 归一（metadata 载入即拒并指路行级指派）。
-	CompanionUse string `json:"companionUse,omitempty"`
-	// legacyContentBindings 为旧档绑定键（aggregate.contentBindings）的载入
-	// 暂存位：绑定已迁至规则级「元数据文件」产出落档，旧档载入归一时上缴
-	//（见 normalizeLegacyAggregateBindings），不参与序列化（非导出字段）。
-	legacyContentBindings []ContentBinding
+// structureRoleInSpec 报告轨角色是否在该类型规约之内（任意数量约束都算在册）。
+func structureRoleInSpec(types *resourceTypeIndex, workType, role string) bool {
+	if types == nil {
+		return false
+	}
+	spec, ok := types.byType[workType]
+	if !ok {
+		return false
+	}
+	for _, r := range spec.Roles {
+		if r != nil && r.StoreType == role {
+			return true
+		}
+	}
+	return false
 }
 
-// UnmarshalJSON 从 JSON 载入聚合产出：字段直读之外，另把旧档的绑定键
-// （contentBindings）读入载入暂存位，供条目构造路径归一到规则级落档位
-// （零迁移零拒绝——载入即归一，不拒收）；序列化方向按结构体标签展开，
-// 暂存位非导出、不再随聚合产出落档。字段逐个手工列举——聚合产出新增落档
-// 字段时必须同步列入 aggregateJSON，否则该字段能保存、载入被静默丢弃。
-func (a *AggregateProduction) UnmarshalJSON(data []byte) error {
-	type aggregateJSON struct {
-		WorkType        string           `json:"workType"`
-		Grouping        *GroupingBinding `json:"grouping,omitempty"`
-		Tracks          []TrackAssign    `json:"tracks"`
-		CompanionUse    string           `json:"companionUse,omitempty"`
-		ContentBindings []ContentBinding `json:"contentBindings,omitempty"`
+// workStructureAnchorGapError 作品规则保存入档面的类型锚定缺口校验（阶段12 缺
+// 陷修复的后端兜底——UI 已拦、API 直调面此前裸奔；缺口归 AnchorStructureRules
+// 锚定出口，锚定只停用不拦入档，保存面补上拒绝）：轨角色须在类型规约之内、
+// 规约下界 ≥1 的每一轨（必含轨）都必须填匹配模式，判定复用求值/管理视图锚定
+// 同一函数（structureRoleInSpec / structureRequiredRoles），文案与锚定告警同
+// 句式（去掉「已停用该条目」尾巴——保存面拒绝时条目未入档，无停用可言）。
+// 悬空类型（引用类型不在注册表）不在此拦——悬空=运行期状态，保存照常（管理
+// 视图/求值面锚定停用+告警的既有先例，TestWorkRulesAdminAnchoringAndPreset
+// 锚定）；类型索引缺席（宿主上下文不可用/查询失败）时无从比对，同样放行——
+// 锚定留给载入与求值面。纯函数。
+func workStructureAnchorGapError(entry *RuleEntry, types *resourceTypeIndex) error {
+	s := entry.Structure
+	if s == nil {
+		return nil
 	}
-	var in aggregateJSON
-	if err := json.Unmarshal(data, &in); err != nil {
-		return fmt.Errorf("聚合产出反序列化失败: %w", err)
+	if !types.has(s.WorkType) {
+		return nil // 悬空类型=运行期状态（不拦入档，先例同上）
 	}
-	a.WorkType = in.WorkType
-	a.Grouping = in.Grouping
-	a.Tracks = in.Tracks
-	a.CompanionUse = in.CompanionUse
-	a.legacyContentBindings = in.ContentBindings
+	label := entry.Description
+	if label == "" {
+		label = entry.ID
+	}
+	var unknown []string
+	for _, track := range s.Tracks {
+		if !structureRoleInSpec(types, s.WorkType, track.Role) {
+			unknown = append(unknown, track.Role)
+		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("作品规则『%s』声明了类型规约之外的轨角色 %s（该类型的轨逐轨一张卡，轨角色取自类型规约）", label, strings.Join(unknown, "、"))
+	}
+	var missing []string
+	for _, role := range structureRequiredRoles(types, s.WorkType) {
+		filled := false
+		for _, track := range s.Tracks {
+			if track.Role == role && len(track.Rows) > 0 {
+				filled = true
+				break
+			}
+		}
+		if !filled {
+			missing = append(missing, role)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("作品规则『%s』的必含轨 %s 没有匹配模式（必含的轨必须填）", label, strings.Join(missing, "、"))
+	}
 	return nil
 }
 
@@ -755,31 +1215,15 @@ type RuleEntry struct {
 	Source RuleSource `json:"source"`
 	// Enabled 为启用开关；禁用的规则不参与匹配。
 	Enabled bool `json:"enabled"`
-	// Category 为规则的两级综合类别（metadata|aggregate）：空串即 metadata
-	//（缺省类别，序列化省略——旧档与既有条目零迁移）。聚合规则的产出为聚合
-	// 归属（无提取动作），求值挂汇流后的聚合段。
+	// Category 为规则类别（metadata | work | workset | note）：空串即 metadata
+	// （缺省类别，序列化省略）。聚合类别已退役（决策7）——条目载入跳过+原因
+	// （aggRulesRetiredReason）、保存拒绝。作品/作品集/说明规则的成员与产出走
+	// Structure 结构声明（决策25：说明规则为第四类）。
 	Category RuleCategory `json:"category,omitempty"`
-	// Identity 为作品标识声明（聚合规则专属）：标识的每一部分选自「轨行号·
-	// 捕获名」。元数据规则不得携带（载入拒绝）；与聚合产出的目录分组绑定
-	// （Aggregate.Grouping）互斥——两种分组绑定只能选一种。
-	Identity []IdentityPart `json:"identity,omitempty"`
-	// Aggregate 为分轨入口（聚合规则专属）：类型先行+轨行角色分配+处置维度，
-	// 另可携带目录分组绑定（Grouping）。
-	// 元数据规则不得携带（载入拒绝）。
-	Aggregate *AggregateProduction `json:"aggregate,omitempty"`
-	// MetadataFile 为「元数据文件」产出（规则级独立落档位，与聚合产出平级、
-	// 各自可单独使用或并用）：内容绑定+分组绑定声明。元数据规则与聚合规则均可
-	// 携带（映射单用=无聚合产出时内容按分组绑定扇出给组内全部作品、扇出
-	// 不并作品；并用=分组绑定可独立于聚合标识声明，缺省=聚合成作品所绑分组
-	//〔求值期取用，档案不物化〕）。
-	MetadataFile *MetadataFileProduction `json:"metadataFile,omitempty"`
-	// WorkSetAggregation 为「作品集聚合」产出的条目列表（规则级独立落档位，
-	// 与聚合产出、「元数据文件」产出、提取声明并列、并用零互斥）：规则命中的
-	// 文件各自成作品并按各条目的组键归入作品集。一条 = 分组绑定 + 集名来源
-	// （NameExtraction，指条件行的命名捕获——集名的唯一来源）；条目间与
-	// 「聚合成作品」的分组绑定 1:1。档案只落条目数组；旧形态（单条对象）不做
-	// 兼容，载入即拒。
-	WorkSetAggregation []WorkSetAggregationProduction `json:"workSetAggregation,omitempty"`
+	// Structure 为规则的结构声明（work / workset / note 类别专属落档位）：作
+	// 品/作品集/说明的成员、标识与集名直接声明结构；元数据规则不得携带（构造
+	// 校验拒绝）。轨的出现约束与数量不落档，求值时取自类型规约。
+	Structure *RuleStructure `json:"structure,omitempty"`
 	// Conditions 为 v4 条件行列表（目标三分+格式+附加+小标）：v4 档案的
 	// 持久化语法。机器规则生产方（问答/泛化）与档案装载同一来源；
 	// Pattern 为其编译缓存。过渡期（生产方迁移完成为止）直接设置 Pattern
@@ -794,26 +1238,26 @@ type RuleEntry struct {
 }
 
 // CurrentSchemaVersion 为规则档案当前的结构版本。
-// v5：目录条件行的多段模板与作用域附件（refScope）词汇落地（段界 `/`·`//`·
-// `/{N}`、目录行作用域附件）；规则级引用（refs/组合规则）退役——v4 档内 refs
-// 非空条目读入跳过+告警，「位于第 N 级」词条（dirLevel）随多段模板落地废弃，
-// 携带该词条的条目按未知词条先例载入即拒。v4 档案读入保留（升级用户自身存量
-// 的读入迁移）：读入照常、保存归一 v5；v1..v3 旧档停用：结构版本双读集外的
-// 档案整体拒载（零迁移——旧机器规则对用户无保留价值，重置后由新一代生产
-// 方重新生成）。
-const CurrentSchemaVersion = 5
+// v6：规则档案切换到结构模型（多文件结构性匹配独立成层方案·阶段3）——work /
+// workset 类别以结构声明（structure）为成员与产出唯一落档位；旧聚合模型退役
+// （决策7）：聚合类别与旧产出字段（identity / aggregate / metadataFile /
+// workSetAggregation）的条目读入跳过+原因（aggRulesRetiredReason）、保存拒绝，
+// 出厂预置按新形态重发。决策25（补充批第三批）不升版本：说明规则为第四类别、
+// notes 键迁入该类别，旧 v6 条目（作品规则带 notes）属被拒形态——载入按校验
+// 拒绝跳过+原因，走决策7 既有 skip 链，用户删除后「恢复预置」得新形态预置。
+// v5：目录条件行的多段模板与作用域附件（refScope）词汇（读入保留——升级用户
+// 自身存量档案的读入迁移：读入照常、保存归一 v6；其内携带退役键的条目按
+// 决策7 跳过，refs 旧词汇防御探测沿用）。
+// v4 及更早停用：结构版本双读集（v5/v6）外的档案整体拒载（零迁移——旧机器
+// 规则对用户无保留价值，重置后由新一代生产方重新生成）。
+const CurrentSchemaVersion = 6
 
 // RuleProfile 为规则档案：一批规则的容器。
 type RuleProfile struct {
-	// SchemaVersion 为档案结构版本，载入时校验（v4/v5 双读，其余整体拒载）。
+	// SchemaVersion 为档案结构版本，载入时校验（v5/v6 双读，其余整体拒载）。
 	SchemaVersion int `json:"schemaVersion"`
 	// Rules 为档案内的规则列表。
 	Rules []RuleEntry `json:"rules"`
-	// ConnectorLiteralNoticed 为行间「且」点名提醒的档案级已办记录（缺省视为
-	// 未提醒）：未带记录的档案载入时逐条检查已载入规则，行间写「且」且会实际
-	// 参与聚合类成员判定者各出一条点名告警，检查后置真、随下次保存落盘——带
-	// 记录的档案载入不再点名。
-	ConnectorLiteralNoticed bool `json:"connectorLiteralNoticed,omitempty"`
 	// preservedSkipRaw 为载入跳过条目的原文字节（逐条 json.RawMessage）——写档
 	// 保真通道（写档往返不物理丢弃跳过条目）：跳过条目不回填 Rules（不复活、
 	// 不参与求值），凭此字段随档案内存对象存续，SaveProfile 时原样回写档案，
@@ -871,30 +1315,35 @@ type patternJSON struct {
 
 // ruleEntryJSON 为 RuleEntry 的序列化中间结构：v4 起条目以 conditions（条件行
 // 列表）为唯一语法（pattern 缺席）；pattern（模式树多态中间表示）为 v3 及
-// 更早条目的旧形态，档案版本翻转为仅认 v4+ 后载入侧即拒绝。
+// 更早条目的旧形态，档案版本翻转为仅认 v4+ 后载入侧即拒绝。work / workset
+// 条目以 structure 为成员与产出唯一落档位（v6 起）。
 type ruleEntryJSON struct {
-	ID           string                  `json:"id"`
-	Description  string                  `json:"description"`
-	Source       RuleSource              `json:"source"`
-	Enabled      bool                    `json:"enabled"`
-	Category     RuleCategory            `json:"category,omitempty"`
-	Identity     []IdentityPart          `json:"identity,omitempty"`
-	Aggregate    *AggregateProduction    `json:"aggregate,omitempty"`
-	MetadataFile *MetadataFileProduction `json:"metadataFile,omitempty"`
-	// WorkSetAggregation 为「作品集聚合」产出条目列表的落档位（与既有三产出
-	// 并列、并用零互斥）。档案只落条目数组；旧形态（单条对象）不做兼容。
-	WorkSetAggregation *workSetAggregationField `json:"workSetAggregation,omitempty"`
-	Conditions         []CondxRow               `json:"conditions,omitempty"`
-	Pattern            *patternJSON             `json:"pattern,omitempty"`
-	Extractions        []ExtractionAction       `json:"extractions"`
-	Synthesis          SynthesisPolicy          `json:"synthesis"`
+	ID          string       `json:"id"`
+	Description string       `json:"description"`
+	Source      RuleSource   `json:"source"`
+	Enabled     bool         `json:"enabled"`
+	Category    RuleCategory `json:"category,omitempty"`
+	// Structure 为结构声明的落档位（work / workset 类别专属；键序紧跟类别，
+	// 与条目的新形态读序一致）。其余类别不得携带（构造校验拒绝）。
+	Structure   *RuleStructure     `json:"structure,omitempty"`
+	Conditions  []CondxRow         `json:"conditions,omitempty"`
+	Pattern     *patternJSON       `json:"pattern,omitempty"`
+	Extractions []ExtractionAction `json:"extractions"`
+	Synthesis   SynthesisPolicy    `json:"synthesis"`
+	// —— 退役字段捕获位（决策7）——旧档条目携带的聚合模型键原文（只读探针
+	// ——键在场即算携带，null/空值同算：现行写入方 omitempty 不产出这些键）。
+	// 读到即整条拒收（aggRulesRetiredReason）：载入跳过+原因、保存拦截，交给
+	// 用户重写；保存方向恒缺席（构造合法条目不写这些键）。
+	LegacyIdentity           json.RawMessage `json:"identity,omitempty"`
+	LegacyAggregate          json.RawMessage `json:"aggregate,omitempty"`
+	LegacyMetadataFile       json.RawMessage `json:"metadataFile,omitempty"`
+	LegacyWorkSetAggregation json.RawMessage `json:"workSetAggregation,omitempty"`
 }
 
 // ruleProfileJSON 为 RuleProfile 的序列化中间结构。
 type ruleProfileJSON struct {
-	SchemaVersion           int             `json:"schemaVersion"`
-	ConnectorLiteralNoticed bool            `json:"connectorLiteralNoticed,omitempty"`
-	Rules                   []ruleEntryJSON `json:"rules"`
+	SchemaVersion int             `json:"schemaVersion"`
+	Rules         []ruleEntryJSON `json:"rules"`
 }
 
 // patternToJSON 把模式树递归转为多态中间表示；nil 模式转为 nil。
@@ -1132,6 +1581,7 @@ func (a *ExtractionAction) UnmarshalJSON(data []byte) error {
 		RefRule     string            `json:"refRule"`
 		CaptureName string            `json:"captureName"`
 		Row         int               `json:"row,omitempty"`
+		Card        *StructureCardRef `json:"card,omitempty"`
 		Constant    string            `json:"constant"`
 		ScanScope   string            `json:"scanScope"`
 		RoleName    string            `json:"roleName"`
@@ -1153,6 +1603,7 @@ func (a *ExtractionAction) UnmarshalJSON(data []byte) error {
 		RefRule:     in.RefRule,
 		CaptureName: in.CaptureName,
 		Row:         in.Row,
+		Card:        in.Card,
 		Constant:    in.Constant,
 		ScanScope:   in.ScanScope,
 		RoleName:    in.RoleName,
@@ -1169,18 +1620,15 @@ func (a *ExtractionAction) UnmarshalJSON(data []byte) error {
 func ruleToJSON(rule RuleEntry) (*ruleEntryJSON, error) {
 	if rule.Conditions != nil {
 		return &ruleEntryJSON{
-			ID:                 rule.ID,
-			Description:        rule.Description,
-			Source:             rule.Source,
-			Enabled:            rule.Enabled,
-			Category:           rule.Category,
-			Identity:           rule.Identity,
-			Aggregate:          rule.Aggregate,
-			MetadataFile:       rule.MetadataFile,
-			WorkSetAggregation: workSetAggregationJSON(rule.WorkSetAggregation),
-			Conditions:         rule.Conditions,
-			Extractions:        rule.Extractions,
-			Synthesis:          rule.Synthesis,
+			ID:          rule.ID,
+			Description: rule.Description,
+			Source:      rule.Source,
+			Enabled:     rule.Enabled,
+			Category:    rule.Category,
+			Structure:   rule.Structure,
+			Conditions:  rule.Conditions,
+			Extractions: rule.Extractions,
+			Synthesis:   rule.Synthesis,
 		}, nil
 	}
 	pj, err := patternToJSON(rule.Pattern)
@@ -1188,105 +1636,102 @@ func ruleToJSON(rule RuleEntry) (*ruleEntryJSON, error) {
 		return nil, fmt.Errorf("规则 %q 的模式序列化失败: %w", rule.ID, err)
 	}
 	return &ruleEntryJSON{
-		ID:                 rule.ID,
-		Description:        rule.Description,
-		Source:             rule.Source,
-		Enabled:            rule.Enabled,
-		Category:           rule.Category,
-		Identity:           rule.Identity,
-		Aggregate:          rule.Aggregate,
-		MetadataFile:       rule.MetadataFile,
-		WorkSetAggregation: workSetAggregationJSON(rule.WorkSetAggregation),
-		Pattern:            pj,
-		Extractions:        rule.Extractions,
-		Synthesis:          rule.Synthesis,
+		ID:          rule.ID,
+		Description: rule.Description,
+		Source:      rule.Source,
+		Enabled:     rule.Enabled,
+		Category:    rule.Category,
+		Structure:   rule.Structure,
+		Pattern:     pj,
+		Extractions: rule.Extractions,
+		Synthesis:   rule.Synthesis,
 	}, nil
 }
 
 // ruleFromJSON 把规则中间结构构造回 RuleEntry（严格形态：规则编辑保存、命中
-// 预览与直接反序列化入口）：conditions 形态（v4）编译为模式树缓存并对提取动作
-// 做行引用存在性校验；pattern 形态（旧）走模式树载入。两形态皆缺或构造校验
-// 失败返回中文错误。头部先做声明准备（类别归一、旧档归一、产出声明校验，见
-// prepareRuleEntryJSON）。所在目录分组绑定的载入期补行号与「集名来源不在产生
-// 行」的条目级跳过只在载入形态（ruleFromJSONOnLoad）发生——本入口对这两种
-// 形态按校验错误拒绝。
+// 预览、直接反序列化与档案载入的唯一构造入口）：conditions 形态（v4）编译为
+// 模式树缓存并对提取动作做行引用存在性校验；pattern 形态（旧）走模式树载入；
+// work / workset 结构条目走结构校验。两形态皆缺或构造校验失败返回中文错误。
+// 声明准备（退役模型拒收、类别校验、结构校验）见 prepareRuleEntryJSON——旧
+// 聚合模型的载入期归一已随其退役删除（决策7：带退役键的条目载入跳过+原因，
+// 不再归一收编）。
 func ruleFromJSON(rj *ruleEntryJSON) (*RuleEntry, error) {
-	if _, err := prepareRuleEntryJSON(rj, false); err != nil {
+	if err := prepareRuleEntryJSON(rj); err != nil {
 		return nil, err
 	}
 	return compileRuleEntry(rj)
 }
 
-// ruleFromJSONOnLoad 把规则中间结构构造回 RuleEntry（载入形态：档案载入的
-// 逐条构造）：声明准备期执行只发生在载入期的归一，归一中补行号的分组绑定与
-// 被跳过的产出/条目以告警返回（notes）。构造失败时 notes 无意义（该规则整体
-// 跳过，由调用方按跳过告警呈现）。
-func ruleFromJSONOnLoad(rj *ruleEntryJSON) (*RuleEntry, []error, error) {
-	notes, err := prepareRuleEntryJSON(rj, true)
-	if err != nil {
-		return nil, nil, err
+// prepareRuleEntryJSON 规则构造的声明准备：退役模型拒收（聚合类别或旧产出键
+// 任一在场即整条拒绝——aggRulesRetiredReason，决策7）、类别校验（空串归一
+// metadata）、结构条目（work / workset）的结构校验与规则级条件行/模式禁带、
+// 其余类别不得携带结构。通过后 rj 即合法的规则中间结构，交 compileRuleEntry
+// 编译。
+func prepareRuleEntryJSON(rj *ruleEntryJSON) error {
+	// 决策7 退役模型拒收（先于类别合法性——聚合类别命中专属原因文案）：
+	// 条目携带聚合类别或任一旧产出键（identity / aggregate / metadataFile /
+	// workSetAggregation）即不再可表达，载入跳过+原因、保存拦截。
+	if rj.Category == RuleCategoryAggregate || retiredLegacyFieldsCarried(rj) {
+		return errors.New(aggRulesRetiredReason)
 	}
-	rule, err := compileRuleEntry(rj)
-	if err != nil {
-		return nil, nil, err
+	if rj.Category != "" && rj.Category != RuleCategoryMetadata &&
+		rj.Category != RuleCategoryWork && rj.Category != RuleCategoryWorkset && rj.Category != RuleCategoryNote {
+		return fmt.Errorf("规则 %q 的类别非法: %q（metadata / work / workset / note）", rj.ID, string(rj.Category))
 	}
-	return rule, notes, nil
-}
-
-// prepareRuleEntryJSON 规则构造的声明准备：类别校验（两级类别归一：空串即
-// metadata）、旧档归一（聚合产出内的绑定键与元数据文件旧配对键上缴到现行
-// 落档位）、聚合声明/元数据文件/作品集聚合三种产出的载入校验。loading 为真
-// 即载入形态：在旧档归一之后、产出校验之前执行只在载入期发生的归一——所在
-// 目录分组绑定未指定产生行的补行号或跳过（normalizeLegacyDirectoryGroupings）、
-// 集名来源不在所绑分组产生行的作品集聚合条目跳过
-// （dropWorkSetEntriesWithUnreachableSetName）——并返回其告警；loading 为假
-// （严格形态）不执行这两种归一，同形态由产出校验拒绝。通过后 rj 即合法的
-// 规则中间结构，交 compileRuleEntry 编译。
-func prepareRuleEntryJSON(rj *ruleEntryJSON, loading bool) ([]error, error) {
-	// 类别归一不物化：空串即 metadata（缺省类别），序列化侧 omitempty 省略
-	// ——旧档与既有条目零迁移、往返字节等价不变。
-	if rj.Category != "" && rj.Category != RuleCategoryMetadata && rj.Category != RuleCategoryAggregate {
-		return nil, fmt.Errorf("规则 %q 的类别非法: %q（metadata / aggregate）", rj.ID, string(rj.Category))
-	}
-	if rj.Category != RuleCategoryAggregate && (len(rj.Identity) > 0 || rj.Aggregate != nil) {
-		return nil, fmt.Errorf("规则 %q 为元数据规则，不得携带聚合声明（identity / aggregate）", rj.ID)
-	}
-	// 旧档归一：聚合产出内携带绑定键（aggregate.contentBindings）的条目把
-	// 绑定上缴到规则级「元数据文件」产出落档位——载入即归一、零拒绝零迁移。
-	if err := normalizeLegacyAggregateBindings(rj); err != nil {
-		return nil, err
-	}
-	if rj.Category == RuleCategoryAggregate {
-		if err := validateAggregateEntry(rj); err != nil {
-			return nil, err
+	// 结构规则（work / workset / note）：成员与产出走结构声明——规则级条件行/
+	// 模式不得携带（成员行写在结构声明的轨/说明项/成员内）；结构形态与内容校
+	// 验见 validateRuleStructure。说明规则的收口（决策25⑤）：带提取动作或合成
+	// 策略即拒——说明规则页没有「产出」区与「合成策略」区，说明文件只把正文
+	// 整段送进内容去向，不从文件名提取、也没有多来源需要合成。
+	if rj.Category == RuleCategoryWork || rj.Category == RuleCategoryWorkset || rj.Category == RuleCategoryNote {
+		if rj.Conditions != nil || rj.Pattern != nil {
+			return fmt.Errorf("规则 %q 为%s，不得携带规则级条件行或模式（成员行写在结构声明的轨/说明项/成员内）", rj.ID, ruleCategoryLabel(rj.Category))
 		}
+		if rj.Category == RuleCategoryNote {
+			if len(rj.Extractions) > 0 {
+				return fmt.Errorf("规则 %q 为说明规则，不得携带提取动作（extractions）：说明规则页没有「产出」区——说明文件不从文件名提取元数据，只把正文整段送进内容去向（决策25 收窄；要提取，写在作品规则或元数据规则的产出区）", rj.ID)
+			}
+			if len(rj.Synthesis.DimPolicies) > 0 || len(rj.Synthesis.Roles) > 0 {
+				return fmt.Errorf("规则 %q 为说明规则，不得携带合成策略（synthesis）：正文整段进一个维度，没有多来源需要合成（决策25 收窄）", rj.ID)
+			}
+		}
+		return validateRuleStructure(rj)
 	}
-	// 旧档归一：元数据文件产出的旧配对键（metadataFile.pairing）上缴到分组
-	// 绑定落档位（metadataFile.grouping）——载入即归一、零拒绝零迁移；并用
-	// 缺省绑定不在此物化（求值期按聚合成作品所绑分组取用）。
-	if err := normalizeLegacyPairingKey(rj); err != nil {
-		return nil, err
+	if rj.Structure != nil {
+		return fmt.Errorf("规则 %q 为%s，不得携带结构声明（structure）", rj.ID, ruleCategoryLabel(rj.Category))
 	}
-	var notes []error
-	if loading {
-		notes = normalizeLegacyDirectoryGroupings(rj)
-	}
-	if err := validateMetadataFileProduction(rj); err != nil {
-		return nil, err
-	}
-	if loading {
-		notes = append(notes, dropWorkSetEntriesWithUnreachableSetName(rj)...)
-	}
-	if err := validateWorkSetAggregationProduction(rj); err != nil {
-		return nil, err
-	}
-	return notes, nil
+	return nil
 }
 
 // compileRuleEntry 把通过声明准备的规则中间结构编译为 RuleEntry：conditions
 // 形态（v4）编译为模式树缓存并对提取动作做行引用存在性校验；pattern 形态
-// （旧）走模式树载入。两形态皆缺或编译校验失败返回中文错误。
+// （旧）走模式树载入；结构形态（work / workset / note）对提取动作做按卡引用
+// 校验（validateStructureExtractions——决策22·第九版：行号展平口径作废替换；
+// 说明规则恒无提取动作，决策25 收窄在 prepare 已拒）。
+// 各形态编译校验失败返回中文错误。
 func compileRuleEntry(rj *ruleEntryJSON) (*RuleEntry, error) {
+	// 结构规则（work / workset / note）不携带规则级条件行/模式树（prepare 已拒）：
+	// 成员行落在结构声明内，Conditions/Pattern 双空。提取动作经按卡引用校验
+	//（阶段12 缺陷修复的保存死路根因面在第九版由卡引用口径重做——被引用的卡
+	// 存在且占位词在该卡匹配模式里声明过；来源只支持占位词、无 when、row 退
+	// 役、集名维度拒；说明文件卡随决策25 退役），经本构造管线保存/载入/预览
+	// 三面同拒。
+	if rj.Category == RuleCategoryWork || rj.Category == RuleCategoryWorkset || rj.Category == RuleCategoryNote {
+		entry := &RuleEntry{
+			ID:          rj.ID,
+			Description: rj.Description,
+			Source:      rj.Source,
+			Enabled:     rj.Enabled,
+			Category:    rj.Category,
+			Structure:   rj.Structure,
+			Extractions: rj.Extractions,
+			Synthesis:   rj.Synthesis,
+		}
+		if err := validateCaptureExtractionDeclared(entry); err != nil {
+			return nil, err
+		}
+		return entry, nil
+	}
 	// 组合规则（refs 非空）的空条件表落档形态已随 refs 退役消亡：空条件表
 	// 一律拒绝（无条件行的普通规则=恒命中，违背 v4 语义）。
 	if rj.Conditions != nil {
@@ -1296,20 +1741,16 @@ func compileRuleEntry(rj *ruleEntryJSON) (*RuleEntry, error) {
 		if len(rj.Conditions) == 0 {
 			return nil, fmt.Errorf("规则 %q 的条件行非法: 条件行列表不能为空", rj.ID)
 		}
-		// 元数据类别行式底盘的模板尾内联扩展名守卫（决策8 甲案·与聚合轨行
-		// 守卫同口径同风格）：文件名行模板对去扩展名的文件名求值，尾字面
-		// 白名单扩展名恒不命中——此前元数据类别无此守卫（静默死行），补齐
-		// 拒收+指路；聚合类别行由 validateAggregateEntry 先行拦截（文案含
-		// 「文件轨行」措辞），此处不重复覆盖、聚合路径零变化。
-		if rj.Category != RuleCategoryAggregate {
-			for i := range rj.Conditions {
-				row := &rj.Conditions[i]
-				if row.Condition == nil || row.Condition.Target != CondxTargetFile || row.Condition.Format.Mode == CondxFormatContains {
-					continue
-				}
-				if ext, hit := condxTplTailKnownExt(row.Condition.Format.Tpl); hit {
-					return nil, fmt.Errorf("规则 %q 第 %d 行的文件名行模板尾部误写扩展名 %s：模板只匹配去扩展名的文件名，该形态恒不命中，请删除模板尾部的 %s，改用「扩展名是」附加条件承载扩展名", rj.ID, i+1, ext, ext)
-				}
+		// 元数据类别行式底盘的模板尾内联扩展名守卫（决策8 甲案）：文件名行
+		// 模板对去扩展名的文件名求值，尾字面白名单扩展名恒不命中——静默
+		// 死行，拒收+指路改走「扩展名是」附加条件。
+		for i := range rj.Conditions {
+			row := &rj.Conditions[i]
+			if row.Condition == nil || row.Condition.Target != CondxTargetFile || row.Condition.Format.Mode == CondxFormatContains {
+				continue
+			}
+			if ext, hit := condxTplTailKnownExt(row.Condition.Format.Tpl); hit {
+				return nil, fmt.Errorf("规则 %q 第 %d 行的文件名行模板尾部误写扩展名 %s：模板只匹配去扩展名的文件名，该形态恒不命中，请删除模板尾部的 %s，改用「扩展名是」附加条件承载扩展名", rj.ID, i+1, ext, ext)
 			}
 		}
 		pat, err := CompileRuleConditions(rj.Conditions)
@@ -1325,19 +1766,16 @@ func compileRuleEntry(rj *ruleEntryJSON) (*RuleEntry, error) {
 			return nil, err
 		}
 		return &RuleEntry{
-			ID:                 rj.ID,
-			Description:        rj.Description,
-			Source:             rj.Source,
-			Enabled:            rj.Enabled,
-			Category:           rj.Category,
-			Identity:           rj.Identity,
-			Aggregate:          rj.Aggregate,
-			MetadataFile:       rj.MetadataFile,
-			WorkSetAggregation: workSetAggregationEntries(rj.WorkSetAggregation),
-			Conditions:         rj.Conditions,
-			Pattern:            pat,
-			Extractions:        rj.Extractions,
-			Synthesis:          rj.Synthesis,
+			ID:          rj.ID,
+			Description: rj.Description,
+			Source:      rj.Source,
+			Enabled:     rj.Enabled,
+			Category:    rj.Category,
+			Structure:   rj.Structure,
+			Conditions:  rj.Conditions,
+			Pattern:     pat,
+			Extractions: rj.Extractions,
+			Synthesis:   rj.Synthesis,
 		}, nil
 	}
 	if rj.Pattern == nil {
@@ -1351,18 +1789,15 @@ func compileRuleEntry(rj *ruleEntryJSON) (*RuleEntry, error) {
 		return nil, err
 	}
 	return &RuleEntry{
-		ID:                 rj.ID,
-		Description:        rj.Description,
-		Source:             rj.Source,
-		Enabled:            rj.Enabled,
-		Category:           rj.Category,
-		Identity:           rj.Identity,
-		Aggregate:          rj.Aggregate,
-		MetadataFile:       rj.MetadataFile,
-		WorkSetAggregation: workSetAggregationEntries(rj.WorkSetAggregation),
-		Pattern:            pat,
-		Extractions:        rj.Extractions,
-		Synthesis:          rj.Synthesis,
+		ID:          rj.ID,
+		Description: rj.Description,
+		Source:      rj.Source,
+		Enabled:     rj.Enabled,
+		Category:    rj.Category,
+		Structure:   rj.Structure,
+		Pattern:     pat,
+		Extractions: rj.Extractions,
+		Synthesis:   rj.Synthesis,
 	}, nil
 }
 
@@ -1403,586 +1838,11 @@ func condxTplTailKnownExt(tpl string) (string, bool) {
 	return ext, knownFileExtsForTplTail[ext]
 }
 
-// validateAggregateEntry 聚合规则条目的载入校验：三要件齐备（条件行+分组依据
-// +分轨入口；分组依据=作品标识声明（identity）或目录分组绑定
-// （aggregate.grouping）二选一，同时在场即拒）、条件行布尔自由（括号子组/行级
-// 非放开——决策10：成员判定
-// 消费规则完整求值的命中集，行级命中照常按行）、提取动作可携带（决策10 解除
-// 互斥——提取声明挂各命中文件，行引用校验照常走 validateExtractions；内容
-// 绑定为规则级「元数据文件」产出、不占提取动作——除外条款见
-// validateMetadataFileProduction）、聚合条件行禁作用域附件（聚合段不跑门段
-// 通道）与跨行相等值校验（行级命中独立求值，相等门引用他行绑定恒不可
-// 得）、标识与分轨的行号及捕获名引用存在（行号=先序展平，组行占组内首行
-// 号）、目录分组绑定的形态与引用合法（转交 validateGroupingBindingShape：
-// 产生行须为本规则的目录条件行）、处置维度按行级指派口径归一
-// （空串/track 归一 track；metadata 为被行级指派取代的拼写，载入即拒并指
-// 路）、文件条件行模板尾字面误写扩展名拒收（模板对去扩展名的文件名求值，
-// 该形态恒不命中——见 knownFileExtsForTplTail）。
-func validateAggregateEntry(rj *ruleEntryJSON) error {
-	if rj.Aggregate == nil {
-		return fmt.Errorf("聚合规则 %q 缺少分轨入口（aggregate）", rj.ID)
-	}
-	// 分组依据二选一：目录分组绑定与作品标识声明同时在场时无法判定唯一的
-	// 分组依据，载入拒绝；两者皆缺时聚合无键可依。
-	if rj.Aggregate.Grouping != nil && len(rj.Identity) > 0 {
-		return fmt.Errorf("聚合规则 %q 同时携带作品标识声明（identity）与目录分组绑定（aggregate.grouping）：两种分组绑定只能选一种", rj.ID)
-	}
-	if rj.Aggregate.Grouping == nil && len(rj.Identity) == 0 {
-		return fmt.Errorf("聚合规则 %q 缺少分组依据（作品标识声明 identity 或目录分组绑定 aggregate.grouping，须选其一）", rj.ID)
-	}
-	switch rj.Aggregate.CompanionUse {
-	case "", CompanionUseTrack:
-		rj.Aggregate.CompanionUse = CompanionUseTrack
-	case CompanionUseMetadata:
-		return fmt.Errorf("聚合规则 %q 的处置维度 metadata（纯元数据承载）由行级指派合成表达（分轨入口+内容绑定勾选），规则级该值不再使用", rj.ID)
-	default:
-		return fmt.Errorf("聚合规则 %q 的处置维度非法: %q（可用值 track）", rj.ID, rj.Aggregate.CompanionUse)
-	}
-	if rj.Conditions == nil || rj.Pattern != nil {
-		return fmt.Errorf("聚合规则 %q 须为条件行形态（conditions）", rj.ID)
-	}
-	if len(rj.Conditions) == 0 {
-		return fmt.Errorf("聚合规则 %q 的条件行非法: 条件行列表不能为空", rj.ID)
-	}
-	// 条件行布尔自由（决策10）：括号子组/行级非放开，行号=先序展平（叶子行
-	// 逐行编号，组行占组内首行号）。仍禁两类构造：作用域附件（聚合段不跑
-	// 门段通道，附件无处求值——载入即拒，不留静默死形态）与跨行相等值校验
-	// （行级命中独立求值，相等门引用他行绑定恒不可得）。
-	leaves := condxLeafRowsOf(rj.Conditions)
-	total := len(leaves)
-	for _, leaf := range leaves {
-		for _, a := range leaf.row.Condition.Attach {
-			if a.Kind == CondxAttachRefScope {
-				return fmt.Errorf("聚合规则 %q 第 %d 行携带作用域附件（refScope）：聚合段不跑门段通道，附件无处求值", rj.ID, leaf.no)
-			}
-		}
-		for _, b := range leaf.row.Condition.Badges {
-			if b.Kind == CondxBadgeEqual {
-				return fmt.Errorf("聚合规则 %q 第 %d 行携带相等值校验：条件行独立求值，不支持跨行相等", rj.ID, leaf.no)
-			}
-		}
-		// 文件条件行模板尾字面误写扩展名（仅 file 目标行；dir/seq 目标名不去
-		// 扩展名，模板带点尾合法）：载入即拒并指路 fileExt 终结谓词。
-		if leaf.row.Condition.Target == CondxTargetFile && leaf.row.Condition.Format.Mode != CondxFormatContains {
-			if ext, hit := condxTplTailKnownExt(leaf.row.Condition.Format.Tpl); hit {
-				return fmt.Errorf("聚合规则 %q 第 %d 行的文件条件行模板尾部误写扩展名 %s：模板只匹配去扩展名的文件名，该形态恒不命中，请删除模板尾部的 %s，改用「扩展名是」附加条件承载扩展名", rj.ID, leaf.no, ext, ext)
-			}
-		}
-	}
-	rowCaptures := make([]map[string]bool, total)
-	for i, leaf := range leaves {
-		caps, _, err := condxCapturesOf(leaf.row.Condition)
-		if err != nil {
-			return fmt.Errorf("聚合规则 %q 第 %d 行: %w", rj.ID, leaf.no, err)
-		}
-		set := make(map[string]bool, len(caps))
-		for _, c := range caps {
-			set[c] = true
-		}
-		rowCaptures[i] = set
-	}
-	// 目录分组绑定（aggregate.grouping 在场、标识声明缺席的形态）：形态与引用
-	// 校验与另两种产出的分组绑定同一口径——所在目录分组的产生行须为本规则的
-	// 目录条件行。轨行分配（Tracks）独立按行号校验，不随分组绑定形态变化。
-	if rj.Aggregate.Grouping != nil {
-		if err := validateGroupingBindingShape(rj.ID, rj.Aggregate.Grouping, rj.Conditions); err != nil {
-			return fmt.Errorf("聚合规则 %q 的分组绑定（aggregate.grouping）: %w", rj.ID, err)
-		}
-	}
-	for i := range rj.Identity {
-		part := &rj.Identity[i]
-		if part.Row < 1 || part.Row > total {
-			return fmt.Errorf("聚合规则 %q 的标识声明第 %d 部分行号 %d 越界（共 %d 行）", rj.ID, i+1, part.Row, total)
-		}
-		if part.Capture == "" {
-			return fmt.Errorf("聚合规则 %q 的标识声明第 %d 部分缺少捕获名", rj.ID, i+1)
-		}
-		if part.Capture == identityGroupKeyCapture {
-			if leaves[part.Row-1].row.Condition.Target != CondxTargetSeq {
-				return fmt.Errorf("聚合规则 %q 的标识声明第 %d 部分：序列群键（%s）只能选自序列目标行", rj.ID, i+1, identityGroupKeyCapture)
-			}
-			continue
-		}
-		declared := false
-		for _, set := range rowCaptures {
-			if set[part.Capture] {
-				declared = true
-				break
-			}
-		}
-		if !declared {
-			return fmt.Errorf("聚合规则 %q 的标识声明第 %d 部分引用的捕获名 %q 未在任何条件行声明", rj.ID, i+1, part.Capture)
-		}
-	}
-	for i := range rj.Aggregate.Tracks {
-		ta := &rj.Aggregate.Tracks[i]
-		if ta.Row < 1 || ta.Row > total {
-			return fmt.Errorf("聚合规则 %q 的分轨入口第 %d 项行号 %d 越界（共 %d 行）", rj.ID, i+1, ta.Row, total)
-		}
-		if ta.Role == "" {
-			return fmt.Errorf("聚合规则 %q 的分轨入口第 %d 项缺少角色", rj.ID, i+1)
-		}
-	}
-	return nil
-}
-
-// knownBindingDimensions 为内容绑定可声明的含义维度合法取值集（五个维度
-// 枚举全值——内容整段可声明到任一维度；与 when 谓词的维度口径互不相干）。
+// knownBindingDimensions 为说明项内容去向可声明的含义维度合法取值集（五个维度
+// 枚举全值——说明内容整段可声明到任一维度；与 when 谓词的维度口径互不相干）。
 var knownBindingDimensions = map[MetadataDimension]bool{
 	DimAuthor: true, DimTag: true, DimTitle: true, DimCollection: true,
 	DimDescription: true,
-}
-
-// normalizeLegacyAggregateBindings 旧档归一：聚合产出携带的旧绑定键
-// （aggregate.contentBindings，由 AggregateProduction.UnmarshalJSON 读入暂存
-// 位）上缴到规则级「元数据文件」产出落档位——载入即归一、零迁移零拒绝
-// （归一后绑定照常供给两相提取与成员判定，分组由聚合标识驱动，行为与升级
-// 前一致；保存按新落档位落档）。新旧两个落档位同时携带绑定为双写形态
-// （无法判定唯一意图），载入拒绝。
-func normalizeLegacyAggregateBindings(rj *ruleEntryJSON) error {
-	if rj.Aggregate == nil || len(rj.Aggregate.legacyContentBindings) == 0 {
-		return nil
-	}
-	legacy := rj.Aggregate.legacyContentBindings
-	rj.Aggregate.legacyContentBindings = nil
-	if rj.MetadataFile != nil && len(rj.MetadataFile.ContentBindings) > 0 {
-		return fmt.Errorf("规则 %q 同时携带 aggregate.contentBindings 与 metadataFile.contentBindings（双写形态）：内容绑定只落规则级「元数据文件」产出", rj.ID)
-	}
-	if rj.MetadataFile == nil {
-		rj.MetadataFile = &MetadataFileProduction{}
-	}
-	rj.MetadataFile.ContentBindings = legacy
-	return nil
-}
-
-// normalizeLegacyPairingKey 旧档归一：元数据文件产出携带旧档配对键
-// （metadataFile.pairing，由 UnmarshalJSON 读入暂存位）上缴到分组绑定落档位
-// （metadataFile.grouping）——载入即归一、零迁移零拒绝（两形态 JSON 同构：
-// mode=identity|directory、identity=键部分，归一只是键位迁移，归一后分组
-// 求值照常）。新旧两个落档位同时携带（双写形态——无法判定唯一意图）载入
-// 拒绝；保存只写新键位（归一形态随档）。并用缺省（分组绑定缺省而聚合产出
-// 在场）不在此物化——求值期按聚合成作品所绑分组取用（便利缺省不落档）。
-func normalizeLegacyPairingKey(rj *ruleEntryJSON) error {
-	if rj.MetadataFile == nil || rj.MetadataFile.legacyPairing == nil {
-		return nil
-	}
-	legacy := rj.MetadataFile.legacyPairing
-	rj.MetadataFile.legacyPairing = nil
-	if rj.MetadataFile.Grouping != nil {
-		return fmt.Errorf("规则 %q 同时携带 metadataFile.pairing 与 metadataFile.grouping（双写形态）：分组绑定只落 metadataFile.grouping", rj.ID)
-	}
-	rj.MetadataFile.Grouping = legacy
-	return nil
-}
-
-// isRowLessDirectoryBinding 报告分组绑定是否为未指定产生行的所在目录分组（只写
-// mode=directory、没有 row、不带键部分的存量落档形态）；其余形态（已指定行号、
-// 标识分组、所在目录分组却携带键部分的非法形态）均为 false。
-func isRowLessDirectoryBinding(binding *GroupingBinding) bool {
-	return binding != nil && binding.Mode == GroupingModeDirectory && binding.Row < 1 && len(binding.Identity) == 0
-}
-
-// legacyPresetDisposalHint 返回预置种子条目的旧形态处置指引：因所在目录分组
-// 无目录行可依而被跳过「元数据文件」产出的条目若是预置种子（按稳定 ID 识别
-// ——「恢复预置」按同一 ID 判缺席补回，恢复只补缺席不覆写在场条目），点名
-// 「删除后恢复」即得新形态；非预置条目返回空串——用户自建条目没有出厂形态
-// 可恢复，处置仍是补目录行或改用配对分组。
-func legacyPresetDisposalHint(ruleID string) string {
-	switch ruleID {
-	case presetAggVideoSubtitleID, presetAggImageCompanionTextID:
-		return "——该预置规则是旧形态，已停用：删除它后点「恢复预置」即得新形态"
-	}
-	return ""
-}
-
-// normalizeLegacyDirectoryGroupings 载入期归一：未指定产生行的所在目录分组绑定
-// 补为该规则首个目录条件行的行号；规则没有目录条件行时该绑定无键集可产，跳过
-// 其所附产出并告警。处置两处落档位——「元数据文件」产出的分组绑定（无目录行
-// 即整项产出跳过）与「作品集聚合」条目的分组绑定（无目录行即跳过该条目，全部
-// 条目被跳过即无该产出）。补行与跳过都逐条返回点名规则与产出的告警：补行告警
-// 提示核对首个目录行是否还会命中（该分组的键集只由这一行命中文件的所在目录
-// 构成），规则有多条目录行时点名只继承第 1 行、其余目录行不入该分组；被跳过
-// 的「元数据文件」产出若属于预置种子条目，告警追加出厂形态的处置指引（见
-// legacyPresetDisposalHint）。
-// 「聚合成作品」的分组绑定（aggregate.grouping）只以指定产生行的形态落档，缺行
-// 由聚合条目校验拒绝，不经本归一。
-func normalizeLegacyDirectoryGroupings(rj *ruleEntryJSON) []error {
-	var dirRows []int
-	for _, leaf := range condxLeafRowsOf(rj.Conditions) {
-		if leaf.row.Condition.Target == CondxTargetDir {
-			dirRows = append(dirRows, leaf.no)
-		}
-	}
-	if rj.MetadataFile == nil && rj.WorkSetAggregation == nil {
-		return nil
-	}
-	label := fmt.Sprintf("规则 %q", rj.ID)
-	if rj.Description != "" {
-		label += fmt.Sprintf("（%s）", rj.Description)
-	}
-	var narrowing string
-	if len(dirRows) > 1 {
-		others := make([]string, 0, len(dirRows)-1)
-		for _, no := range dirRows[1:] {
-			others = append(others, fmt.Sprintf("第 %d 行", no))
-		}
-		narrowing = fmt.Sprintf("（本规则共 %d 条目录行，该分组只继承第 1 行：%s的目录不入该分组）", len(dirRows), strings.Join(others, "、"))
-	}
-	noDirRow := "绑定了目录分组，但本规则没有目录条件行（目录分组的键集由目录行产出）——请补一条目录行，或改用配对分组"
-	var warns []error
-	if mf := rj.MetadataFile; mf != nil && isRowLessDirectoryBinding(mf.Grouping) {
-		if len(dirRows) == 0 {
-			rj.MetadataFile = nil
-			warns = append(warns, fmt.Errorf("%s的「元数据文件」产出%s，已跳过该产出%s", label, noDirRow, legacyPresetDisposalHint(rj.ID)))
-		} else {
-			mf.Grouping.Row = dirRows[0]
-			warns = append(warns, fmt.Errorf("%s的「元数据文件」产出的目录分组未指定产生行，已按首个目录行补为第 %d 行——请检查该目录行是否还会命中%s", label, dirRows[0], narrowing))
-		}
-	}
-	if ws := rj.WorkSetAggregation; ws != nil {
-		kept := make([]WorkSetAggregationProduction, 0, len(ws.Entries))
-		for i := range ws.Entries {
-			entry := &ws.Entries[i]
-			if !isRowLessDirectoryBinding(entry.Grouping) {
-				kept = append(kept, *entry)
-				continue
-			}
-			subject := fmt.Sprintf("%s的作品集聚合第 %d 条", label, i+1)
-			if len(dirRows) == 0 {
-				warns = append(warns, fmt.Errorf("%s%s，已跳过该条目", subject, noDirRow))
-				continue
-			}
-			entry.Grouping.Row = dirRows[0]
-			kept = append(kept, *entry)
-			warns = append(warns, fmt.Errorf("%s的目录分组未指定产生行，已按首个目录行补为第 %d 行——请检查该目录行是否还会命中%s", subject, dirRows[0], narrowing))
-		}
-		if len(kept) == 0 {
-			rj.WorkSetAggregation = nil
-		} else {
-			ws.Entries = kept
-		}
-	}
-	return warns
-}
-
-// validateMetadataFileProduction 「元数据文件」产出（规则级落档位）的载入
-// 校验：绑定行号在本规则条件行范围内、维度为合法维度枚举、同一行同一维度
-// 唯一（一行内容整段可同时映射多个维度=同行多条目，同一维度重复勾选无效果
-// 即拒绝）。分组绑定按形态校验：标识分组=键部分（行·捕获名）的行号与捕获
-// 名引用存在（序列群键保留名只选自序列目标行，与聚合标识声明同口径）；
-// 所在目录分组=不携带键部分（目录即分组键）；映射单用（本规则无聚合产出）
-// 时分组绑定必填——否则说明内容无分组可依即无落点；并用（有聚合产出）时
-// 可缺省（求值期缺省绑聚合成作品所绑分组，档案不物化）。提取动作面：聚合
-// 并存已放开（提取声明挂各命中文件，行引用校验照常走 validateExtractions）；
-// 内容来源取值拒绝照旧（内容通路唯一面=「元数据文件」产出的内容绑定）。
-func validateMetadataFileProduction(rj *ruleEntryJSON) error {
-	mf := rj.MetadataFile
-	if mf == nil {
-		return nil
-	}
-	total := countCondxRows(rj.Conditions)
-	if len(mf.ContentBindings) == 0 {
-		return fmt.Errorf("规则 %q 的元数据文件产出缺少内容绑定（行→维度指派）", rj.ID)
-	}
-	seenRowDims := make(map[ContentBinding]bool, len(mf.ContentBindings))
-	for i := range mf.ContentBindings {
-		b := &mf.ContentBindings[i]
-		if b.Row < 1 || b.Row > total {
-			return fmt.Errorf("规则 %q 的内容绑定第 %d 项行号 %d 越界（共 %d 行）", rj.ID, i+1, b.Row, total)
-		}
-		if seenRowDims[*b] {
-			return fmt.Errorf("规则 %q 的内容绑定第 %d 项与在先项重复指派第 %d 行的同一维度 %q（同一行同一维度唯一）", rj.ID, i+1, b.Row, b.Dimension)
-		}
-		seenRowDims[*b] = true
-		if !knownBindingDimensions[b.Dimension] {
-			return fmt.Errorf("规则 %q 的内容绑定第 %d 项维度非法: %q（作者/标签/标题/作品集/描述）", rj.ID, i+1, b.Dimension)
-		}
-	}
-	return validateGroupingBinding(rj)
-}
-
-// validateGroupingBinding 「元数据文件」产出的分组绑定校验（validateMetadataFileProduction
-// 的分组绑定面子程序）：映射单用（无聚合产出）时分组绑定必填、并用（有聚合
-// 产出）的缺省绑定不落档（求值期取聚合成作品所绑分组，此处对缺省形态直接
-// 放行）；形态与引用校验转交 validateGroupingBindingShape（与产出四「作品集
-// 聚合」的组键绑定共用同一口径）。
-func validateGroupingBinding(rj *ruleEntryJSON) error {
-	mf := rj.MetadataFile
-	if mf.Grouping == nil {
-		if rj.Aggregate == nil {
-			return fmt.Errorf("规则 %q 的元数据文件产出未绑定分组（无聚合产出时分组绑定必填：说明内容按分组扇出，无分组即无落点）", rj.ID)
-		}
-		return nil
-	}
-	return validateGroupingBindingShape(rj.ID, mf.Grouping, rj.Conditions)
-}
-
-// validateGroupingBindingShape 分组绑定声明的形态与引用校验（「元数据文件」
-// 分组绑定、产出四「作品集聚合」的组键绑定与「聚合成作品」的目录分组绑定
-// 共用）：形态枚举合法、标识分组的键部分非空且行号与捕获名引用存在（捕获名
-// 按本规则全部条件行的声明面汇流查证——共享捕获跨行同名，与聚合并组的取值
-// 口径一致；序列群键保留名只选自序列目标行）、所在目录分组不携带键部分且
-// 必须指定产生行（Row：行号在条件行范围内、该行目标为目录——该目录行命中
-// 文件的所在目录即分组的键集）。
-func validateGroupingBindingShape(ruleID string, binding *GroupingBinding, conditions []CondxRow) error {
-	if binding == nil {
-		return fmt.Errorf("规则 %q 的分组绑定声明缺席", ruleID)
-	}
-	leaves := condxLeafRowsOf(conditions)
-	total := len(leaves)
-	switch binding.Mode {
-	case GroupingModeIdentity:
-		if len(binding.Identity) == 0 {
-			return fmt.Errorf("规则 %q 的分组绑定为标识分组但缺少键部分（行·捕获名）", ruleID)
-		}
-	case GroupingModeDirectory:
-		if len(binding.Identity) > 0 {
-			return fmt.Errorf("规则 %q 的分组绑定为目录分组，不得携带键部分（目录分组以文件所在目录为分组键）", ruleID)
-		}
-		if binding.Row < 1 {
-			return fmt.Errorf("规则 %q 的分组绑定为目录分组但缺少产生行（row：须指向本规则的一条目录条件行）", ruleID)
-		}
-		if binding.Row > total {
-			return fmt.Errorf("规则 %q 的分组绑定的产生行行号 %d 越界（共 %d 行）", ruleID, binding.Row, total)
-		}
-		if leaves[binding.Row-1].row.Condition.Target != CondxTargetDir {
-			return fmt.Errorf("规则 %q 的分组绑定（目录分组 · 第 %d 行）的产生行不是目录条件行（目录分组的产生行须为目标为目录的条件行）", ruleID, binding.Row)
-		}
-		return nil
-	default:
-		return fmt.Errorf("规则 %q 的分组绑定形态非法: %q（identity=标识分组 / directory=目录分组）", ruleID, string(binding.Mode))
-	}
-	rowCaptures := make([]map[string]bool, total)
-	for i, leaf := range leaves {
-		set := map[string]bool{}
-		if caps, _, err := condxCapturesOf(leaf.row.Condition); err != nil {
-			return fmt.Errorf("规则 %q 第 %d 行: %w", ruleID, leaf.no, err)
-		} else {
-			for _, c := range caps {
-				set[c] = true
-			}
-		}
-		rowCaptures[i] = set
-	}
-	for i := range binding.Identity {
-		part := &binding.Identity[i]
-		if part.Row < 1 || part.Row > total {
-			return fmt.Errorf("规则 %q 的分组绑定第 %d 部分行号 %d 越界（共 %d 行）", ruleID, i+1, part.Row, total)
-		}
-		if part.Capture == "" {
-			return fmt.Errorf("规则 %q 的分组绑定第 %d 部分缺少捕获名", ruleID, i+1)
-		}
-		if part.Capture == identityGroupKeyCapture {
-			if leaves[part.Row-1].row.Condition.Target != CondxTargetSeq {
-				return fmt.Errorf("规则 %q 的分组绑定第 %d 部分：序列群键（%s）只能选自序列目标行", ruleID, i+1, identityGroupKeyCapture)
-			}
-			continue
-		}
-		declared := false
-		for _, set := range rowCaptures {
-			if set[part.Capture] {
-				declared = true
-				break
-			}
-		}
-		if !declared {
-			return fmt.Errorf("规则 %q 的分组绑定第 %d 部分引用的捕获名 %q 未在任何条件行声明", ruleID, i+1, part.Capture)
-		}
-	}
-	return nil
-}
-
-// groupingBindingsEqual 报告两个分组绑定是否选中同一分组（1:1 判据）：形态相同且
-// 标识分组的键部分（行号·捕获名）逐项相等——所在目录分组无键部分，按产生行
-// （Row）判等：产生行相同即同一分组（两条目录行各自是一个分组项，可各绑一个
-// 产物）。nil 不与任何绑定成组（返回 false，缺归集依据由条目校验先行拦截）。
-func groupingBindingsEqual(a, b *GroupingBinding) bool {
-	if a == nil || b == nil || a.Mode != b.Mode {
-		return false
-	}
-	if a.Mode != GroupingModeIdentity {
-		return a.Row == b.Row
-	}
-	if len(a.Identity) != len(b.Identity) {
-		return false
-	}
-	for i := range a.Identity {
-		if a.Identity[i] != b.Identity[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// validateNameExtraction 校验条目集名来源的引用存在性：行号在本规则条件行范围内、
-// 捕获名非空且在该行声明（集名只取匹配区的命名捕获——行号+捕获名，捕获值即集名）。
-// subject 为错误文案的条目主语（含规则 ID 与条目序）。
-func validateNameExtraction(subject string, name *NameExtraction, conditions []CondxRow) error {
-	if name == nil {
-		return fmt.Errorf("%s没有集名来源（nameExtraction：行号+捕获名，须指向本规则条件行的命名捕获）", subject)
-	}
-	total := countCondxRows(conditions)
-	if name.Row < 1 || name.Row > total {
-		return fmt.Errorf("%s的集名来源行号 %d 越界（共 %d 行）", subject, name.Row, total)
-	}
-	if name.Capture == "" {
-		return fmt.Errorf("%s的集名来源缺少捕获名（capture）", subject)
-	}
-	cond := condxRowAt(conditions, name.Row)
-	if cond == nil {
-		return fmt.Errorf("%s的集名来源行号 %d 不存在", subject, name.Row)
-	}
-	caps, _, err := condxCapturesOf(cond)
-	if err != nil {
-		return fmt.Errorf("%s的集名来源第 %d 行: %w", subject, name.Row, err)
-	}
-	for _, c := range caps {
-		if c == name.Capture {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s的集名来源引用的捕获名 %q 未在第 %d 行声明", subject, name.Capture, name.Row)
-}
-
-// validateWorkSetAggregationProduction 产出四「作品集聚合」的载入/保存校验（逐条
-// 条目 + 条目间 1:1）：
-//
-//	① 每条必须有归集依据（grouping）且形态与引用合法（复用统一分组绑定校验）；
-//	② 每条必须能取到集名——NameExtraction 指到的捕获须在该条件行声明（行号在本
-//	   规则条件行范围内、捕获名非空）——无集名来源的条目载入跳过+告警、编辑保存
-//	   被拦（集名只有卡内一个出口）；
-//	③ 1:1——同一分组不得被两个条目选中（含跨聚合：与「聚合成作品」的分组绑定
-//	   互斥——aggregate.grouping 在场取之，否则取标识声明 identity 的等值形态），
-//	   报错点名冲突的两处条目；
-//	④ 集名必须由所绑分组项保证可得（键可得则集名必可得，见
-//	   groupingBindingGuaranteesSetName）——不满足的条目载入跳过+告警、编辑保存
-//	   被拦。④ 先于 ③ 判定：集名不可得的条目不参与 1:1。
-func validateWorkSetAggregationProduction(rj *ruleEntryJSON) error {
-	ws := rj.WorkSetAggregation
-	if ws == nil || len(ws.Entries) == 0 {
-		return nil
-	}
-	if rj.Conditions == nil {
-		// 归集求值消费条件行命中面（逐行独立求值+布尔门）：模式树形态无行
-		// 可求值，落档即静默零产出——显式拒绝不静默。
-		return fmt.Errorf("规则 %q 的作品集聚合产出须为条件行形态（conditions）", rj.ID)
-	}
-	// 「聚合成作品」的分组绑定——跨聚合 1:1 判据：目录分组绑定（aggregate.
-	// grouping）在场即它，否则为本规则的标识声明（identity）的等值形态。
-	var aggGrouping *GroupingBinding
-	if rj.Aggregate != nil {
-		if rj.Aggregate.Grouping != nil {
-			aggGrouping = rj.Aggregate.Grouping
-		} else if len(rj.Identity) > 0 {
-			aggGrouping = &GroupingBinding{Mode: GroupingModeIdentity, Identity: rj.Identity}
-		}
-	}
-	for i := range ws.Entries {
-		entry := &ws.Entries[i]
-		subject := fmt.Sprintf("规则 %q 的作品集聚合第 %d 条", rj.ID, i+1)
-		// ① 归集依据必填且形态/引用合法。
-		if entry.Grouping == nil {
-			return fmt.Errorf("%s缺少归集依据（grouping：identity=行捕获复合/序列群键、directory=目录分组）", subject)
-		}
-		if err := validateGroupingBindingShape(rj.ID, entry.Grouping, rj.Conditions); err != nil {
-			return fmt.Errorf("作品集聚合第 %d 条: %w", i+1, err)
-		}
-		// ② 集名来源必填且引用存在。
-		if err := validateNameExtraction(subject, entry.NameExtraction, rj.Conditions); err != nil {
-			return err
-		}
-		// ④ 集名由所绑分组项保证可得。
-		if !groupingBindingGuaranteesSetName(entry.Grouping, entry.NameExtraction) {
-			return fmt.Errorf("%s%s", subject, setNameUnreachableReason(entry.Grouping, entry.NameExtraction))
-		}
-		// ③ 1:1：条目间同一分组互斥。
-		for j := 0; j < i; j++ {
-			if groupingBindingsEqual(ws.Entries[j].Grouping, entry.Grouping) {
-				return fmt.Errorf("%s与第 %d 条选中了同一分组（1:1：一个分组只能被一个聚合条目使用）", subject, j+1)
-			}
-		}
-		// ③ 1:1 跨聚合：与「聚合成作品」的分组绑定互斥。
-		if aggGrouping != nil && groupingBindingsEqual(aggGrouping, entry.Grouping) {
-			return fmt.Errorf("%s与「聚合成作品」的分组绑定相同（1:1：同一分组不得同时供两种聚合使用）", subject)
-		}
-	}
-	return nil
-}
-
-// groupingBindingGuaranteesSetName 报告作品集聚合条目的集名来源是否由所绑分组项
-// 保证可得（组键可得则集名必可得——杜绝「组在而名不可得」的静默无集）：
-//   - 所在目录分组：集名行号等于产生行（Row）；
-//   - 单序列群键分组：集名行号等于该群键部分的行号（产生行）；
-//   - 手写拼接分组：（行号·捕获名）是该分组键的一个部分。
-//
-// 调用前分组绑定与集名来源须已通过各自的形态/引用校验（非法形态恒返回
-// false）。
-func groupingBindingGuaranteesSetName(binding *GroupingBinding, name *NameExtraction) bool {
-	if binding == nil || name == nil {
-		return false
-	}
-	if binding.Mode == GroupingModeDirectory {
-		return name.Row == binding.Row
-	}
-	if len(binding.Identity) == 1 && binding.Identity[0].Capture == identityGroupKeyCapture {
-		return name.Row == binding.Identity[0].Row
-	}
-	for _, part := range binding.Identity {
-		if part.Row == name.Row && part.Capture == name.Capture {
-			return true
-		}
-	}
-	return false
-}
-
-// setNameUnreachableReason 生成「集名来源不由所绑分组项保证可得」的原因文案：
-// 以「的集名来源（第 N 行·捕获名）」开头、可直接接在条目主语之后，点名集名
-// 现指的位置与应取的位置（产生行或分组键部分）。调用前提同
-// groupingBindingGuaranteesSetName。
-func setNameUnreachableReason(binding *GroupingBinding, name *NameExtraction) string {
-	at := fmt.Sprintf("的集名来源（第 %d 行·%s）", name.Row, name.Capture)
-	if binding.Mode == GroupingModeDirectory {
-		return fmt.Sprintf("%s不在所绑目录分组的产生行上（产生行=第 %d 行）——集名只能取自该分组所在的那一行", at, binding.Row)
-	}
-	if len(binding.Identity) == 1 && binding.Identity[0].Capture == identityGroupKeyCapture {
-		return fmt.Sprintf("%s不在所绑序列分组的产生行上（产生行=第 %d 行）——集名只能取自该分组所在的那一行", at, binding.Identity[0].Row)
-	}
-	parts := make([]string, 0, len(binding.Identity))
-	for _, part := range binding.Identity {
-		parts = append(parts, fmt.Sprintf("第 %d 行·%s", part.Row, part.Capture))
-	}
-	return fmt.Sprintf("%s不是所绑分组键的一个部分（键部分：%s）——集名只能取自分组键的部分", at, strings.Join(parts, "、"))
-}
-
-// dropWorkSetEntriesWithUnreachableSetName 载入期处置：作品集聚合条目的集名来源
-// 不由所绑分组项保证可得时跳过该条目（该条归集的作品集随之消失，不做自动
-// 改写——集名该取哪个捕获只有用户能定），逐条返回点名条目的告警。只处置
-// 分组绑定形态与集名来源引用均已合法的条目；这两者非法的条目原样保留，交
-// 严格校验拒绝整条规则。全部条目被跳过即无该产出（落档不写该键）。
-func dropWorkSetEntriesWithUnreachableSetName(rj *ruleEntryJSON) []error {
-	ws := rj.WorkSetAggregation
-	if ws == nil || rj.Conditions == nil {
-		return nil
-	}
-	var warns []error
-	kept := make([]WorkSetAggregationProduction, 0, len(ws.Entries))
-	for i := range ws.Entries {
-		entry := &ws.Entries[i]
-		if validateGroupingBindingShape(rj.ID, entry.Grouping, rj.Conditions) != nil ||
-			validateNameExtraction("", entry.NameExtraction, rj.Conditions) != nil ||
-			groupingBindingGuaranteesSetName(entry.Grouping, entry.NameExtraction) {
-			kept = append(kept, *entry)
-			continue
-		}
-		subject := fmt.Sprintf("规则 %q 的作品集聚合第 %d 条", rj.ID, i+1)
-		warns = append(warns, fmt.Errorf("%s%s，已跳过该条目", subject, setNameUnreachableReason(entry.Grouping, entry.NameExtraction)))
-	}
-	if len(kept) == 0 {
-		rj.WorkSetAggregation = nil
-		return warns
-	}
-	ws.Entries = kept
-	return warns
 }
 
 // knownSourceKinds / knownDimensions 为提取动作构造期校验用的合法取值集。
@@ -2283,7 +2143,6 @@ func collectPatternCaptures(p Pattern, out map[string]bool) {
 func (p RuleProfile) MarshalJSON() ([]byte, error) {
 	out := ruleProfileJSON{
 		SchemaVersion: p.SchemaVersion, Rules: make([]ruleEntryJSON, 0, len(p.Rules)),
-		ConnectorLiteralNoticed: p.ConnectorLiteralNoticed,
 	}
 	for _, rule := range p.Rules {
 		rj, err := ruleToJSON(rule)
@@ -2304,7 +2163,6 @@ func (p *RuleProfile) UnmarshalJSON(data []byte) error {
 	}
 	profile := RuleProfile{
 		SchemaVersion: in.SchemaVersion, Rules: make([]RuleEntry, 0, len(in.Rules)),
-		ConnectorLiteralNoticed: in.ConnectorLiteralNoticed,
 	}
 	for i := range in.Rules {
 		rule, err := ruleFromJSON(&in.Rules[i])
@@ -2333,22 +2191,21 @@ type skippedRuleEntry struct {
 }
 
 // ParseProfile 从 JSON 数据载入规则档案：反序列化 + 逐条构造校验。
-// 结构版本不在双读集（v4/v5）内的档案**整体拒载**——v1..v3 旧档已停用（机器
+// 结构版本不在双读集（v5/v6）内的档案**整体拒载**——v4 及更早旧档已停用（机器
 // 规则一律由新一代生产方直出，旧机器规则对用户无保留价值）；拒载档
 // 案经 LoadProfile 自动重置（原文备份+空档覆写+知会警告），用户无需手动
 // 处置。结构版本高于当前版本（未来版本）按尽力解析载入——记一条版本告警
 // 错误（调用方落日志）、未知字段忽略、无法构造的规则逐条跳过，不中断整
-// 体。v4 存量档案照常读入（升级用户自身的读入迁移），其内 refs 非空条目
-// （组合规则旧词汇）跳过+告警、携带「位于第 N 级」词条的条目按未知词条
-// 先例构造拒绝——同为跳过+告警。个别规则构造校验失败（条件行编译、正则、
-// 深度约束、提取引用不存在、refCapture 的 refRule 缺失或不在本规则供给方集
-// 内等）只产生含规则 ID 与描述的中文错误并跳过该规则，不阻塞其余规则载入；
-// 作用域附件的跨规则校验（自引用/悬空/环/聚合互斥/重复段接线/供给方合格
-// 性）同挂该出口——逐规则构造完成后对全部已构造规则统一校验，违规条目
-// 同样跳过并返回带规则 ID 的错误。载入期归一（存量所在目录分组绑定补产生行
-// 或跳过无目录行的产出、集名来源不在所绑分组产生行的作品集聚合条目跳过，
-// 见 ruleFromJSONOnLoad）的告警同随该错误列表返回，规则本身照常载入。
-// 无错误时错误列表为空。
+// 体。v5 遗留档案照常读入（升级用户自身的读入迁移），其内 refs 非空条目
+// （组合规则旧词汇）跳过+告警；携带已退役聚合模型的条目（聚合类别或旧产出键
+// identity / aggregate / metadataFile / workSetAggregation——v5 档案的常规
+// 形态，决策7）整条跳过并列出原因（aggRulesRetiredReason）：用户删除该行后
+// 重写，出厂预置删除后点「恢复预置」即得新形态。个别规则构造校验失败（条件
+// 行编译、正则、深度约束、提取引用不存在、refCapture 的 refRule 缺失或不在
+// 本规则供给方集内等）只产生含规则 ID 与描述的中文错误并跳过该规则，不阻塞
+// 其余规则载入；作用域附件的跨规则校验（自引用/悬空/环/聚合互斥/重复段接线/
+// 供给方合格性）同挂该出口——逐规则构造完成后对全部已构造规则统一校验，违规
+// 条目同样跳过并返回带规则 ID 的错误。无错误时错误列表为空。
 func ParseProfile(data []byte) (*RuleProfile, []error) {
 	profile, skips, errs := parseProfile(data)
 	for _, s := range skips {
@@ -2372,8 +2229,8 @@ func parseProfile(data []byte) (*RuleProfile, []*skippedRuleEntry, []error) {
 		errs = append(errs, fmt.Errorf(
 			"规则档案结构版本为 %d，高于当前支持的版本 %d，按尽力解析载入：未知字段将被忽略、无法解析的规则将被跳过，重写后落盘为版本 %d",
 			in.SchemaVersion, CurrentSchemaVersion, CurrentSchemaVersion))
-	case in.SchemaVersion != CurrentSchemaVersion && in.SchemaVersion != legacyRefSchemaVersion:
-		// v1..v3 旧档整体停用：零迁移拒载（含可兼容升格的历史版本——机器
+	case in.SchemaVersion != CurrentSchemaVersion && in.SchemaVersion != legacyReadSchemaVersion:
+		// v4 及更早旧档整体停用：零迁移拒载（含可兼容升格的历史版本——机器
 		// 规则对用户无保留价值，重置后由新一代生产方重新生成）。
 		return nil, nil, []error{fmt.Errorf(
 			"规则档案结构版本为 %d（当前 %d），旧档案已停用",
@@ -2381,7 +2238,6 @@ func parseProfile(data []byte) (*RuleProfile, []*skippedRuleEntry, []error) {
 	}
 	profile := &RuleProfile{
 		SchemaVersion: CurrentSchemaVersion, Rules: make([]RuleEntry, 0, len(in.Rules)),
-		ConnectorLiteralNoticed: in.ConnectorLiteralNoticed,
 	}
 	// 存量剥壳字段迁移（反序列化后、规则构造校验前逐条过）：可等价改写者
 	// 行模板改写为字面括号形态，其余丢弃并留描述注记——改写产物随正常
@@ -2413,9 +2269,9 @@ func parseProfile(data []byte) (*RuleProfile, []*skippedRuleEntry, []error) {
 			skipIdx = append(skipIdx, i)
 			continue
 		}
-		// 载入形态构造：存量形态的载入期归一（所在目录分组补产生行/跳过产出、
-		// 集名来源不在产生行的条目跳过）以告警随 errs 返回，规则本身照常载入。
-		rule, notes, err := ruleFromJSONOnLoad(rj)
+		// 载入形态构造：构造校验失败的条目（含退役模型条目——决策7 拒收）
+		// 结构化跳过，原因就地呈现（管理面错误态行与删除出口的数据源）。
+		rule, err := ruleFromJSON(rj)
 		if err != nil {
 			skips = append(skips, &skippedRuleEntry{
 				ID:          rj.ID,
@@ -2426,7 +2282,6 @@ func parseProfile(data []byte) (*RuleProfile, []*skippedRuleEntry, []error) {
 			skipIdx = append(skipIdx, i)
 			continue
 		}
-		errs = append(errs, notes...)
 		constructed = append(constructed, *rule)
 		constructedIdx = append(constructedIdx, i)
 	}
@@ -2476,75 +2331,7 @@ func parseProfile(data []byte) (*RuleProfile, []*skippedRuleEntry, []error) {
 			}
 		}
 	}
-	// 行间「且」点名提醒：档案未带已提醒记录时逐条检查已载入规则，命中者各出
-	// 一条告警（随既有告警通道呈现），随后在档案对象上置记录、随下次保存落盘。
-	if !profile.ConnectorLiteralNoticed {
-		for i := range profile.Rules {
-			if legacyConnectorNoticeNeeded(&profile.Rules[i]) {
-				errs = append(errs, fmt.Errorf(
-					legacyConnectorNoticeFormat,
-					profile.Rules[i].ID, profile.Rules[i].Description))
-			}
-		}
-		profile.ConnectorLiteralNoticed = true
-	}
 	return profile, skips, errs
-}
-
-// legacyConnectorNoticeFormat 为行间「且」点名提醒的告警文案：点名规则 ID 与
-// 描述，说明行间「且」对聚合成作品、元数据文件、作品集聚合三类产出的现行读法
-// 并给出改法。
-const legacyConnectorNoticeFormat = "规则 %q（%s）：条件行之间是「且（都命中）」。以前这个「且」对聚合成作品、元数据文件、作品集聚合不起作用（各行按「或」算），现在按字面生效——文件要同时命中各行才算命中。如非本意，请把连接词改为「或（任一命中）」。"
-
-// legacyConnectorNoticeNeeded 报告单条规则是否为行间「且」点名提醒的对象：来源
-// 非预置的自写规则，行间为字面且形态（无括号子组、无行级非、非首行连接词含
-// and），并且会实际参与聚合类成员判定。停用规则同样计入：提醒面向档案写法，
-// 与启用开关无关。
-func legacyConnectorNoticeNeeded(rule *RuleEntry) bool {
-	if rule == nil || rule.Source == RuleSourcePreset {
-		return false
-	}
-	if !condxLiteralAndRows(rule.Conditions) {
-		return false
-	}
-	return ruleJoinsAggregatingMembership(rule)
-}
-
-// condxLiteralAndRows 报告条件行列表是否为字面且形态：全部是条件行（无括号
-// 子组）、无行级非，且非首行连接词含 and——该形态的行间「且」直接约束聚合类
-// 成员判定（与 condxPlainOrRows 的纯或形态互斥）。
-func condxLiteralAndRows(rows []CondxRow) bool {
-	hasAnd := false
-	for i := range rows {
-		row := &rows[i]
-		if row.Condition == nil || row.Negated {
-			return false
-		}
-		if i > 0 && row.Connector == "and" {
-			hasAnd = true
-		}
-	}
-	return hasAnd
-}
-
-// ruleJoinsAggregatingMembership 报告规则是否会实际参与聚合类成员判定：聚合类
-// 别规则，或带「元数据文件」产出且内容绑定非空，或带「作品集聚合」产出且至少
-// 一条条目同时有分组绑定与集名来源——仅有产出外壳（无内容绑定、无完整条目）
-// 的规则无成员判定参与面。
-func ruleJoinsAggregatingMembership(rule *RuleEntry) bool {
-	if rule.Category == RuleCategoryAggregate {
-		return true
-	}
-	if rule.MetadataFile != nil && len(rule.MetadataFile.ContentBindings) > 0 {
-		return true
-	}
-	for i := range rule.WorkSetAggregation {
-		entry := &rule.WorkSetAggregation[i]
-		if entry.Grouping != nil && entry.NameExtraction != nil {
-			return true
-		}
-	}
-	return false
 }
 
 // condxAndSegmentExtConflictFormat 为「且」段内两行扩展名不同的报错文案：点名
@@ -2633,19 +2420,38 @@ func condxSoleFileExtAttach(c *Condx) (string, bool) {
 	return ext, true
 }
 
-// legacyRefSchemaVersion 为读入保留的历史结构版本（升级用户自身存量档案的
-// 读入迁移，非旧插件兼容）：该版本档案读入照常、保存归一为当前版本。
-const legacyRefSchemaVersion = 4
+// legacyReadSchemaVersion 为遗留读入版（升级用户自身存量档案的读入迁移，非旧
+// 插件兼容）：该版本档案读入照常、保存归一为当前版本。v5（目录多段模板与
+// refScope 词汇那一代）随结构模型切换（v6，阶段3）由 v4 改挂到 5——v4 及
+// 更早停读（整体拒载）。
+const legacyReadSchemaVersion = 5
 
-// refsRetiredReason v4 存量 refs 条目（组合规则）的跳过原因文案。
+// aggRulesRetiredReason 旧聚合模型条目（聚合类别，或携带旧产出键 identity /
+// aggregate / metadataFile / workSetAggregation 任一）的跳过/拒绝原因文案
+// （多文件结构性匹配独立成层方案·决策7：旧档跳过并列出原因，用户删除后重写；
+// 出厂预置删除该行后点「恢复预置」即得新形态）。载入经 skippedRuleEntry.Reason
+// 就地呈现，保存经构造管线原样返回。
+const aggRulesRetiredReason = "条目携带已退役的聚合模型（聚合规则类别，或旧产出键 identity / aggregate / metadataFile / workSetAggregation）：聚合规则已由作品规则/作品集规则取代，成员与产出改用结构声明（structure）表达——请删除该条目后按新形态重写；出厂预置删除该行后点「恢复预置」即得新形态"
+
+// retiredLegacyFieldsCarried 报告条目是否携带任一旧产出键（退役字段捕获位非
+// 空——键在场即算，null/空值同算：现行写入方 omitempty 不产出这些键，在场
+// 即旧形态或手写旧词汇）。
+func retiredLegacyFieldsCarried(rj *ruleEntryJSON) bool {
+	return len(rj.LegacyIdentity) > 0 || len(rj.LegacyAggregate) > 0 ||
+		len(rj.LegacyMetadataFile) > 0 || len(rj.LegacyWorkSetAggregation) > 0
+}
+
+// refsRetiredReason 存量 refs 条目（组合规则）的跳过原因文案（v5 时代退役的
+// 旧词汇，防御探测沿用——现行档案不含该键）。
 const refsRetiredReason = "条目携带已退役的规则引用（refs）——组合规则类别已消亡，引用复用请改用目录行作用域附件（refScope）重建规则"
 
 // legacyProfileRefsByIndex 探测档案原文内各条目是否携带非空 refs（组合规则
-// 旧词汇，反序列化中间结构已无该字段）：仅对历史版本档案（legacyRefSchema
-// Version）执行一次性探测——当前版本档案由新二进制写出，不含该键；其余版本
-// 返回 nil（零探测）。返回值按下标与 rules 数组对齐（true=该条携带非空 refs）。
+// 旧词汇，反序列化中间结构已无该字段）：仅对遗留读入版档案（legacyRead
+// SchemaVersion）执行一次性探测——当前版本档案由新二进制写出，不含该键；
+// 其余版本返回 nil（零探测）。返回值按下标与 rules 数组对齐（true=该条携带
+// 非空 refs）。
 func legacyProfileRefsByIndex(data []byte, schemaVersion, ruleCount int) []bool {
-	if schemaVersion != legacyRefSchemaVersion || ruleCount == 0 {
+	if schemaVersion != legacyReadSchemaVersion || ruleCount == 0 {
 		return nil
 	}
 	var probe struct {
@@ -2856,8 +2662,8 @@ func validateExprRefRepeat(e *CondExpr, ref string, repeatNames map[string]bool)
 // ②悬空（供给方不在本档案已构造规则集内）③环（全档案「规则→规则来源
 // 供给方」图有环且本条在环上——供给方自身可携带作用域附件〔两链/三链合法〕，
 // 环路路径由 cyclePaths 点名；自引用=深度 1 的环，由①先行拒绝、文案不动）
-// ④聚合互斥（供给方非聚合；聚合轨行
-// 自身禁附件由 validateAggregateEntry 先行拦截——自决4）⑤重复段接线（消费
+// ④聚合互斥（供给方非聚合——聚合类别已退役，构造校验先行拒收；存量求值
+// 通道保留同一拒收面）⑤重复段接线（消费
 // 规则的 refCapture 提取与 when 限定名不落供给方重复段词——
 // validateRefRepeatWiring）。另校验供给方合格
 // 性：纯目录规则（裁决③——全部条件行〔含括号子组递归〕目标=目录；行级非的
@@ -3025,41 +2831,12 @@ func containsString(values []string, target string) bool {
 	return false
 }
 
-// —— 聚合规则的类型锚定与预置种子 ——
+// —— 结构规则锚定与预置种子 ——
 
-// AnchorAggregateRules 聚合规则的类型锚定：引用的作品类型不在资源类型注册表
-// 投影（悬空——自定义类型可随其插件停用/卸载而注销）即停用该条目并返回告警
-// （识别求值随之跳过；沿悬空引用「跳过+载入告警」先例）。纯函数，
-// 改动只落在内存态档案对象、不回写存储——每次载入按当轮投影重新锚定；类型
-// 索引缺席（查询失败/上下文不可用）时全部聚合规则按悬空处理。
-func AnchorAggregateRules(profile *RuleProfile, types *resourceTypeIndex) []error {
-	if profile == nil {
-		return nil
-	}
-	var warns []error
-	for i := range profile.Rules {
-		rule := &profile.Rules[i]
-		if rule.Category != RuleCategoryAggregate || rule.Aggregate == nil || !rule.Enabled {
-			continue
-		}
-		if types.has(rule.Aggregate.WorkType) {
-			continue
-		}
-		rule.Enabled = false
-		label := rule.Description
-		if label == "" {
-			label = rule.ID
-		}
-		warns = append(warns, fmt.Errorf(
-			"聚合规则『%s』引用的作品类型 %q 不在资源类型注册表（可能已随插件停用或卸载注销），已停用该条目",
-			label, rule.Aggregate.WorkType))
-	}
-	return warns
-}
-
-// presetAggFileRow 构造预置种子的文件轨行：格式模板 + 扩展名谓词（模板对去
-// 扩展名的文件名正文求值，扩展名由 fileExt 终结谓词承载——词汇分工）。
-func presetAggFileRow(tpl, ext string) CondxRow {
+// presetFileRow 构造预置种子的文件匹配行：格式模板 + 扩展名谓词（模板对去
+// 扩展名的文件名正文求值，扩展名由 fileExt 终结谓词承载——词汇分工；
+// rule_condition_subject.go 的口径：文件目标按去扩展名基名匹配）。
+func presetFileRow(tpl, ext string) CondxRow {
 	row := CondxRow{Condition: &Condx{
 		Target: CondxTargetFile,
 		Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: tpl},
@@ -3070,103 +2847,112 @@ func presetAggFileRow(tpl, ext string) CondxRow {
 	return row
 }
 
-// 预置种子规则的稳定 ID（恢复预置按 ID 判缺席）。
+// presetFileRows 按扩展名清单批量构造预置种子的文件匹配行（非首行连接词显式
+// 落 or——任一行命中即该轨/说明项命中；各行扩展名互斥，没有文件能同时命中两行）。
+func presetFileRows(tpl string, exts []string) []CondxRow {
+	rows := make([]CondxRow, 0, len(exts))
+	for _, ext := range exts {
+		row := presetFileRow(tpl, ext)
+		if len(rows) > 0 {
+			row.Connector = "or"
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// 预置种子规则的稳定 ID（恢复预置按 ID 判缺席；值沿用旧形态预置的 ID——用户
+// 删除旧形态跳过行后点「恢复预置」，新形态按同 ID 补回）。决策25 把「单图+说
+// 明文本」拆成两条，新条目取自洽新 ID（work 面不再带说明文件，旧 ID
+// preset-agg-image-companion-text 的条目属被拒形态——存量档案载入走决策7
+// skip 链，删除后「恢复预置」按新 ID 补回拆分后的两条）。
 const (
-	presetAggVideoSubtitleID        = "preset-agg-video-subtitle"
-	presetAggImageCompanionTextID   = "preset-agg-image-companion-text"
-	presetAggVideoDesc              = "视频+字幕聚合为 video 作品（预置）"
-	presetAggImageCompanionTextDesc = "单图+说明文本→图片作品元数据（预置）"
+	presetAggVideoSubtitleID    = "preset-agg-video-subtitle"
+	presetAggVideoDesc          = "视频+字幕组成 video 作品（预置）"
+	presetWorkImageID           = "preset-work-image"
+	presetWorkImageDesc         = "单图组成 image 作品（预置）"
+	presetNoteCompanionTextID   = "preset-note-companion-text"
+	presetNoteCompanionTextDesc = "说明文本挂到同名作品（预置）"
 )
 
-// PresetAggregateRules 预置种子规则（两条，无特权机制——就是普通规则）：
+// PresetRules 预置种子规则（三条，无特权机制——就是普通规则；多文件结构性
+// 匹配独立成层方案·阶段3 按作品规则新形态重发，第八版返工后每轨各带标识，
+// 决策25 后「单图+说明文本」拆为图片作品规则与说明规则两条）：
 //
-//   - 种子一「视频+字幕→video」：各视频扩展与各字幕扩展各一行（视频轨行的
-//     作业名模板不含扩展名——扩展名由谓词承载；字幕轨行用「{作品}.{任意}」
-//     带锚形态吞掉语言段，如 ep01.zh.srt 的标识取 ep01）；
-//   - 种子二「单图+说明文本→图片作品元数据」：配对形态——jpg/png/webp 图片
-//     行不聚合（各自成作品），txt 说明行两条（带点行在前）捕获 {作品}，分组
-//     绑定=标识分组 {作品}：说明文件与同名图片同键配对，说明内容扇出→描述
-//     （001.jpg+001.txt、001.jpg+001.zh.txt 皆配对；说明文件不导入；无同名图
-//     片时说明文件按独立作品导入——孤文件回退）。
+//   - 种子一「视频+字幕组成 video 作品」：作品规则——视频轨（videoMain）各
+//     视频扩展一行、字幕轨（subtitle）各字幕扩展一行；轨行作业名模板不含扩
+//     展名（扩展名由谓词承载），字幕轨行用「{作品}.{任意}」带锚形态吞掉语言
+//     段（如 ep01.zh.srt 的标识取 ep01）；两轨各带标识=占位词 {作品}（本轨行
+//     都捕获同名占位词——决策17：每轨有自己的标识）。
+//   - 种子二「单图组成 image 作品」：作品规则——图片轨（image）jpg/png/webp
+//     各扩展一行；说明文件随决策25 迁出（种子三承载）。
+//   - 种子三「说明文本挂到同名作品」：说明规则（决策25 第四类）——说明项
+//     txt 匹配行两条且带点行在前（{作品} 捕获与同名作品配对：001.jpg+001.txt、
+//     001.jpg+001.zh.txt 皆配对；不带点行在前时 001.zh.txt 会被它先命中并取
+//     成 001.zh，配不上同名作品），内容去向=描述、标识={作品}（决策18：说明
+//     项有自己的标识，与作品资源轨的值等值才挂——跨规则、跨作品类型，视频旁
+//     的同名 .txt 同样挂上）——说明文件不导入、只随作品供内容。
 //
 // 首次档案初始化写入（来源=预置），此后与用户条目同权——规则管理面可见、可
 // 启停、可编辑、可复制；「恢复预置」入口兜底（见 RestorePresetRules）。
-func PresetAggregateRules() []RuleEntry {
+func PresetRules() []RuleEntry {
 	videoExts := []string{".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".webm", ".flv"}
 	subtitleExts := []string{".srt", ".ass", ".ssa", ".vtt"}
-	videoTracks := make([]TrackAssign, 0, len(videoExts)+len(subtitleExts))
-	rows := make([]CondxRow, 0, len(videoExts)+len(subtitleExts))
-	for _, ext := range videoExts {
-		row := presetAggFileRow("{作品}", ext)
-		if len(rows) > 0 {
-			row.Connector = "or"
-		}
-		rows = append(rows, row)
-		videoTracks = append(videoTracks, TrackAssign{Row: len(rows), Role: contract.StoreTypeVideoMain})
+	imageExts := []string{".jpg", ".png", ".webp"}
+	videoRows := presetFileRows("{作品}", videoExts)
+	subtitleRows := presetFileRows("{作品}.{任意}", subtitleExts)
+	imageRows := presetFileRows("{作品}", imageExts)
+	// 说明项的 txt 匹配行：带点行在前（理由见上）。两批行拼接后非首行统一
+	// 显式落 or（缺陷修复 2026-11-27：append 的第二批首行不落连接词即非法
+	// 形态，预置种子载入即跳过——presetFileRows 只对自己批次内的非首行落 or）。
+	noteRows := append(presetFileRows("{作品}.{任意}", []string{".txt"}),
+		presetFileRows("{作品}", []string{".txt"})...)
+	for i := 1; i < len(noteRows); i++ {
+		noteRows[i].Connector = "or"
 	}
-	for _, ext := range subtitleExts {
-		row := presetAggFileRow("{作品}.{任意}", ext)
-		if len(rows) > 0 {
-			row.Connector = "or"
-		}
-		rows = append(rows, row)
-		videoTracks = append(videoTracks, TrackAssign{Row: len(rows), Role: contract.StoreTypeSubtitle})
-	}
-	imageCompanionExts := []string{".jpg", ".png", ".webp"}
-	// 单图+说明文本（配对形态）：图片行各扩展一行（作品承载方，各自成作品），
-	// txt 说明行两条且带点行在前——说明行以 {作品} 捕获与同名图片配对：
-	// 001.zh.txt 由带点行命中、001.txt 由不带点行命中，作品皆取 001。带点行
-	// 必须在前：{作品} 的取值可吞点，跨行取值又取首个能供值的命中行，不带点
-	// 行在前时 001.zh.txt 会被它先命中并取成 001.zh，与图片行的 001 不同键、
-	// 配对失败。两条说明行都内容绑定→描述，按标识分组 {作品} 把说明内容扇出
-	// 给同名图片各自成的作品（说明文件不导入不独立成件；无同名图片时说明文
-	// 件按独立作品导入——孤文件回退），无聚合产出。
-	// 行前连接词显式落 or（任一行命中即成员）：各行扩展名互斥，没有文件能
-	// 同时命中两行。
-	imageCompanionRows := make([]CondxRow, 0, len(imageCompanionExts)+2)
-	for _, ext := range imageCompanionExts {
-		row := presetAggFileRow("{作品}", ext)
-		if len(imageCompanionRows) > 0 {
-			row.Connector = "or"
-		}
-		imageCompanionRows = append(imageCompanionRows, row)
-	}
-	for _, tpl := range []string{"{作品}.{任意}", "{作品}"} {
-		row := presetAggFileRow(tpl, ".txt")
-		row.Connector = "or"
-		imageCompanionRows = append(imageCompanionRows, row)
-	}
+	workIdentity := []StructureIdentityPart{{Capture: "work"}}
 	return []RuleEntry{
 		{
 			ID:          presetAggVideoSubtitleID,
 			Description: presetAggVideoDesc,
 			Source:      RuleSourcePreset,
 			Enabled:     true,
-			Category:    RuleCategoryAggregate,
-			Conditions:  rows,
-			Identity:    []IdentityPart{{Row: 1, Capture: "work"}},
-			Aggregate: &AggregateProduction{
-				WorkType:     sdkdto.ResourceTypeVideo,
-				Tracks:       videoTracks,
-				CompanionUse: CompanionUseTrack,
+			Category:    RuleCategoryWork,
+			Structure: &RuleStructure{
+				WorkType: sdkdto.ResourceTypeVideo,
+				Tracks: []StructureTrack{
+					{Role: contract.StoreTypeVideoMain, Rows: videoRows, Identity: workIdentity},
+					{Role: contract.StoreTypeSubtitle, Rows: subtitleRows, Identity: workIdentity},
+				},
 			},
 		},
 		{
-			ID:          presetAggImageCompanionTextID,
-			Description: presetAggImageCompanionTextDesc,
+			ID:          presetWorkImageID,
+			Description: presetWorkImageDesc,
 			Source:      RuleSourcePreset,
 			Enabled:     true,
-			Category:    RuleCategoryMetadata,
-			Conditions:  imageCompanionRows,
-			// 配对形态：无聚合产出、无标识声明（聚合专属），「元数据文件」
-			// 产出绑标识分组 {作品}（行 1 的捕获名 work；取值按捕获名跨行汇
-			// 流，说明行命中的文件从自己的命中行取同名捕获）——两条说明行
-			// （末两行 txt）内容绑定→描述，扇出给同名图片各自成的作品。
-			MetadataFile: &MetadataFileProduction{
-				Grouping: &GroupingBinding{Mode: GroupingModeIdentity, Identity: []IdentityPart{{Row: 1, Capture: "work"}}},
-				ContentBindings: []ContentBinding{
-					{Row: len(imageCompanionRows) - 1, Dimension: DimDescription},
-					{Row: len(imageCompanionRows), Dimension: DimDescription},
+			Category:    RuleCategoryWork,
+			Structure: &RuleStructure{
+				WorkType: sdkdto.ResourceTypeImage,
+				Tracks: []StructureTrack{
+					{Role: contract.StoreTypeImage, Rows: imageRows, Identity: workIdentity},
+				},
+			},
+		},
+		{
+			ID:          presetNoteCompanionTextID,
+			Description: presetNoteCompanionTextDesc,
+			Source:      RuleSourcePreset,
+			Enabled:     true,
+			Category:    RuleCategoryNote,
+			Structure: &RuleStructure{
+				Notes: []StructureNote{
+					{
+						Name:     "说明文本",
+						Rows:     noteRows,
+						Content:  []MetadataDimension{DimDescription},
+						Identity: workIdentity,
+					},
 				},
 			},
 		},
@@ -3189,7 +2975,7 @@ func EnsurePresetSeeded(store ProfileStore) (bool, error) {
 		return false, nil
 	}
 	profile := emptyProfile()
-	profile.Rules = append(profile.Rules, PresetAggregateRules()...)
+	profile.Rules = append(profile.Rules, PresetRules()...)
 	if err := SaveProfile(store, profile); err != nil {
 		return false, fmt.Errorf("写入预置种子规则失败: %w", err)
 	}
@@ -3214,7 +3000,7 @@ func RestorePresetRules(store ProfileStore) (int, error) {
 		present[rule.ID] = true
 	}
 	added := 0
-	for _, seed := range PresetAggregateRules() {
+	for _, seed := range PresetRules() {
 		if present[seed.ID] {
 			continue
 		}

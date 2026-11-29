@@ -216,15 +216,15 @@
                 @mouseleave="hoverRel = ''"
               >
                 <div class="li-ws-list-spacer" :style="{ height: `${visibleRange.start * ROW_H}px` }"></div>
-                <!-- 行 = 选择复选（作品级）+ 状态点 + 路径 + 自身轨道标（聚合成员，无聚合归属
-                     行无标）+ 声明/线索摘要 + 差异标 + 已赋值标；悬停行→共作品行整行高亮（互链判定见 aggHoverClass）
-                     （聚合成员按 aggWorkKey 等值、扇出说明文件按共作品；独立行无联动）；行点击 =
+                <!-- 行 = 选择复选（作品级）+ 状态点 + 路径 + 自身轨道标（轨成员行，无轨
+                     行无标）+ 结构注记标签组 + 声明/线索摘要 + 差异标 + 已赋值标；悬停行→共作品行整行高亮（互链判定见 aggHoverClass）
+                     （聚合成员按行注记作品键集相交互链、扇出说明文件按共作品；独立行无联动）；行点击 =
                      选中联动右栏（选中键 = 文件相对路径），与复选不互斥 -->
                 <div
                   v-for="row in visibleFiles"
                   :key="row.relPath"
                   class="li-ws-row"
-                  :class="[row.relPath === selectedRelPath ? 'is-selected' : (diffMark(row.relPath) ? `is-diff-${diffMark(row.relPath)}` : ''), aggHoverClass(row.aggWorkKey, row.relPath)]"
+                  :class="[row.relPath === selectedRelPath ? 'is-selected' : (diffMark(row.relPath) ? `is-diff-${diffMark(row.relPath)}` : ''), aggHoverClass(row, row.relPath)]"
                   @click="selectFile(row.relPath)"
                   @mouseenter="hoverRel = row.relPath"
                   @mouseleave="hoverRel = ''"
@@ -239,17 +239,32 @@
                   />
                   <span class="li-ws-row-state" :class="`is-${row.state}`" :title="stateLabel(row.state)">{{ stateDot(row.state) }}</span>
                   <span class="li-ws-row-path" :title="row.relPath">{{ row.relPath }}</span>
-                  <span v-if="aggTrackLabel(row.aggTrackRole)" class="li-ws-row-track">{{ aggTrackLabel(row.aggTrackRole) }}</span>
-                  <!-- 说明徽章：按成员关系推导——文件在任一作品里是说明成员位即
-                       显示（带轨道角色的双身份成员在其被说明作品里也在场，未
-                       收编的独立作品不带）；纯说明成员即原伴随说明位 -->
+                  <!-- 行自身轨道标（行注记 trackRole 映射；无轨成员行不渲染标） -->
+                  <span v-if="row.structNote && row.structNote.trackRole" class="li-ws-row-track">{{ aggTrackLabel(row.structNote.trackRole) }}</span>
+                  <!-- 说明徽章：按成员关系推导——文件在任一作品的说明文件位即
+                       显示（带轨道角色的双身份成员在其被说明作品里也在场）；纯说
+                       明成员即原伴随说明位 -->
                   <span v-if="isCompanionSomewhere(row.relPath)" class="li-ws-row-track is-companion">说明</span>
                   <span v-if="diffMark(row.relPath)" class="li-ws-row-diff" :class="`is-${diffMark(row.relPath)}`">{{ diffMark(row.relPath) === 'changed' ? 'Δ变更' : diffMark(row.relPath) === 'added' ? '＋新增' : '－消失' }}</span>
                   <span class="li-ws-row-meta">
-                    <!-- 所属作品集标签（交互剧本「规则名跳转与资源列表集标签」帧4=标签组
-                         最前，读作「归到哪」）：集名取快照子行 setName，>24 字截断、悬停给
-                         全名；未归集（setName 空）整节点不渲染=帧5（无占位、无「未归集」） -->
-                    <span v-if="row.setName" class="li-ws-row-decl" :title="`作品集=${row.setName}`">作品集={{ setNameEllipsis(row.setName) }}</span>
+                    <!-- 结构注记标签组（两清单唯一来源·图点 ✚9-✚12、✚15；与目录树
+                         行渲染器同步）：✚15 集归属标签（集名来自兜底加琥珀注明）→
+                         ✚10 未成件标签（可点规则名跳规则管理=帧3 落点）→ ✚9 范围外
+                         标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 -->
+                    <template v-for="tag in rowStructTags(row)" :key="tag.key">
+                      <span
+                        v-if="tag.kind === 'unformed'"
+                        class="li-ws-row-decl li-ws-row-jump"
+                        :title="tag.title"
+                        @click.stop="tag.ruleId && openRuleEdit(tag.ruleId)"
+                      >{{ tag.text }}</span>
+                      <span
+                        v-else-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback'"
+                        class="li-ws-row-incomplete"
+                        :title="tag.title"
+                      >{{ tag.text }}</span>
+                      <span v-else class="li-ws-row-decl" :title="tag.title">{{ tag.text }}</span>
+                    </template>
                     <template v-if="row.final && row.final.length">
                       <span v-for="(d, i) in row.final" :key="i" class="li-ws-row-decl">{{ declLabel(d) }}</span>
                     </template>
@@ -298,7 +313,7 @@
                   <div
                     v-else-if="row.kind === 'file' && row.file"
                     class="li-ws-tree-file"
-                    :class="[row.file.relPath === selectedRelPath ? 'is-selected' : (diffMark(row.file.relPath) ? `is-diff-${diffMark(row.file.relPath)}` : ''), aggHoverClass(row.file.aggWorkKey, row.file.relPath)]"
+                    :class="[row.file.relPath === selectedRelPath ? 'is-selected' : (diffMark(row.file.relPath) ? `is-diff-${diffMark(row.file.relPath)}` : ''), aggHoverClass(row.file, row.file.relPath)]"
                     :style="{ paddingLeft: `${row.depth * 16 + 30}px` }"
                     @click="selectFile(row.file.relPath)"
                     @mouseenter="hoverRel = row.file.relPath"
@@ -315,15 +330,27 @@
                     />
                     <span class="li-ws-row-state" :class="`is-${row.file.state}`" :title="stateLabel(row.file.state)">{{ stateDot(row.file.state) }}</span>
                     <span class="li-ws-tree-fname" :title="row.file.relPath">{{ row.file.fileName }}</span>
-                    <span v-if="aggTrackLabel(row.file.aggTrackRole)" class="li-ws-row-track">{{ aggTrackLabel(row.file.aggTrackRole) }}</span>
+                    <span v-if="row.file.structNote && row.file.structNote.trackRole" class="li-ws-row-track">{{ aggTrackLabel(row.file.structNote.trackRole) }}</span>
                     <!-- 说明徽章：与平铺行同款（成员关系推导） -->
                     <span v-if="isCompanionSomewhere(row.file.relPath)" class="li-ws-row-track is-companion">说明</span>
                     <span v-if="diffMark(row.file.relPath)" class="li-ws-row-diff" :class="`is-${diffMark(row.file.relPath)}`">{{ diffMark(row.file.relPath) === 'changed' ? 'Δ变更' : diffMark(row.file.relPath) === 'added' ? '＋新增' : '－消失' }}</span>
                     <span class="li-ws-row-meta">
-                      <!-- 所属作品集标签（交互剧本「规则名跳转与资源列表集标签」帧4=标签组
-                           最前）：目录树行与平铺行同款（两处渲染器必须同步，否则用户在
-                           目录树视图看不到）；setName 空不渲染=帧5 -->
-                      <span v-if="row.file.setName" class="li-ws-row-decl" :title="`作品集=${row.file.setName}`">作品集={{ setNameEllipsis(row.file.setName) }}</span>
+                      <!-- 结构注记标签组：目录树行与平铺行同款（rowStructTags 单一实现，
+                           两处渲染器必须同步，否则用户在目录树视图看不到） -->
+                      <template v-for="tag in rowStructTags(row.file)" :key="tag.key">
+                        <span
+                          v-if="tag.kind === 'unformed'"
+                          class="li-ws-row-decl li-ws-row-jump"
+                          :title="tag.title"
+                          @click.stop="tag.ruleId && openRuleEdit(tag.ruleId)"
+                        >{{ tag.text }}</span>
+                        <span
+                          v-else-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback'"
+                          class="li-ws-row-incomplete"
+                          :title="tag.title"
+                        >{{ tag.text }}</span>
+                        <span v-else class="li-ws-row-decl" :title="tag.title">{{ tag.text }}</span>
+                      </template>
                       <template v-if="row.file.final && row.file.final.length">
                         <span v-for="(d, di) in row.file.final" :key="di" class="li-ws-row-decl">{{ declLabel(d) }}</span>
                       </template>
@@ -740,24 +767,26 @@
                     </div>
                   </template>
                   <p v-else class="li-ws-empty">无识别结果</p>
-                  <!-- 集归属两行（交互剧本「识别结果补作品集行」帧2B·2026-11-23 用户
-                       裁决=末行）：落在提取明细之后、「命中规则」区之上，只读两行——
-                       集名行 + 来处行（哪张作品集聚合卡的第几行、规则描述）。数据只取
-                       识别快照子行的集归属（setName/setEntryIndex/setRuleId，产出四
-                       求值结论），不读已退役的「提取元数据」集维度（决策7 甲）；帧3：
-                       无集归属（setName 空）不渲染任何节点——不显示占位、不显示「未归集」 -->
+                  <!-- 集归属行（交互剧本「识别结果补作品集行」帧2B=末行的两清单改读
+                       版）：落在提取明细之后、「命中规则」区之上，只读两行——集名行
+                       （数据取作品集清单 snapshot.worksets；✚15 集名来自兜底加琥珀
+                       注明「集名取自作品集标识」）+ 来处行（产集规则）。无集归属不
+                       渲染任何节点——不显示占位、不显示「未归集」 -->
                   <div v-if="selectedSetAttrib" class="li-ws-decl is-set-attrib">
                     <span class="li-ws-decl-main">作品集={{ selectedSetAttrib.name }}</span>
+                    <span v-if="selectedSetAttrib.fallback" class="li-ws-row-incomplete">集名取自作品集标识</span>
                     <span class="li-ws-decl-src">
-                      <span class="li-ws-decl-src-text">作品集聚合 · 第 {{ selectedSetAttrib.entryNo }} 行 · <a v-if="selectedSetAttrib.ruleId" class="li-ws-rule-link" :href="ruleEditRoute(selectedSetAttrib.ruleId)" :title="`跳规则管理子页并打开「${selectedSetAttrib.ruleText}」编辑`">{{ selectedSetAttrib.ruleText }}</a><template v-else>{{ selectedSetAttrib.ruleText }}</template></span>
+                      <span class="li-ws-decl-src-text">作品集规则 · <a v-if="selectedSetAttrib.ruleId" class="li-ws-rule-link" :href="ruleEditRoute(selectedSetAttrib.ruleId)" :title="`跳规则管理子页并打开「${selectedSetAttrib.ruleText}」编辑`">{{ selectedSetAttrib.ruleText }}</a><template v-else>{{ selectedSetAttrib.ruleText }}</template></span>
                     </span>
                   </div>
                 </div>
                 <div class="li-ws-sec">
                   <h4 class="li-ws-sec-title">{{ hitRuleCount ? `命中规则（${hitRuleCount}）` : '命中规则' }}</h4>
+                  <!-- 胶囊清单=selectedFileHitRuleIds（提取段命中档案序在前＋结构规则命中殿后——
+                       结构规则〔作品/作品集/未成件指向〕从不进 matchedRuleIds，只读旧清单则胶囊缺席） -->
                   <div v-if="hitRuleCount" class="li-ws-hit-rules">
                     <a
-                      v-for="rid in selectedFile.matchedRuleIds || []"
+                      v-for="rid in selectedFileHitRuleIds"
                       :key="rid"
                       class="li-ws-hit-pill"
                       :href="ruleEditRoute(rid)"
@@ -914,6 +943,9 @@ import { Events } from '@wailsio/runtime'
 import ParsePanel from './ParsePanel.vue'
 import SetRulePanel from './SetRulePanel.vue'
 import { requestTimeoutMs } from './requestTimeout'
+// 规则编辑弹窗的轨名词表（AGG_ROLE_LABELS）：结构注记「未成件：缺少 ××」「不完整：
+// ××」的轨名与编辑弹窗同源（自决节——用户是在那里写的规则）
+import { AGG_ROLE_LABELS } from './ruleFormModel'
 
 // 双栏主从解析工作区（识别全景 × 手动解析合一，视口锁定：双卡等高填满、各自卡内滚动）：
 // 左卡 = 资源清单（过滤器 + 统计 + 目录树/平铺/疑似作品集三标签滚动体 + 卡头创建任务入口 +
@@ -967,31 +999,13 @@ interface SnapFile {
   clues?: { kind: string; detail: string }[]
   // 剧本G：结构分段线索集（getPanorama 每文件投影；ParsePanel 线索胶囊区消费）
   structClues?: { ref: string; kind: string; label: string; value: string }[]
-  // 多文件聚合段落的归属（getPanorama files 分节直投识别快照同名字段，json 驼峰
-  // 逐字对齐）：aggWorkKey 聚合作品键（"f:"+主导文件相对路径，空=无聚合、独立
-  // 作品）；aggTrackRole 本文件的轨道角色（空=无聚合，行上不渲染轨道标）；
-  // aggWorkType 聚合作品声明的资源类型（随主导文件结论携带，确认框轨别摘要的
-  // 形态判据）
-  aggWorkKey?: string
-  aggTrackRole?: string
-  aggWorkType?: string
-  // 伴随说明成员标记（伴随说明文件内容解析·阶段3）：该文件仅被指派为元数据
-  // 文件（未分配轨道）而归进聚合作品——无轨、不导入、不独立成作品；清单行挂
-  // 「说明」徽章（与 contentState 无关的身份位）、同作品悬停/复选联动照常。
-  aggCompanion?: boolean
-  // 内容扇出键集（扇出归属段落定，json 驼峰逐字对齐识别快照同名字段）：本文件
-  // 的内容声明按键集扇出到各作品；带轨道角色的双身份成员据它推导「其余作品里
-  // 的说明」位形（说明徽章、悬停提示件数与计数附注的成员关系判定）
-  fanoutWorkKeys?: string[]
-  // 集归属（产出四「作品集聚合」求值结论，快照 v4 起在场）：组键+集名+产出
-  // 规则 ID+条目序，四字段同空=不入集；集名非空即文件已被声明归入某作品集——
-  // 「隐藏已识别」口径的集维度事实位（成员可能未在本文件复现集维度终选声明）。
-  // setEntryIndex=规则内条目序（0 起、声明序；快照 omitempty，缺失即首条目），
-  // 识别结果末行「作品集聚合 · 第 N 行 · 规则描述」的定位数据位。
-  setGroupKey?: string
-  setName?: string
-  setRuleId?: string
-  setEntryIndex?: number
+  // 结构匹配文件行注记（快照 v5 起，json 驼峰逐字对齐 recognition.go 同名字段）：
+  // 属哪几件作品（workKeys）、轨名（trackRole）、未成件原因（unformedRuleId/
+  // unformedRole/unformedReason）、是否在导入范围（inImportScope）——识别结果
+  // 展示用派生信息的唯一落档位；作品清单与作品集清单为唯一来源，旧的文件行
+  // 归属字段（聚合作品键/轨道角色/说明成员标记/内容流向键集/集归属四字段）
+  // 已删除、不保留双写（本前端同步停读）。
+  structNote?: SnapStructFileNote
   // 内容采集状态（阶段4 投影位，呈现态数据）：伴随说明成员行的行详情可见原因
   //——rejected=采集过但未按文本产出声明（二进制嗅探拒读或内容全空白）、
   // uncollected=未采集（无内容游标的异常态）；已产内容来源声明的行不带（声明
@@ -1057,6 +1071,62 @@ interface SnapPending {
   candidates: SnapDecl[]
 }
 
+// —— 结构匹配两清单与文件行注记（快照 v5 起，json 驼峰逐字对齐 recognition.go
+// 同名类型）：识别结果以作品清单与作品集清单为唯一来源，行级注明从文件行注记
+// 映射（图点 ✚9-✚12、✚15 的数据位） ——
+
+// 作品的一张轨的成员（轨按类型规约序；只含有成员的轨）
+interface SnapStructTrack {
+  role: string
+  files: string[]
+}
+
+// 作品的一份说明项的挂靠文件（content=内容去向，规则声明面原样复制）
+interface SnapStructNoteMembers {
+  name: string
+  files: string[]
+  content?: string[]
+}
+
+// 作品的完整性缺口（kind=missing/over；count/bound 为 over 时的成员数与规约上界）
+interface SnapStructIncomplete {
+  role: string
+  kind: string
+  count: number
+  bound: number
+}
+
+// 作品清单条目（规则作品在前、单文件作品在后）
+interface SnapStructWork {
+  key: string
+  ruleId?: string
+  workType: string
+  mainFile: string
+  tracks?: SnapStructTrack[]
+  notes?: SnapStructNoteMembers[]
+  incomplete?: SnapStructIncomplete[]
+  thumbnailHasMembers?: boolean
+}
+
+// 作品集清单条目（nameFromFallback=集名来自兜底——✚15「集名取自作品集标识」的数据位）
+interface SnapStructWorkset {
+  ruleId: string
+  identityValue: string
+  name: string
+  nameFromFallback?: boolean
+  memberWorkKeys: string[]
+}
+
+// 文件行注记（属哪几件作品、轨名、未成件原因、是否在导入范围）
+interface SnapStructFileNote {
+  workKeys?: string[]
+  trackRole?: string
+  unformedRuleId?: string
+  unformedRole?: string
+  unformedReason?: string
+  inImportScope?: boolean
+}
+
 interface PanoramaSnapshot {
   schemaVersion: number
   generatedAtMs: number
@@ -1074,6 +1144,12 @@ interface PanoramaSnapshot {
   }[]
   files: SnapFile[]
   groups: SnapGroup[]
+  // 作品清单与作品集清单（结构匹配产物，快照 v5 起；overview 分节第八/九段
+  // 入预算装配分页——大库单文件作品海量形态两清单本体 ~100MB 级，随页整答
+  // 撞 64MB 应答断路器，大库回归修复批拆为逐页装载）：行级注明与集归属的
+  // 来源清单
+  works?: SnapStructWork[]
+  worksets?: SnapStructWorkset[]
   // 剧本v2 疑似作品集候选三清单（主列表恒数组；两分仓 omitempty——动作应答先回、
   // 分仓数据随自动重识别的快照事件到达）
   candidates: SnapCandidate[]
@@ -1136,7 +1212,7 @@ interface WorkSetRowView {
 
 // getPanorama 分节分页回执（后端 workbenchPageReceipt，json 驼峰逐字对齐）：
 // section=本页分节（overview/files/domain）、offset/count=分节序列起点与条数、
-// total=序列总条数（overview=全景六段+决策态三清单+差异集三清单共用下标空间
+// total=序列总条数（overview=全景八段+决策态三清单+差异集三清单共用下标空间
 // 合计）、nextCursor=续拉游标（末页空）、done=本页即末页、generation=快照世代
 //（GeneratedAtMs）
 interface PageReceipt {
@@ -1321,7 +1397,7 @@ const fileHasCollection = computed(() => {
   const m = new Map<string, boolean>()
   for (const f of (snapshot.value && snapshot.value.files) || []) {
     const hasDecl = !!(f.final && f.final.some(d => d.dimension === 'collection'))
-    m.set(f.relPath, hasDecl || !!f.setName)
+    m.set(f.relPath, hasDecl || worksetRelSet.value.has(f.relPath))
   }
   return m
 })
@@ -1571,11 +1647,10 @@ const selectedGroupMember = computed(() => {
   return group.members.find((m) => m.relPath === file.relPath) || null
 })
 
-// 选中文件的提取段命中规则数（matchedRuleIds 为档案序；定群规则不入提取段命中）
-const hitRuleCount = computed<number>(() => {
-  const file = selectedFile.value
-  return file ? (file.matchedRuleIds || []).length : 0
-})
+// 选中文件的命中规则数（「命中规则」区标题计数=胶囊清单长度）：提取段命中
+//（matchedRuleIds 档案序）∪ 结构规则命中（行注记反查——selectedFileHitRuleIds，
+// 定义在两清单索引段；定群规则不入提取段命中，结构规则也不进 matchedRuleIds）
+const hitRuleCount = computed<number>(() => selectedFileHitRuleIds.value.length)
 
 // 终选声明同值折叠展开态（键=声明行下标，仅所点行切换；换选中文件收起全部）
 const sameExpandedIndexes = ref(new Set<number>())
@@ -1648,8 +1723,9 @@ function contentOriginWord(originName?: string): string {
     const sel = selectedFile.value
     for (const w of worksByRel.value.get(sel ? sel.relPath : '') || []) {
       if ((w.files || []).indexOf(member.relPath) < 0) continue
-      if (workPlacementOf(member.relPath, w.workId) === 'member' && member.aggTrackRole) {
-        const label = AGG_TRACK_LABELS[member.aggTrackRole]
+      const role = member.structNote ? member.structNote.trackRole : ''
+      if (workPlacementOf(member.relPath, w.workId) === 'member' && role) {
+        const label = AGG_TRACK_LABELS[role]
         if (label) return label
       }
     }
@@ -1908,21 +1984,22 @@ const ruleNameMap = computed<Record<string, string>>(() => {
 })
 const ruleNameOf = (ruleId: string): string => ruleNameMap.value[ruleId] || ruleId
 
-// 识别结果·集归属两行（交互剧本「识别结果补作品集行」帧2B=末行，2026-11-23 用户
-// 裁决）：数据只取识别快照子行的集归属（setName / setEntryIndex / setRuleId——产出四
-// 「作品集聚合」求值结论），不消费已退役的「提取元数据」集维度（决策7 甲，本剧本
-// 存在的理由）；集名非空即渲染——帧3 无集归属时返回 null（不渲染任何节点，无占位、
-// 无「未归集」字样）。条目序快照 0 起（omitempty 缺失=首条目），呈现按 1 起。
-// 来处行的规则名按「交互剧本-规则名跳转与资源列表集标签」帧2 走既有来源链接形态
-// （ruleId 非空即可点，跳规则管理子页并打开该规则编辑）。
-const selectedSetAttrib = computed<{ name: string; entryNo: number; ruleText: string; ruleId: string } | null>(() => {
+// 识别结果·集归属行（交互剧本「识别结果补作品集行」帧2B=末行的两清单改读版）：
+// 数据只取作品集清单（snapshot.worksets）——选中文件所属作品的集（ruleId/集名/
+// nameFromFallback），不读已退役的「提取元数据」集维度；无集归属时返回 null
+// （不渲染任何节点，无占位、无「未归集」）。fallback=集名来自兜底（✚15 注明
+// 「集名取自作品集标识」）；来处行的规则名走既有来源链接形态（ruleId 非空即可
+// 点，跳规则管理子页并打开该规则编辑）。
+const selectedSetAttrib = computed<{ name: string; fallback: boolean; ruleText: string; ruleId: string } | null>(() => {
   const file = selectedFile.value
-  if (!file || !file.setName) return null
+  if (!file) return null
+  const s = relSetsOf(file.relPath)[0]
+  if (!s) return null
   return {
-    name: file.setName,
-    entryNo: (file.setEntryIndex || 0) + 1,
-    ruleText: file.setRuleId ? ruleNameOf(file.setRuleId) : '',
-    ruleId: file.setRuleId || ''
+    name: s.name,
+    fallback: s.fallback,
+    ruleText: s.ruleId ? ruleNameOf(s.ruleId) : '',
+    ruleId: s.ruleId
   }
 })
 
@@ -1976,15 +2053,15 @@ async function restoreSession(attempt = 0): Promise<string> {
 
 // —— 全景分节分页装载（大载荷分页方案·设计 A/剧本1）—— //
 // 拉取链：overview 逐页（重载荷清单共用下标空间——目录树/序列群/候选三仓/
-// 待裁决明细六段 + 决策态三清单（赋值/忽略/选择集）+ 差异集三清单（变更/
-// 新增/消失）逐页拼接，统计与规则档案态等小字段及决策态/差异集容器每页
-// 随答）→ files 逐页（cursor 串行续拉）→ domain 逐页 → 全部就绪一次性进入
-// 现有呈现（决策3=整体装载，就绪前清单区只显示专用载入态）；每页一请求，
-// 30s 超时按页适用。进度计数=各分节 Page 回执 total/累计 count 汇总（overview
-// 清单条目计入——全景六段+决策态+差异集同口径）。页失败（含超时）→ 暂停出
-// 「载入中断」+「第 X/Y 页失败」断点重试（已收页不重拉）；「世代变更/游标
-// 无效」→ 整轮重拉（回到载入态从头，连续自动重拉至多 2 次后转中断态人工
-// 重启）。
+// 待裁决明细/作品清单/作品集清单八段 + 决策态三清单（赋值/忽略/选择集）+
+// 差异集三清单（变更/新增/消失）逐页拼接，统计与规则档案态等小字段及决策态/
+// 差异集容器每页随答）→ files 逐页（cursor 串行续拉）→ domain 逐页 → 全部
+// 就绪一次性进入现有呈现（决策3=整体装载，就绪前清单区只显示专用载入态）；
+// 每页一请求，30s 超时按页适用。进度计数=各分节 Page 回执 total/累计 count
+// 汇总（overview 清单条目计入——全景八段+决策态+差异集同口径）。页失败（含
+// 超时）→ 暂停出「载入中断」+「第 X/Y 页失败」断点重试（已收页不重拉）；
+// 「世代变更/游标无效」→ 整轮重拉（回到载入态从头，连续自动重拉至多 2 次
+// 后转中断态人工重启）。
 
 // 载入态呈现面（响应式小量；累积的大数组归 PanoLoadRun 普通对象承载，避免
 // 数十万条的深层响应式开销）
@@ -2001,7 +2078,7 @@ interface PanoLoadRun {
   // overview 各页拼接的重载荷清单（首页另携小字段；files 明细恒不在场）
   overview: PanoramaSnapshot | null
   // decisions/diff：overview 各页拼接的决策态三清单/差异集三清单（与全景
-  // 六段同一预算装配分页，容器每页随答、页片逐页追加——大载荷赋值档案与
+  // 八段同一预算装配分页，容器每页随答、页片逐页追加——大载荷赋值档案与
   // 差异清单全量拼接可达）
   decisions: DecisionsView | null
   diff: SnapDiff | null
@@ -2047,7 +2124,8 @@ function resetPanoRun(run: PanoLoadRun): void {
   Object.assign(run, fresh)
 }
 
-// overview 已收清单条目数（全景六段合计；进度计数用）
+// overview 已收清单条目数（全景八段合计；进度计数用——后端 overview 的
+// total 含作品/作品集两清单段，接收计数须同口径才能收敛到 100%）
 function overviewListCount(o: PanoramaSnapshot | null): number {
   if (!o) return 0
   return (
@@ -2056,7 +2134,9 @@ function overviewListCount(o: PanoramaSnapshot | null): number {
     (o.candidates || []).length +
     (o.ignoredCandidates || []).length +
     (o.confirmedCandidates || []).length +
-    (o.pending || []).length
+    (o.pending || []).length +
+    (o.works || []).length +
+    (o.worksets || []).length
   )
 }
 
@@ -2073,7 +2153,7 @@ function diffListCount(d: SnapDiff | null): number {
   return ((d.changed && d.changed.length) || 0) + ((d.added && d.added.length) || 0) + ((d.removed && d.removed.length) || 0)
 }
 
-// 载入进度同步：已接收=各分节累计条目数（overview 清单条目计入——全景六段+
+// 载入进度同步：已接收=各分节累计条目数（overview 清单条目计入——全景八段+
 // 决策态三清单+差异集三清单）；总量=已知分节 total 之和；估算总页数=各分节
 // ceil(total/首页条数) 之和（overview 至少 1 页；未知分节不计），且不低于
 // 失败页号（首页即败时保证「第 X/Y 页」分母可读）
@@ -2136,9 +2216,11 @@ async function runPanoPages(
     }
     const page = resp.page
     if (section === 'overview') {
-      // overview 逐页拼接：首页整体入账（含小字段），后续页只追加六段清单；
-      // 决策态/差异集容器每页随答、三清单页片逐页追加（与全景六段同一预算
-      // 装配分页——大载荷赋值档案/差异清单全量拼接可达）
+      // overview 逐页拼接：首页整体入账（含小字段），后续页只追加八段清单
+      //（作品/作品集两清单自大库回归修复批起为第八/九段——随页整答撞 64MB
+      // 断路器，拆为逐页装载）；决策态/差异集容器每页随答、三清单页片逐页
+      // 追加（与全景八段同一预算装配分页——大载荷赋值档案/差异清单全量拼接
+      // 可达）
       const pan = resp.panorama || null
       if (pan) {
         if (!run.overview) {
@@ -2151,6 +2233,8 @@ async function runPanoPages(
           o.ignoredCandidates = (o.ignoredCandidates || []).concat(pan.ignoredCandidates || [])
           o.confirmedCandidates = (o.confirmedCandidates || []).concat(pan.confirmedCandidates || [])
           o.pending = (o.pending || []).concat(pan.pending || [])
+          o.works = (o.works || []).concat(pan.works || [])
+          o.worksets = (o.worksets || []).concat(pan.worksets || [])
         }
         run.overviewTotal = page.total
         if (run.overviewFirstCount === 0) run.overviewFirstCount = page.count
@@ -2622,24 +2706,25 @@ const worksByRel = computed<Map<string, SelectableWorkView[]>>(() => {
 })
 
 // 行的作品位形（说明成员按成员关系判定的单一实现，分两类）：'member'=导入
-// 成员位；'companion'=说明成员位。带轨道角色的成员（双身份）在归属作品里是
-// 导入成员、在内容键集的其余作品里是说明；不带轨道角色的说明成员
-//（aggCompanion 标记）恒为说明位。
+// 成员位；'companion'=说明成员位。判定改读作品清单（两清单唯一来源）：文件在
+// 该作品的主文件或轨成员位=member；仅在该作品的说明文件位=说明成员位；双身
+// 份成员（轨+说明同作品）在归属作品里按导入成员计。
 const workPlacementOf = (rel: string, workId: string): 'member' | 'companion' => {
-  const f = fileByRel.value.get(rel)
-  if (!f) return 'member'
-  if (f.aggCompanion) return 'companion'
-  if (f.aggTrackRole && f.aggWorkKey && workId !== f.aggWorkKey) return 'companion'
+  const w = structWorkByKey.value.get(workId)
+  if (!w) return 'member'
+  if (w.mainFile === rel) return 'member'
+  for (const t of w.tracks || []) {
+    if ((t.files || []).indexOf(rel) >= 0) return 'member'
+  }
+  for (const n of w.notes || []) {
+    if ((n.files || []).indexOf(rel) >= 0) return 'companion'
+  }
   return 'member'
 }
 
-// 「说明」徽章判定：文件在任一所属作品里是说明成员位即显示。
-const isCompanionSomewhere = (rel: string): boolean => {
-  for (const w of worksByRel.value.get(rel) || []) {
-    if (workPlacementOf(rel, w.workId) === 'companion') return true
-  }
-  return false
-}
+// 「说明」徽章判定：文件在任一作品的说明文件位（且不同作品里非轨成员）即显示
+// ——按作品清单一次建集（行级虚拟滚动逐行查表）。
+const isCompanionSomewhere = (rel: string): boolean => companionRelSet.value.has(rel)
 
 // 行复选显示态：任一所属作品在选即亮——扇出说明文件勾选任一目标作品即随该
 // 作品任务并入（每件各计说明×1）；双身份成员的所属作品或被说明作品在选也
@@ -2667,15 +2752,23 @@ const isRelSelectable = (rel: string): boolean => {
   return !!list && list.length === 1 && list[0].selectable
 }
 // 行复选悬停提示：双身份成员=轨名成员；同时是 N 件作品的说明文件（勾选所在
-// 作品即随任务并入）——轨名取该文件的轨道标签、件数取被说明的作品数；纯说
-// 明成员=扇出形态既有文案；其余=不可选原因或空
+// 作品即随任务并入）——轨名取该文件行注记的轨道标签、件数取被说明的作品数；
+// 纯说明成员=扇出形态既有文案；范围外行=✚9 提示「不在单文件作品范围，也未被
+// 规则纳入——要导入请写规则」；未成件行=✚10 提示（与行标签悬停同文）；其余=
+// 不可选原因或空
 const workHintOf = (rel: string): string => {
   const list = worksByRel.value.get(rel)
-  if (!list || list.length === 0) return '不在可选作品域'
+  if (!list || list.length === 0) {
+    const f = fileByRel.value.get(rel)
+    const note = f && f.structNote
+    if (note && note.unformedRole) return unformedHintOf(note)
+    if (note && !note.inImportScope) return '不在单文件作品范围，也未被规则纳入——要导入请写规则'
+    return '不在可选作品域'
+  }
   const companions = list.filter((w) => workPlacementOf(rel, w.workId) === 'companion').length
   if (companions > 0) {
     const f = fileByRel.value.get(rel)
-    const role = f && f.aggTrackRole ? AGG_TRACK_LABELS[f.aggTrackRole] || f.aggTrackRole : ''
+    const role = f && f.structNote && f.structNote.trackRole ? AGG_TRACK_LABELS[f.structNote.trackRole] || f.structNote.trackRole : ''
     if (role) return `${role}成员；同时是 ${companions} 件作品的说明文件（勾选所在作品即随任务并入）`
     if (list.length > 1) return `说明文件·扇出到 ${companions} 件作品（勾选任一目标作品即随任务并入）`
   }
@@ -2701,9 +2794,211 @@ const fileByRel = computed<Map<string, SnapFile>>(() => {
   return index
 })
 
+// —— 结构匹配两清单索引与行级注记映射（图点 ✚9-✚12、✚15 的实现落点）—— //
+
+// 两清单（识别结果唯一来源；overview 分节第八/九段逐页装载拼接——大库回归
+// 修复批拆出分页，行级注记消费面语义不变）
+const structWorks = computed<SnapStructWork[]>(() => (snapshot.value ? snapshot.value.works : null) || [])
+const structWorksets = computed<SnapStructWorkset[]>(() => (snapshot.value ? snapshot.value.worksets : null) || [])
+
+// 作品键索引（行注记 workKeys → 作品清单条目的寻址表）
+const structWorkByKey = computed<Map<string, SnapStructWork>>(() => {
+  const index = new Map<string, SnapStructWork>()
+  for (const w of structWorks.value) index.set(w.key, w)
+  return index
+})
+
+// 「命中规则」区胶囊清单（提取段 ∪ 结构的单一实现）：matchedRuleIds 为档案序
+// 在前；结构命中=行注记反查——workKeys 逐键反查作品清单的 ruleId（作品/作品集
+// 两类规则的归属面）∪ unformedRuleId（未成件回落指向的规则），按注记序去重殿后。
+// 结构规则从不进 matchedRuleIds（提取段按 Pattern 在场过滤），只读旧清单则结构
+// 规则胶囊缺席——本位即同根因连带修复位（「按规则命中选」的映射见 structRuleWorkKeys）
+const selectedFileHitRuleIds = computed<string[]>(() => {
+  const file = selectedFile.value
+  if (!file) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const rid of file.matchedRuleIds || []) {
+    if (seen.has(rid)) continue
+    seen.add(rid)
+    out.push(rid)
+  }
+  const note = file.structNote
+  if (note) {
+    for (const key of note.workKeys || []) {
+      const rid = structWorkByKey.value.get(key)?.ruleId
+      if (!rid || seen.has(rid)) continue
+      seen.add(rid)
+      out.push(rid)
+    }
+    const unformed = note.unformedRuleId || ''
+    if (unformed && !seen.has(unformed)) {
+      seen.add(unformed)
+      out.push(unformed)
+    }
+  }
+  return out
+})
+
+// 说明成员位文件集：仅在任一作品的说明文件位（该作品的轨成员位不同时在场）
+// ——「说明」徽章判定集（含双身份成员在被说明作品的位形；轨+说明同作品按轨计）
+const companionRelSet = computed<Set<string>>(() => {
+  const set = new Set<string>()
+  for (const w of structWorks.value) {
+    const trackFiles = new Set<string>()
+    for (const t of w.tracks || []) {
+      for (const rel of t.files || []) trackFiles.add(rel)
+    }
+    for (const n of w.notes || []) {
+      for (const rel of n.files || []) if (!trackFiles.has(rel)) set.add(rel)
+    }
+  }
+  return set
+})
+
+// 作品键 → 所在作品集（归入后集归属以规则为准、先到先得——首个含它的集）
+const worksetByWorkKey = computed<Map<string, SnapStructWorkset>>(() => {
+  const index = new Map<string, SnapStructWorkset>()
+  for (const ws of structWorksets.value) {
+    for (const k of ws.memberWorkKeys || []) if (!index.has(k)) index.set(k, ws)
+  }
+  return index
+})
+
+// 已被作品集清单纳入的文件键集（候选卡墙「隐藏已识别」的集维度事实位——旧
+// 集归属字段退役后由本集推导）
+const worksetRelSet = computed<Set<string>>(() => {
+  const set = new Set<string>()
+  for (const ws of structWorksets.value) {
+    for (const k of ws.memberWorkKeys || []) {
+      const w = structWorkByKey.value.get(k)
+      if (!w) continue
+      set.add(w.mainFile)
+      for (const t of w.tracks || []) {
+        for (const rel of t.files || []) set.add(rel)
+      }
+      for (const n of w.notes || []) {
+        for (const rel of n.files || []) set.add(rel)
+      }
+    }
+  }
+  return set
+})
+
+// 未成件「缺少 ××」的轨名（✚10·自决节）：用规则编辑弹窗的轨名词表
+//（AGG_ROLE_LABELS，ruleFormModel.ts）；未知角色值照原样呈现（与编辑弹窗同口径）
+const structRoleLabel = (role: string): string => AGG_ROLE_LABELS[role] || role
+
+// 未成件行的悬停提示（决策3 帧2·图逐字）：规则名取注记指向的规则 ID（已删规则
+// 回退规则编码）
+const unformedHintOf = (note: SnapStructFileNote): string => {
+  const missing = structRoleLabel(note.unformedRole || '')
+  const ruleName = note.unformedRuleId ? ruleNameOf(note.unformedRuleId) : ''
+  return ruleName ? `未按规则「${ruleName}」成件：缺少 ${missing}` : `未成件：缺少 ${missing}`
+}
+
+// 文件的集归属标签位（✚15）：文件所属作品落入的作品集（去重保序）——集名 +
+// 集名是否来自兜底（作品集清单为源）
+interface RelSetTag {
+  ruleId: string
+  name: string
+  fallback: boolean
+}
+const relSetsOf = (rel: string): RelSetTag[] => {
+  const f = fileByRel.value.get(rel)
+  const note = f && f.structNote
+  const out: RelSetTag[] = []
+  const seen = new Set<string>()
+  for (const k of (note && note.workKeys) || []) {
+    const ws = worksetByWorkKey.value.get(k)
+    if (!ws) continue
+    const dedupe = ws.ruleId + '\u0000' + ws.name
+    if (seen.has(dedupe)) continue
+    seen.add(dedupe)
+    out.push({ ruleId: ws.ruleId, name: ws.name, fallback: !!ws.nameFromFallback })
+  }
+  return out
+}
+
+// 行的不完整标签文案（✚11）：行所属作品的完整性缺口逐条映射（kind=missing/
+// over；跨所属作品去重）——「不完整：缺少 ××」/「不完整：×× N 份（上界 M）」，
+// 轨名用规则编辑弹窗轨名词表
+const incompleteTagsOf = (rel: string): string[] => {
+  const f = fileByRel.value.get(rel)
+  const note = f && f.structNote
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const k of (note && note.workKeys) || []) {
+    const w = structWorkByKey.value.get(k)
+    for (const inc of (w && w.incomplete) || []) {
+      const label = structRoleLabel(inc.role)
+      const text = inc.kind === 'missing'
+        ? `不完整：缺少 ${label}`
+        : `不完整：${label} ${inc.count} 份（上界 ${inc.bound}）`
+      if (!seen.has(text)) {
+        seen.add(text)
+        out.push(text)
+      }
+    }
+  }
+  return out
+}
+
+// 行级结构注记标签（平铺/目录树两处渲染器共用的单一实现，按图点序）：
+// ✚15 集归属标签（+兜底注明）→ ✚10 未成件标签（可点规则名=跳规则管理落点）→
+// ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签
+interface RowStructTag {
+  key: string
+  kind: 'set' | 'set-fallback' | 'unformed' | 'outofscope' | 'shared' | 'incomplete'
+  text: string
+  title: string
+  ruleId?: string
+}
+const rowStructTags = (f: SnapFile): RowStructTag[] => {
+  const out: RowStructTag[] = []
+  for (const s of relSetsOf(f.relPath)) {
+    // 集名 >24 字截断在行标（悬停给全名——「规则名跳转与资源列表集标签」帧4 口径）
+    out.push({ key: `set:${s.ruleId}:${s.name}`, kind: 'set', text: `作品集=${setNameEllipsis(s.name)}`, title: `作品集=${s.name}` })
+    if (s.fallback) {
+      out.push({ key: `setfb:${s.ruleId}:${s.name}`, kind: 'set-fallback', text: '集名取自作品集标识', title: '集名取自作品集标识' })
+    }
+  }
+  const note = f.structNote
+  if (note) {
+    if (note.unformedRole || note.unformedRuleId) {
+      // ✚10 未成件：缺少 ××（轨名=编辑弹窗轨名）+ 去向尾缀（能否勾选按在不在
+      // 单文件作品范围：范围外=不可勾选、在范围=已按单文件作品处理可勾选）；
+      // 去向两态各自成整句字面（帧文案机检的逐字段）
+      const missing = structRoleLabel(note.unformedRole || '')
+      const text = note.inImportScope
+        ? `未成件：缺少 ${missing} · 已按单文件作品处理`
+        : `未成件：缺少 ${missing} · 不在导入范围`
+      out.push({
+        key: 'unformed',
+        kind: 'unformed',
+        text,
+        title: unformedHintOf(note),
+        ruleId: note.unformedRuleId
+      })
+    } else if (!note.inImportScope && (note.workKeys || []).length === 0) {
+      // ✚9 范围外：列出、不可勾选、注明原因
+      out.push({ key: 'outofscope', kind: 'outofscope', text: '不在导入范围', title: '不在单文件作品范围，也未被规则纳入——要导入请写规则' })
+    }
+    const n = (note.workKeys || []).length
+    if (n > 1) {
+      // ✚12 共用文件：被几件作品共用
+      out.push({ key: 'shared', kind: 'shared', text: `属 ${n} 件作品`, title: `属 ${n} 件作品` })
+    }
+  }
+  for (const text of incompleteTagsOf(f.relPath)) {
+    out.push({ key: `inc:${text}`, kind: 'incomplete', text, title: text })
+  }
+  return out
+}
+
 // —— 多文件聚合呈现（剧本1/剧本2：行自身轨道标 + 悬停同作品联动 + 确认框子任务明细） —— //
 
-// 轨道角色 → 行级轨道标中文名（aggTrackRole 值=SDK StoreType 8 值封闭枚举）。
+// 轨道角色 → 行级轨道标中文名（行注记 trackRole 值=SDK StoreType 8 值封闭枚举）。
 // 四主轨为剧本帧文案逐字（视频轨/字幕轨/图片轨/正文轨）；其余角色口径——
 // 缩略图轨/视频原料轨/音频原料轨/音频主体轨（分离流「原料」与可播放「主体」
 // 在行标上以名区分）；未知角色值照原样呈现（不虚构中文）
@@ -2743,7 +3038,7 @@ const companionContentStateText = (state: string): string => {
 
 // 悬停联动（剧本1 帧2/帧4·剧本B 帧1/帧5）：指针悬停行时记录其相对路径，与它
 // 「同属至少一件作品」的行整行高亮（含指针行，共同表达「这几行同进一件作品」）
-// ——聚合成员行按 aggWorkKey 等值互链（快照键直达，大作品不依赖域投影成员表），
+// ——成员行按行注记的作品键集相交互链（快照键直达，大作品不依赖域投影成员表），
 // 扇出说明文件与它的每件目标作品行按共作品互链（一 txt 多作品的随组联动：悬停
 // txt 亮起全部目标作品行、悬停作品行亮起随它的说明行）；无互链对象的独立行
 // 保持原生悬停底色。平铺/目录树两种模式共用。移开即恢复。
@@ -2753,21 +3048,47 @@ const hoverWorks = computed<SelectableWorkView[]>(() => {
   if (!hoverRel.value) return []
   return worksByRel.value.get(hoverRel.value) || []
 })
-// 指针行自身是否着色：仅当确有互链对象（同键成员或共作品行）
+// 作品清单条目的成员数（主文件+各轨+各说明并集——判定是否多成员作品）
+const structWorkMemberCount = (w: SnapStructWork): number => {
+  const members = new Set<string>()
+  for (const t of w.tracks || []) {
+    for (const rel of t.files || []) members.add(rel)
+  }
+  for (const n of w.notes || []) {
+    for (const rel of n.files || []) members.add(rel)
+  }
+  members.add(w.mainFile)
+  return members.size
+}
+// 指针行自身是否着色：仅当确有互链对象（同作品的多成员行或共作品行）
 const hoverHasLink = computed(() => {
-  if (hoverFile.value && hoverFile.value.aggWorkKey) return true
+  const f = hoverFile.value
+  const keys = f && f.structNote ? f.structNote.workKeys : null
+  if (keys) {
+    for (const k of keys) {
+      const w = structWorkByKey.value.get(k)
+      if (w && structWorkMemberCount(w) > 1) return true
+    }
+  }
   for (const w of hoverWorks.value) {
     if (w.files && w.files.length > 1) return true
   }
   return false
 })
-const aggHoverClass = (key: string | undefined, rel: string): string => {
+const aggHoverClass = (f: SnapFile | undefined, rel: string): string => {
   const x = hoverRel.value
   if (!x) return ''
   if (rel === x) return hoverHasLink.value ? 'is-agg-hover' : ''
-  const f = hoverFile.value
-  if (!f) return ''
-  if (key && key === f.aggWorkKey) return 'is-agg-hover'
+  const hf = hoverFile.value
+  if (!hf) return ''
+  // 快照键直达：行注记的作品键集与悬停行的作品键集相交即互链
+  const keys = f && f.structNote ? f.structNote.workKeys : null
+  const xKeys = hf.structNote ? hf.structNote.workKeys : null
+  if (keys && xKeys) {
+    for (const k of keys) {
+      if (xKeys.indexOf(k) >= 0) return 'is-agg-hover'
+    }
+  }
   const ws = worksByRel.value.get(rel)
   if (ws) {
     for (const w of hoverWorks.value) {
@@ -2797,44 +3118,24 @@ const aggregatedWorkLabel = (w: SelectableWorkView): string => {
   return w.dirRelKey ? `${w.dirRelKey} · ${stem}` : stem
 }
 
-// 确认框轨别摘要（按 role 归并，清单序）：article 形态=「图文」（帧文案逐字）；
-// 其余形态=主导角色短名 + 伴随角色×N 通用式（video 形态据此自然产出
-// 「视频 + 字幕×2」，无伴随=仅主导短名如「视频」）；伴随说明成员不占轨，
-// 尾缀「说明×N」（剧本1 帧6「视频 + 字幕×1 + 说明×1」/剧本2 帧5「图片 +
-// 说明×1」——companionCount 数据位）
+// 确认框轨别摘要（按作品清单条目归并，轨按规约序）：article 形态=「图文」（帧
+// 文案逐字）；其余形态=各轨角色短名 + 超一份轨的 ×N（video 形态据此自然产出
+// 「视频 + 字幕×2」，无伴随=仅主轨短名如「视频」）；说明成员不占轨，尾缀
+// 「说明×N」（companionCount 数据位）
 const aggregatedTrackSummary = (w: SelectableWorkView): string => {
-  const files = w.files || []
-  // 轨别按成员关系取：文件在本作品里是导入成员位才计轨（双身份成员在被说明
-  // 作品的成员表里是说明、不计轨——由尾缀「说明×N」承载）
-  const roleOf = (rel: string): string => {
-    if (workPlacementOf(rel, w.workId) !== 'member') return ''
-    const f = fileByRel.value.get(rel)
-    return f && f.aggTrackRole ? f.aggTrackRole : ''
-  }
-  const leadFile = files.length > 0 ? fileByRel.value.get(files[0]) : null
-  if (leadFile && leadFile.aggWorkType === 'article') {
+  const sw = structWorkByKey.value.get(w.workId)
+  if (!sw) return ''
+  if (sw.workType === 'article') {
     return (w.companionCount || 0) > 0 ? `图文 + 说明×${w.companionCount}` : '图文'
   }
   const shortOf = (role: string): string => AGG_TRACK_SHORTS[role] || role
   const parts: string[] = []
-  const order: string[] = []
-  const counts = new Map<string, number>()
-  for (const rel of files.slice(1)) {
-    const role = roleOf(rel)
-    if (!role) continue
-    const name = shortOf(role)
-    if (!counts.has(name)) {
-      order.push(name)
-      counts.set(name, 0)
-    }
-    counts.set(name, (counts.get(name) || 0) + 1)
-  }
-  for (const name of order) {
-    const n = counts.get(name) || 0
+  for (const t of sw.tracks || []) {
+    const n = (t.files || []).length
+    if (n <= 0) continue
+    const name = shortOf(t.role)
     parts.push(n > 1 ? `${name}×${n}` : name)
   }
-  const lead = files.length > 0 ? shortOf(roleOf(files[0])) : ''
-  if (lead) parts.unshift(lead)
   if ((w.companionCount || 0) > 0) parts.push(`说明×${w.companionCount}`)
   return parts.join(' + ')
 }
@@ -2912,16 +3213,61 @@ const ruleOptions = computed(() =>
   ((snapshot.value ? snapshot.value.ruleStats : null) || []).filter((r) => r.hitCount > 0)
 )
 
+// 结构规则（作品/作品集）的「规则 ID → 命中作品键集」本地映射——「按规则命中
+// 选」的事实源（口径与后端 structureRuleHitCounts 同构读两张清单与行注记）：
+// 作品规则=其名下各作品键（主文件/轨成员/说明文件的归属面都指向同一件作品——
+// 选择粒度是作品整件）∪ 未成件注记行的回落作品键（范围内未成件文件=其单文件
+// 作品键 f:{相对路径}，与选择域键形态同源〔selection.go workKeyPrefixFile〕；
+// 范围外键不在选择域、经作品索引寻址自然落空）；作品集规则=成员作品键（勾选
+// 落在成员作品上）。两清单经分节装载完成后全量在内存，选择低频、O(成员引用数)
+// 重算无虞；后端投影方案撞 8MB 分节软界/落档膨胀已否决。
+const structRuleWorkKeys = computed<Map<string, Set<string>>>(() => {
+  const map = new Map<string, Set<string>>()
+  const add = (ruleId: string, workKey: string): void => {
+    if (!ruleId || !workKey) return
+    let set = map.get(ruleId)
+    if (!set) {
+      set = new Set<string>()
+      map.set(ruleId, set)
+    }
+    set.add(workKey)
+  }
+  for (const w of structWorks.value) {
+    if (w.ruleId) add(w.ruleId, w.key)
+  }
+  for (const ws of structWorksets.value) {
+    for (const key of ws.memberWorkKeys || []) add(ws.ruleId, key)
+  }
+  for (const f of (snapshot.value ? snapshot.value.files : null) || []) {
+    const unformed = f.structNote && f.structNote.unformedRuleId
+    if (unformed) add(unformed, `f:${f.relPath}`)
+  }
+  return map
+})
+
 function onRulePick(): void {
   const ruleId = rulePick.value
   rulePick.value = ''
   if (!ruleId) return
-  const hit = allWorks.value.filter((w) =>
-    w.files.some((rel) => {
-      const f = fileByRel.value.get(rel)
-      return !!f && (f.matchedRuleIds || []).indexOf(ruleId) >= 0
-    })
-  )
+  // 结构规则命中走本地映射（结构规则从不进 matchedRuleIds——提取段按 Pattern
+  // 在场过滤，旧命中痕迹路径对其恒空集，下拉有项而选中恒空的断链即根因）；映射
+  // 缺席=元数据规则，回归既有 matchedRuleIds 路径照旧
+  const keys = structRuleWorkKeys.value.get(ruleId)
+  let hit: SelectableWorkView[]
+  if (keys) {
+    hit = []
+    for (const key of keys) {
+      const w = workIndex.value.get(key)
+      if (w) hit.push(w)
+    }
+  } else {
+    hit = allWorks.value.filter((w) =>
+      w.files.some((rel) => {
+        const f = fileByRel.value.get(rel)
+        return !!f && (f.matchedRuleIds || []).indexOf(ruleId) >= 0
+      })
+    )
+  }
   addWorks(hit, true)
 }
 
@@ -4202,6 +4548,24 @@ onUnmounted(() => {
   color: var(--app-text-regular);
 }
 
+/* 结构注记·琥珀标签（图点 ✚11 不完整／✚15 集名取自作品集标识）：警示色小签，
+   与行级灰签（li-ws-row-decl）分野 */
+.li-ws-row-incomplete {
+  padding: 1px 6px;
+  border-radius: var(--app-radius-sm);
+  background: var(--app-tag-warning-bg);
+  color: var(--app-tag-warning-text);
+}
+
+/* 未成件标签的规则名跳转落点（✚10·决策3 帧3「点提示里的规则名跳规则管理」）：
+   可点形态与既有规则链接同语汇（指针手型；跳转实机断言留阶段12） */
+.li-ws-row-jump {
+  cursor: pointer;
+}
+.li-ws-row-jump:hover {
+  color: var(--app-color-primary);
+}
+
 .li-ws-row-clue {
   padding: 1px 6px;
   border-radius: var(--app-radius-sm);
@@ -4328,7 +4692,7 @@ onUnmounted(() => {
 }
 
 /* 悬停联动（剧本1 帧2/帧4·剧本B 帧1/帧5）：指针悬停行→共作品行整行高亮
-   （聚合成员按 aggWorkKey 等值、扇出说明文件与各目标作品行互链；含指针行，
+   （聚合成员按行注记作品键集相交互链、扇出说明文件与各目标作品行互链；含指针行，
    主色淡底；置于原生 :hover 之后同特异性覆盖灰底）；独立行无联动 */
 .li-ws-row.is-agg-hover,
 .li-ws-tree-file.is-agg-hover {

@@ -1,5 +1,5 @@
 // 作用域附件（refScope·阶段2）的构造期校验与门段行扫描锚：校验五则迁移
-//（自引用/悬空/环/聚合互斥/重复段接线）+ 供给方纯目录合格性（裁决③）+
+// （自引用/悬空/环/聚合互斥/重复段接线）+ 供给方纯目录合格性（裁决③）+
 // 聚合轨行禁附件（自决4）+ 门段 needed 收集的行扫描口径（启用过滤、括号
 // 子组递归）+ 提取段与目录含义回放的双通道一致性（裁决⑦）。
 package main
@@ -186,29 +186,9 @@ func TestRefScopeValidationMatrix(t *testing.T) {
 			t.Fatalf("供给方与消费方均应载入: %v", ids)
 		}
 	})
-	t.Run("聚合供给方拒绝", func(t *testing.T) {
-		agg := aggTailExtEntry("agg-provider", CondxTargetFile, "{标题}_{序号}", nil, "title")
-		consumer := scopeRuleJSON("consumer", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach("agg-provider", 1)})}, nil)
-		profile, errs := ParseProfile(scopeProfileJSON(t, *agg, consumer))
-		if scopeLoadedIDs(profile)["consumer"] {
-			t.Fatalf("聚合供给方条目应跳过")
-		}
-		if len(errs) != 1 || !strings.Contains(scopeErrText(errs), "聚合规则") {
-			t.Fatalf("聚合供给方应恰一条告警: %v", errs)
-		}
-	})
-	t.Run("聚合轨行禁附件", func(t *testing.T) {
-		// 聚合轨行携带 refScope → 构造期即拒（自决4：聚合段不跑门段通道）。
-		agg := aggTailExtEntry("agg-scope", CondxTargetDir, "{标题}",
-			[]CondxAttach{refScopeAttach("some-provider", 1)}, "title")
-		profile, errs := ParseProfile(scopeProfileJSON(t, *agg))
-		if scopeLoadedIDs(profile)["agg-scope"] {
-			t.Fatalf("聚合轨行携带作用域附件应跳过")
-		}
-		if len(errs) != 1 || !strings.Contains(scopeErrText(errs), "作用域附件") {
-			t.Fatalf("聚合轨行附件应恰一条告警: %v", errs)
-		}
-	})
+	// 【已删除·聚合类别退役】原「聚合供给方拒绝」「聚合轨行禁附件」两子测随
+	// 旧聚合模型退役删除：聚合类别无落档形态；供给方含文件行的拒绝由
+	// 「供给方非纯目录拒绝」「供给方子组混文件行拒绝」按纯目录合格性承接。
 	t.Run("供给方非纯目录拒绝", func(t *testing.T) {
 		// 供给方混入文件行（目录行+文件行组合）→ 非纯目录。
 		mixed := scopeRuleJSON("mixed", []CondxRow{
@@ -298,8 +278,8 @@ func TestRefScopeValidationMatrix(t *testing.T) {
 		}, nil)
 		consumer := scopeRuleJSON("consumer", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach("repeat-provider", 1)})},
 			[]ExtractionAction{{Dimension: DimTag, From: FromConstant, Constant: "x", When: &CondExpr{
-				Kind: ExprNotEqual,
-				Left: &CondExpr{Kind: ExprCapture, CaptureName: "repeat-provider.r1.tag"},
+				Kind:  ExprNotEqual,
+				Left:  &CondExpr{Kind: ExprCapture, CaptureName: "repeat-provider.r1.tag"},
 				Right: &CondExpr{Kind: ExprString, Str: "y"},
 			}}})
 		profile, errs := ParseProfile(scopeProfileJSON(t, repeatProvider, consumer))
@@ -407,7 +387,7 @@ func TestRefScopeGateNeededRowScan(t *testing.T) {
 // —— 提取段与目录含义回放的双通道一致性（裁决⑦）——
 
 // TestRefScopeDirMeaningConsistency 同一供给方/消费规则对在提取段
-//（runRefEval）与目录含义回放（dirMeaningReplay）两通道口径一致：供给方
+// （runRefEval）与目录含义回放（dirMeaningReplay）两通道口径一致：供给方
 // 命中链上消费规则覆盖目标层、无供给方祖先链两通道同判零覆盖——回放走同
 // 一门段入口（needed 行扫描）与同一层距阶梯判据。
 func TestRefScopeDirMeaningConsistency(t *testing.T) {

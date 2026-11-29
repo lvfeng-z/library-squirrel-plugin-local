@@ -170,7 +170,7 @@ func recognizedSelectionFixture(t *testing.T, assigns map[string]SessionAssignme
 
 // TestDeriveWorkDomain 选择域推导：每个文件各自成一件单文件作品（键=前缀+相对
 // 路径，同目录落单文件互不捆绑）；GroupKey 非空成员按「目录+分组键」归集为集
-//（集=序列群，成员按集内序）；可选性=文件已识别且无待裁决（未识别/待裁决仅
+// （集=序列群，成员按集内序）；可选性=文件已识别且无待裁决（未识别/待裁决仅
 // 自身不可选，不连坐同目录其他文件）。
 func TestDeriveWorkDomain(t *testing.T) {
 	root, m, _ := recognizedSelectionFixture(t, nil)
@@ -227,10 +227,10 @@ func TestDeriveWorkDomain(t *testing.T) {
 
 	// 可选性按文件：未识别/待裁决仅自身不可选，不连坐同目录其他文件
 	for id, wantSelectable := range map[string]bool{
-		"f:未识别/随便.txt":         false,
-		"f:序列/落单_009.jpg":      false,
-		"f:冲突/AB.jpg":            false,
-		"f:库内作者名.jpg":           true,
+		"f:未识别/随便.txt":       false,
+		"f:序列/落单_009.jpg":    false,
+		"f:冲突/AB.jpg":        false,
+		"f:库内作者名.jpg":        true,
 		"f:已识别/【作者A】标题1.jpg": true,
 	} {
 		work := byID[id]
@@ -256,16 +256,28 @@ func TestDeriveWorkDomain(t *testing.T) {
 func TestDeriveWorkDomainAggregatedWorksMerge(t *testing.T) {
 	aggKey := "f:剧集/ep01.mp4"
 	snap := &RecognitionSnapshot{
+		// 阶段6 机械修复：旧文件行聚合字段已删除，成员关系改由作品清单承载
+		Works: []SnapStructWork{{
+			Key: aggKey, WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集/ep01.mp4",
+			Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集/ep01.mp4"}},
+				{Role: contract.StoreTypeSubtitle, Files: []string{"剧集/ep01.en.srt", "剧集/ep01.zh.srt"}},
+			},
+		}, {
+			// 落单文件按单文件作品范围表各自成件（作品清单为唯一来源——阶段5
+			// 消费面口径：选择域不再从文件行派生单文件作品）
+			Key: "f:落单/readme.txt", WorkType: sdkdto.ResourceTypeDocument, MainFile: "落单/readme.txt",
+			Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleDocument, Files: []string{"落单/readme.txt"}},
+			},
+		}},
 		Files: []SnapFile{
 			// 快照序伴随成员在前（字幕字典序先于视频）、主导文件殿后
-			{RelPath: "剧集/ep01.en.srt", FileName: "ep01.en.srt", DirRelKey: "剧集", State: snapStatePlain,
-				AggWorkKey: aggKey, AggTrackRole: contract.StoreTypeSubtitle},
+			{RelPath: "剧集/ep01.en.srt", FileName: "ep01.en.srt", DirRelKey: "剧集", State: snapStatePlain},
 			{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified,
 				Final:    []SnapDecl{{Dimension: string(DimTitle), Value: "inner world"}},
-				GroupKey: "第一季", GroupSeq: 2,
-				AggWorkKey: aggKey, AggTrackRole: sdkdto.StoreRoleVideoMain},
-			{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStatePlain,
-				AggWorkKey: aggKey, AggTrackRole: contract.StoreTypeSubtitle},
+				GroupKey: "第一季", GroupSeq: 2},
+			{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStatePlain},
 			{RelPath: "落单/readme.txt", FileName: "readme.txt", DirRelKey: "落单", State: snapStatePlain},
 		},
 	}
@@ -312,15 +324,30 @@ func TestDeriveWorkDomainAggregatedWorksMerge(t *testing.T) {
 func TestDeriveWorkDomainCompanionMembersAndCount(t *testing.T) {
 	aggKey := "f:inner/ep01.mp4"
 	snap := &RecognitionSnapshot{
+		// 阶段6 机械修复：旧文件行聚合字段已删除，成员关系改由作品清单承载
+		Works: []SnapStructWork{{
+			Key: aggKey, WorkType: sdkdto.ResourceTypeVideo, MainFile: "inner/ep01.mp4",
+			Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"inner/ep01.mp4"}},
+				{Role: contract.StoreTypeSubtitle, Files: []string{"inner/ep01.zh.srt"}},
+			},
+			Notes: []SnapStructNoteMembers{
+				{Name: "说明甲", Files: []string{"inner/ep01.nfo"}},
+				{Name: "说明乙", Files: []string{"inner/ep01.txt"}},
+			},
+		}, {
+			// 落单文件按单文件作品范围表各自成件（作品清单为唯一来源——阶段5
+			// 消费面口径：选择域不再从文件行派生单文件作品）
+			Key: "f:落单/readme.txt", WorkType: sdkdto.ResourceTypeDocument, MainFile: "落单/readme.txt",
+			Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleDocument, Files: []string{"落单/readme.txt"}},
+			},
+		}},
 		Files: []SnapFile{
-			{RelPath: "inner/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "inner", State: snapStateIdentified,
-				AggWorkKey: aggKey, AggTrackRole: sdkdto.StoreRoleVideoMain},
-			{RelPath: "inner/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "inner", State: snapStatePlain,
-				AggWorkKey: aggKey, AggTrackRole: contract.StoreTypeSubtitle},
-			{RelPath: "inner/ep01.nfo", FileName: "ep01.nfo", DirRelKey: "inner", State: snapStatePlain,
-				AggWorkKey: aggKey, AggCompanion: true},
-			{RelPath: "inner/ep01.txt", FileName: "ep01.txt", DirRelKey: "inner", State: snapStatePlain,
-				AggWorkKey: aggKey, AggCompanion: true},
+			{RelPath: "inner/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "inner", State: snapStateIdentified},
+			{RelPath: "inner/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "inner", State: snapStatePlain},
+			{RelPath: "inner/ep01.nfo", FileName: "ep01.nfo", DirRelKey: "inner", State: snapStatePlain},
+			{RelPath: "inner/ep01.txt", FileName: "ep01.txt", DirRelKey: "inner", State: snapStatePlain},
 			{RelPath: "落单/readme.txt", FileName: "readme.txt", DirRelKey: "落单", State: snapStatePlain},
 		},
 	}
@@ -348,6 +375,78 @@ func TestDeriveWorkDomainCompanionMembersAndCount(t *testing.T) {
 	// 轨道成员与单文件作品计数零值省略（旧前端载荷兼容）
 	if lone := domain.Work("f:落单/readme.txt"); lone == nil || lone.CompanionCount != 0 {
 		t.Fatalf("单文件作品说明成员计数应零值，实际 %+v", lone)
+	}
+}
+
+// TestDeriveWorkDomainSharedFileInMultipleWorks 共用文件进多件作品（决策2 的
+// 选择域消费面）：同一轨成员文件挂到同规则同标识值的多件作品上——每件作品的
+// Files 各含该文件（勾选任一件即含共用成员）；共用文件被认领、不再自成作品。
+// 求值侧「文件行属 N 件作品」的注记由 structure_matching_test.go 锚定，此处锚
+// 消费面（selection.go 作品清单→选择域的唯一来源映射）。
+func TestDeriveWorkDomainSharedFileInMultipleWorks(t *testing.T) {
+	snap := &RecognitionSnapshot{
+		Works: []SnapStructWork{
+			{Key: "f:剧集甲/ep01.mp4", RuleID: "work-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集甲/ep01.mp4", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集甲/ep01.mp4"}},
+				{Role: contract.StoreTypeSubtitle, Files: []string{"共享/字幕.srt"}},
+			}},
+			{Key: "f:剧集乙/ep02.mp4", RuleID: "work-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集乙/ep02.mp4", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集乙/ep02.mp4"}},
+				{Role: contract.StoreTypeSubtitle, Files: []string{"共享/字幕.srt"}},
+			}},
+		},
+		Files: []SnapFile{
+			{RelPath: "剧集甲/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集甲", State: snapStateIdentified},
+			{RelPath: "剧集乙/ep02.mp4", FileName: "ep02.mp4", DirRelKey: "剧集乙", State: snapStateIdentified},
+			{RelPath: "共享/字幕.srt", FileName: "字幕.srt", DirRelKey: "共享", State: snapStatePlain},
+		},
+	}
+	domain := DeriveWorkDomain(snap, nil)
+	if len(domain.Works) != 2 {
+		t.Fatalf("两件共用字幕的作品应恰 2 件（共用成员不各自成件），实际 %d: %+v", len(domain.Works), domain.Works)
+	}
+	for _, key := range []string{"f:剧集甲/ep01.mp4", "f:剧集乙/ep02.mp4"} {
+		w := domain.Work(key)
+		if w == nil {
+			t.Fatalf("缺少作品 %s（works: %+v）", key, domain.Works)
+		}
+		found := false
+		for _, rel := range w.Files {
+			if rel == "共享/字幕.srt" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("作品 %s 的 Files 应含共用字幕成员，实际 %v", key, w.Files)
+		}
+	}
+}
+
+// TestDeriveWorkDomainOutOfScopeNotListed 范围外文件不可选（决策5 的选择域消费
+// 面）：范围外文件（不在单文件作品范围表、未被任何规则认领）不进作品清单——
+// 选择域以作品清单为唯一来源，范围外文件既不列出也不可选（不可勾选的呈现由
+// 「不列出」承载）。求值侧行注记「不在导入范围」由 structure_matching_test.go
+// 锚定，此处锚消费面（selection.go 作品清单→选择域映射不派生文件行作品）。
+func TestDeriveWorkDomainOutOfScopeNotListed(t *testing.T) {
+	snap := &RecognitionSnapshot{
+		Works: []SnapStructWork{
+			// 唯一作品=范围表内的单文件图片；压缩包（范围外扩展名）无作品条目
+			{Key: "f:库内/封面.jpg", WorkType: sdkdto.ResourceTypeImage, MainFile: "库内/封面.jpg", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleImage, Files: []string{"库内/封面.jpg"}},
+			}},
+		},
+		Files: []SnapFile{
+			{RelPath: "库内/封面.jpg", FileName: "封面.jpg", DirRelKey: "库内", State: snapStateIdentified},
+			// 范围外文件（.zip 不在范围表）：行在场（注记面），作品清单无条目
+			{RelPath: "库内/打包.zip", FileName: "打包.zip", DirRelKey: "库内", State: snapStatePlain},
+		},
+	}
+	domain := DeriveWorkDomain(snap, nil)
+	if len(domain.Works) != 1 || domain.Work("f:库内/封面.jpg") == nil {
+		t.Fatalf("范围外文件不应成作品（仅范围表内 1 件），实际 %d: %+v", len(domain.Works), domain.Works)
+	}
+	if out := domain.Work("f:库内/打包.zip"); out != nil {
+		t.Fatalf("范围外文件不应出现在选择域（不可选=不列出），实际 %+v", out)
 	}
 }
 
@@ -921,7 +1020,7 @@ func TestReconcileSplitFileGoneAbortsInVerify(t *testing.T) {
 
 // syntheticLargeSessionFixture 合成大会话夹具：指定目录数×每目录文件数的已识别
 // 快照（全部 identified → 各文件单文件作品可选）经 CompleteRecognition 全保存落库
-//（真实 gzip 分片载荷），并预演「全景载入完成」形态——缓存条目装填 + 域推导
+// （真实 gzip 分片载荷），并预演「全景载入完成」形态——缓存条目装填 + 域推导
 // 驻留（真实时序=前端拉取 domain 分节）。DirMtimes 与磁盘 ProfileDigest 刻意
 // 缺席（目录级对账与档案指纹闸门按缺席放行，计时聚焦守卫链自身通路）。
 func syntheticLargeSessionFixture(t *testing.T, dirCount, filesPerDir int) (string, *SessionManager, *workbenchTestCtx, *countingSessionStore) {
@@ -945,6 +1044,12 @@ func syntheticLargeSessionFixture(t *testing.T, dirCount, filesPerDir int) (stri
 			rel := fmt.Sprintf("%s/文件%03d.jpg", dirKey, f)
 			snap.Files = append(snap.Files, SnapFile{
 				RelPath: rel, FileName: fileNameOfRel(rel), DirRelKey: dirKey, State: snapStateIdentified,
+			})
+			// 全部 identified → 各文件单文件作品可选：作品清单为唯一来源
+			//（阶段5 消费面口径），合成快照须携带 Works 分节
+			snap.Works = append(snap.Works, SnapStructWork{
+				Key: "f:" + rel, WorkType: sdkdto.ResourceTypeImage, MainFile: rel,
+				Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleImage, Files: []string{rel}}},
 			})
 		}
 	}
@@ -1573,10 +1678,10 @@ func TestWorkbenchSelectionActionReplyBound(t *testing.T) {
 				fmt.Sprintf("标签丙丁戊_%06d", i%97), "公共标签占位文段二",
 				fmt.Sprintf("标签己庚辛_%06d", i%31),
 			},
-			Collection:       fmt.Sprintf("集名占位文段甲乙丙_%06d", i%53),
-			AuthorClueRef:    "dirLevelStripped[1]",
+			Collection:        fmt.Sprintf("集名占位文段甲乙丙_%06d", i%53),
+			AuthorClueRef:     "dirLevelStripped[1]",
 			CollectionClueRef: "filenameSeg[0]",
-			UpdatedAtMs:      1700000000000 + int64(i),
+			UpdatedAtMs:       1700000000000 + int64(i),
 		}
 	}
 	root, m, ctx := recognizedSelectionFixture(t, assigns)

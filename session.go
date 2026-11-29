@@ -37,7 +37,7 @@ const workbenchSessionKeyPrefix = "workbench-session:"
 // workbenchCreateMarkerKeyPrefix 工作台发起创建标记的外置单键前缀（后接库根
 // 标识）：标记置位/消费为 O(1) 单键读写，不经会话工件的全量重解码变异（守卫链
 // 瘦身四刀之一）；旧会话信封字段 PendingWorkbenchCreate 只存读侧一轮迁移消费
-//（见 ConsumeWorkbenchCreateMarker）。前缀与会话/分片键前缀互不重叠，索引扫描
+// （见 ConsumeWorkbenchCreateMarker）。前缀与会话/分片键前缀互不重叠，索引扫描
 // 与回退扫描均不会误读。
 const workbenchCreateMarkerKeyPrefix = "workbench-create-marker:"
 
@@ -420,7 +420,7 @@ func (m *SessionManager) saveSession(sess *WorkbenchSession) error {
 // 字段（shardSet/shards/codec/digest）沿用入参 env（本方法不重读旧 meta），重
 // 载荷留在旧批次分片键组中。不触碰缓存——缓存刷新由调用方按路径负责：全会话
 // 保存走 putSessionCache（实例含载荷），信封级轻变异走 refreshSessionCacheEnvelope
-//（外层重建+载荷指针共享，见 mutateSessionEnvelope）。
+// （外层重建+载荷指针共享，见 mutateSessionEnvelope）。
 func (m *SessionManager) writeSessionEnvelope(sess *WorkbenchSession, env *sessionEnvelope) error {
 	sess.SchemaVersion = workbenchSessionSchemaVersion
 	saving := &sessionEnvelope{V: sessionEnvelopeVersion, Session: sessionLightCopy(sess)}
@@ -736,7 +736,7 @@ func (m *SessionManager) trimSessionCacheLocked(now time.Time) {
 }
 
 // workDomainOf 选择域求值：会话是缓存共享实例时复用条目内的惰性推导结果
-//（推导 O(全库)——getPanorama domain 分节全链逐页共摊一次），否则（变异旁路
+// （推导 O(全库)——getPanorama domain 分节全链逐页共摊一次），否则（变异旁路
 // 私有实例/测试直驱会话）现推导。返回值按只读消费。
 func (m *SessionManager) workDomainOf(sess *WorkbenchSession) *WorkDomain {
 	if entry := m.cachedEntryOf(sess); entry != nil {
@@ -807,7 +807,7 @@ func (m *SessionManager) cachedFoundation(root string) *previewFoundation {
 
 // attachPreviewFoundation 识别完成后的基座置入：保存路径已重建缓存条目（新
 // 快照实例），基座与条目快照匹配（指针或文件集身份键等值）时置入；条目缺席
-//（保存与置入之间被逐出）或失配时弃置——下次预览回退现行路径，下一轮识别
+// （保存与置入之间被逐出）或失配时弃置——下次预览回退现行路径，下一轮识别
 // 重铸，正确性不受影响。
 func (m *SessionManager) attachPreviewFoundation(root string, f *previewFoundation) {
 	if f == nil || f.snapshot == nil {
@@ -1144,7 +1144,7 @@ func (m *SessionManager) mutateSessionFullDecodeLocked(root string, mutate func(
 // 的纪律清单同源，快照改动必须走 mutateSessionFull。
 //
 // 旧格式整值（信封化之前的单键单 JSON 会话）无独立信封可走，回落全会话路径
-//（读到即转：本次保存升级为信封+分片形态）。返回实例为信封轻字段投影（载荷
+// （读到即转：本次保存升级为信封+分片形态）。返回实例为信封轻字段投影（载荷
 // 字段恒 nil）——需要载荷的读侧走 SessionOf（缓存/全量解码装填）。
 func (m *SessionManager) mutateSessionEnvelope(root string, mutate func(*WorkbenchSession) error) (*WorkbenchSession, error) {
 	m.mu.Lock()
@@ -1190,7 +1190,7 @@ func (m *SessionManager) mutateSessionEnvelopeLocked(root string, mutate func(*W
 
 // refreshSessionCacheEnvelope 信封级轻保存后的缓存刷新（调用方须持 mu 且保存已
 // 成功）：**外层重建**缓存条目——轻字段取信封新值，载荷指针自旧条目只读共享
-//（沿用共享纪律：入缓存后任何路径不得再写字段；绝不改写旧条目实例，防缓存条
+// （沿用共享纪律：入缓存后任何路径不得再写字段；绝不改写旧条目实例，防缓存条
 // 目与信封双写漂移）。domain 惰性推导随条目重建整体作废（忽略集等影响推导的
 // 轻字段可能已变，重推导由下次使用摊销）。旧条目缺席（缓存未装填）时不入新
 // 条目——无载荷共享源，宁缺勿错（下次读走全量解码装填），防无载荷条目被读
@@ -1288,7 +1288,7 @@ func (m *SessionManager) CompleteRecognitionWithDiff(root string, snapshot *Reco
 // BeginWorkbenchCreate 置位工作台发起创建标记（工作台在调用 CreateTask 前置位，
 // Create 据此分派过滤产出分支）：独立 KV 单键 O(1) 写——外置自会话工件，不再付
 // 全会话重解码变异的秒级成本（守卫链与会话瘦身四刀之一）。不校验会话存在性
-//（调用方 ApplyCreateTasks 已在守卫链读得会话；未消费的孤立标记由后续消费自然
+// （调用方 ApplyCreateTasks 已在守卫链读得会话；未消费的孤立标记由后续消费自然
 // 清除）。旧信封字段不置位（其读侧迁移见 ConsumeWorkbenchCreateMarker）。
 func (m *SessionManager) BeginWorkbenchCreate(root string) error {
 	key := workbenchCreateMarkerKey(root)
@@ -1657,7 +1657,8 @@ const (
 const (
 	// panoramaSectionOverview 概览分节：统计+目录树+群+规则统计+三清单+待裁决+
 	// 过期赋值，并随答会话决策态与最近差异（Decisions/Diff 仅本分节随答；其
-	// 赋值/忽略/选择与变更/新增/消失六清单与全景六段共用下标空间按页预算分页）。
+	// 赋值/忽略/选择与变更/新增/消失六清单与全景八段——含作品/作品集两清单——
+	// 共用下标空间按页预算分页）。
 	panoramaSectionOverview = "overview"
 	// panoramaSectionFiles 文件明细分节：按游标（投影数组下标）分页拉取。
 	panoramaSectionFiles = "files"
@@ -1808,7 +1809,7 @@ type workbenchFrontendResponse struct {
 	//=文件明细分页页片；其余分节不携带）。
 	Panorama *RecognitionSnapshot `json:"panorama,omitempty"`
 	// Decisions getPanorama overview 分节随答的会话决策态（元素7：赋值/忽略/
-	// 选择集的活数据）——预算装配器分页：三清单与全景六段共用下标空间逐页
+	// 选择集的活数据）——预算装配器分页：三清单与全景八段共用下标空间逐页
 	// 切片，前端跨页拼接得全量（赋值档案全量可达）。
 	Decisions *workbenchSessionDecisionsView `json:"decisions,omitempty"`
 	// Diff getPanorama overview 分节随答的最近一次重识别差异集（getDiff 同源；
@@ -1848,7 +1849,7 @@ type workbenchFrontendResponse struct {
 	// 集视图，前端选择交互与选择集键的单一推导源），按游标分页。
 	Domain *WorkDomain `json:"domain,omitempty"`
 	// Page getPanorama 分节分页回执（三分节统一按共用下标空间分页：overview
-	// 重载荷清单十二段共用空间——全景六段+决策态三清单+差异集三清单，
+	// 重载荷清单十四段共用空间——全景八段+决策态三清单+差异集三清单，
 	// files/domain 各自条目序列）。
 	Page *workbenchPageReceipt `json:"page,omitempty"`
 	// RulesView getRules 与规则管理族动作随答返回的规则管理视图（档案条目+
@@ -1870,7 +1871,7 @@ type workbenchPageReceipt struct {
 	// Section 本页所属分节（overview / files / domain）。
 	Section string `json:"section"`
 	// Offset / Count 本页在分节条目序列中的起点与条数；Total 序列总条数
-	//（overview 为全景六段+决策态三清单+差异集三清单共用下标空间合计）。
+	//（overview 为全景八段+决策态三清单+差异集三清单共用下标空间合计）。
 	Offset int `json:"offset"`
 	Count  int `json:"count"`
 	Total  int `json:"total"`
@@ -2138,6 +2139,43 @@ func snapPendingWireBytes(p SnapPending) int {
 	return n
 }
 
+// snapStructWorkWireBytes 作品清单条目的序列化字节估算（口径同上：键名与骨架
+// 按定长、轨/说明成员按相对路径字节、内容去向按维度字符串字节；works 分节是
+// BE 退役目录聚合兜底后的海量形态——每文件≈一件单文件作品，条目虽小、海量的
+// 清单本体必须走分节分页预算，否则整清单随页即撞断路器）。
+func snapStructWorkWireBytes(w SnapStructWork) int {
+	n := 100 + len(w.Key) + len(w.RuleID) + len(w.WorkType) + len(w.MainFile)
+	for _, t := range w.Tracks {
+		n += 26 + len(t.Role)
+		for _, rel := range t.Files {
+			n += 3 + len(rel)
+		}
+	}
+	for _, note := range w.Notes {
+		n += 44 + len(note.Name) + len(note.RuleID)
+		for _, rel := range note.Files {
+			n += 3 + len(rel)
+		}
+		for _, d := range note.Content {
+			n += 16 + len(d)
+		}
+	}
+	for _, inc := range w.Incomplete {
+		n += 44 + len(inc.Role) + len(inc.Kind)
+	}
+	return n
+}
+
+// snapStructWorksetWireBytes 作品集清单条目的序列化字节估算（口径同上；成员
+// 作品键按清单字节计）。
+func snapStructWorksetWireBytes(s SnapStructWorkset) int {
+	n := 92 + len(s.RuleID) + len(s.IdentityValue) + len(s.Name)
+	for _, k := range s.MemberWorkKeys {
+		n += 3 + len(k)
+	}
+	return n
+}
+
 // assignmentWireBytes 决策态赋值条目的序列化字节估算（口径同 snapFileWireBytes：
 // 骨架按定长、字符串按 UTF-8 字节数；条目化后赋值清单=目录条目+例外文件，
 // 远小于旧逐文件展开形态，估算偏保守让首遍装页宁小勿大——条目化不改估算
@@ -2202,7 +2240,7 @@ func snapDiffEntryWireBytes(e SnapDiffEntry) int {
 // 仅保留相对路径。巨差异轮（事故形态 20.5 万条消失 × 每条数百字节结论）装载
 // 字节与页数数量级下降；估算器 snapDiffEntryWireBytes 按投影后条目（结论置
 // nil 不计）自动反映瘦身。返回副本不动存储态切片——LastDiff 全量结论保全
-//（KV 分片既有），getDiff 动作全量结论同源不动。
+// （KV 分片既有），getDiff 动作全量结论同源不动。
 func wireDiffEntriesOf(entries []SnapDiffEntry) []SnapDiffEntry {
 	projected := make([]SnapDiffEntry, len(entries))
 	for i, e := range entries {
@@ -2215,7 +2253,7 @@ func wireDiffEntriesOf(entries []SnapDiffEntry) []SnapDiffEntry {
 }
 
 // panoramaPackEnd 估算首遍打包：从 offset 起按页字节目标与条数上限装页
-//（首条必装保证推进），返回页终点下标；cost 为共用下标空间内单条目的估算
+// （首条必装保证推进），返回页终点下标；cost 为共用下标空间内单条目的估算
 // 字节。估算只作首遍提示，实测硬门兜底其漂移。
 func panoramaPackEnd(cost func(i int) int, offset, total, maxEntries int) int {
 	end := offset
@@ -2322,18 +2360,18 @@ type panoramaSectionPage struct {
 	receipt   *workbenchPageReceipt
 	panorama  *RecognitionSnapshot
 	decisions *workbenchSessionDecisionsView // overview 分节：决策态容器每页随答（三清单由装配器区间落页）
-	diff      *SnapDiff                       // overview 分节：差异集容器每页随答（LastDiff 缺席恒 nil）
+	diff      *SnapDiff                      // overview 分节：差异集容器每页随答（LastDiff 缺席恒 nil）
 	domain    *WorkDomain
 	shrink    func(n int)
 }
 
 // panoramaPageOf getPanorama 分节分页求值：按 section 词汇裁剪投影、按游标
 // （先过世代校验）切页并落 Page 回执。三分节统一按共用下标空间切页——
-// overview 应答的全部重载荷清单经预算装配器逐页切页：全景六段（目录树/
-// 序列群/候选三仓/待裁决明细）+决策态三清单（赋值/忽略/选择集）+差异集
-// 三清单（变更/新增/消失）共用一个下标空间，统计/规则档案态等小字段与
-// 决策态/差异集容器每页随答；files/domain 语义不变（domain 作品序列在
-// 前集在后，页可跨界）。
+// overview 应答的全部重载荷清单经预算装配器逐页切页：全景八段（目录树/
+// 序列群/候选三仓/待裁决明细/作品清单/作品集清单）+决策态三清单（赋值/
+// 忽略/选择集）+差异集三清单（变更/新增/消失）共用一个下标空间，统计/
+// 规则档案态等小字段与决策态/差异集容器每页随答；files/domain 语义不变
+// （domain 作品序列在前集在后，页可跨界）。
 func (m *SessionManager) panoramaPageOf(sess *WorkbenchSession, req workbenchFrontendRequest) (*panoramaSectionPage, error) {
 	generation := sess.Snapshot.GeneratedAtMs
 	switch req.Section {
@@ -2373,9 +2411,11 @@ func (m *SessionManager) panoramaPageOf(sess *WorkbenchSession, req workbenchFro
 		}
 		page := &panoramaSectionPage{}
 		// 预算装配器：overview 应答的全部重载荷清单注册进同一「世代:下标」游标
-		// 空间——全景六段在前、决策态三清单与差异集三清单在后。决策态为会话
-		// 活数据（赋值/忽略/选择随动作即时变化，不随快照世代对齐）：跨页拉取
-		// 期间按拉取时点切页（前端装载期为独占交互、动作后整轮重拉——与旧
+		// 空间——全景八段在前（含作品/作品集两清单：BE 退役目录聚合兜底后每文件
+		// ≈一件单文件作品，20 万级库两清单本体 ~100MB 级，随页整答即撞 64MB 应答
+		// 断路器——大库回归修复批拆出分页）、决策态三清单与差异集三清单在后。决策
+		// 态为会话活数据（赋值/忽略/选择随动作即时变化，不随快照世代对齐）：跨页
+		// 拉取期间按拉取时点切页（前端装载期为独占交互、动作后整轮重拉——与旧
 		// 「首页整答」同一时点语义，世代游标守卫覆盖快照代差异）。
 		assembler := newPanoramaAssembler(
 			panoramaSegOf(view.Dirs, snapDirWireBytes, func(v []SnapDir) { page.panorama.Dirs = v }),
@@ -2384,6 +2424,8 @@ func (m *SessionManager) panoramaPageOf(sess *WorkbenchSession, req workbenchFro
 			panoramaSegOf(view.IgnoredCandidates, snapCandidateWireBytes, func(v []SnapCandidate) { page.panorama.IgnoredCandidates = v }),
 			panoramaSegOf(view.ConfirmedCandidates, snapCandidateWireBytes, func(v []SnapCandidate) { page.panorama.ConfirmedCandidates = v }),
 			panoramaSegOf(view.Pending, snapPendingWireBytes, func(v []SnapPending) { page.panorama.Pending = v }),
+			panoramaSegOf(view.Works, snapStructWorkWireBytes, func(v []SnapStructWork) { page.panorama.Works = v }),
+			panoramaSegOf(view.Worksets, snapStructWorksetWireBytes, func(v []SnapStructWorkset) { page.panorama.Worksets = v }),
 			panoramaSegOf(dec.Assignments, assignmentWireBytes, func(v []workbenchAssignmentView) { page.decisions.Assignments = v }),
 			panoramaSegOf(dec.Ignored, stringItemWireBytes, func(v []string) { page.decisions.Ignored = v }),
 			panoramaSegOf(dec.Selection, stringItemWireBytes, func(v []string) { page.decisions.Selection = v }),
@@ -2397,9 +2439,9 @@ func (m *SessionManager) panoramaPageOf(sess *WorkbenchSession, req workbenchFro
 		}
 		end := panoramaPackEnd(assembler.cost, offset, total, maxEntries)
 		apply := func(e int) {
-			pan := view // 小字段每页随答；六段清单先清空，由装配器按区间落页
-			pan.Dirs, pan.Groups, pan.Candidates, pan.IgnoredCandidates, pan.ConfirmedCandidates, pan.Pending =
-				nil, nil, nil, nil, nil, nil
+			pan := view // 小字段每页随答；八段清单先清空，由装配器按区间落页
+			pan.Dirs, pan.Groups, pan.Candidates, pan.IgnoredCandidates, pan.ConfirmedCandidates, pan.Pending, pan.Works, pan.Worksets =
+				nil, nil, nil, nil, nil, nil, nil, nil
 			page.panorama = &pan
 			page.decisions = &workbenchSessionDecisionsView{}
 			if hasDiff {

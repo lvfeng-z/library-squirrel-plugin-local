@@ -13,8 +13,9 @@ import (
 // realScopeProfile 开发环境实测档案原文改造（2026-10-29 原档 refs 组合→阶段2
 // 作用域附件）：一条序列定群规则、一条 Artist 壳作者目录规则（供给方——两行
 // or 并列、纯目录）、一条其下紧邻层的 {集名} 目录规则（消费方——目录行挂
-// refScope 附件，层距 1）。
-const realScopeProfile = `{"schemaVersion":4,"rules":[
+// refScope 附件，层距 1）。全部为元数据类规则（无聚合模型字段），v4→v6 仅
+// 升结构版本号（阶段3 起 v4 停读，v6 原样载入）。
+const realScopeProfile = `{"schemaVersion":6,"rules":[
 {"id":"qna-seq-たじ-57719012-ボテ詰め合わせ-1793038910903","description":"【作品集】序列型作品集","source":"qna","enabled":true,"conditions":[{"condition":{"target":"seq","format":{"mode":"template","tpl":"[{作者}]_[{作品号}]_{标题}_[{序号}]"},"attach":[{"kind":"seqMinLength","minCount":2}]}},{"connector":"or","condition":{"target":"seq","format":{"mode":"template","tpl":"[{作者}] [{作品号}] [{标题}]{序号}"},"attach":[{"kind":"seqMinLength","minCount":2}]}}],"extractions":[],"synthesis":{"dimPolicies":[],"roles":[]}},
 {"id":"manual-作者-artist-作者结构-1793237147531","description":"【作者】Artist+作者结构","source":"manual","enabled":true,"conditions":[{"condition":{"target":"dir","format":{"mode":"template","tpl":"Artist[{作者}]"}}},{"connector":"or","condition":{"target":"dir","format":{"mode":"template","tpl":"Artist {作者}"}}}],"extractions":[{"dimension":"author","from":"capture","captureName":"author","constant":"","roleName":""},{"dimension":"author","from":"capture","captureName":"author","row":2,"constant":"","roleName":""}],"synthesis":{"dimPolicies":[],"roles":[]}},
 {"id":"manual-作品集-作者-目录-结构的-1793237671031","description":"【作品集】作者/目录 结构的","source":"manual","enabled":true,"conditions":[{"condition":{"target":"dir","format":{"mode":"template","tpl":"{集名}"},"attach":[{"kind":"refScope","value":"manual-作者-artist-作者结构-1793237147531","minCount":1}]}}],"extractions":[{"dimension":"collection","from":"capture","captureName":"setname","constant":"","roleName":""}],"synthesis":{"dimPolicies":[],"roles":[]}}]}`
@@ -36,7 +37,7 @@ func TestRealProfileComboGatePipeline(t *testing.T) {
 		{FileName: "02.png", DirNames: []string{"OtherDir"}, RelPath: "OtherDir/02.png"},
 		{FileName: "03.png", DirNames: []string{"Artist[foo]"}, RelPath: "Artist[foo]/03.png"},
 	}
-	decisions := RunPipeline(files, profile.Rules, nil)
+	decisions, _ := RunPipeline(files, profile.Rules, nil)
 	// Artist 壳下紧邻子目录：应识别为作品集。
 	if got := matchedCollectionOf(decisions[0]); got != "SetA" {
 		t.Errorf("Artist[foo]/SetA 应识别作品集 SetA，实际 %q", got)
@@ -146,7 +147,7 @@ func TestDirMeaningReplayRefGateMatrix(t *testing.T) {
 // TestDirMeaningReplayChainLayers 多级链（供给方自身携带作用域附件）在目录
 // 层含义回放通道的逐层锚：三级链上目标层=第三级目录时消费规则覆盖该层并回放
 // 其含义；目标层=第二级时覆盖者为首两层规则（无提取动作、零含义）；链断裂
-//（首层目录缺席）时供给方不命中、零覆盖——回放与提取段同一门段入口，链式
+// （首层目录缺席）时供给方不命中、零覆盖——回放与提取段同一门段入口，链式
 // 供给方按依赖序求值后层集逐级传递（直接构造规则对象，不经档案构造管线）。
 func TestDirMeaningReplayChainLayers(t *testing.T) {
 	l1 := refDirRowRule(t, "chain-l1", "L1[{集名}]", []CondxAttach{refScopeAttach(RefScopeLibraryRoot, 1)}, nil)

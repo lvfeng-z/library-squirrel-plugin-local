@@ -259,7 +259,7 @@ func TestQnaRuleDepthAlignsWithDirNamesIndex(t *testing.T) {
 	// 与 Create 期 buildScanFiles 同构：DirNames 由相对扫描根的 RelPath 分解，
 	// 不含扫描根——首层「作者甲」=DirNames[0]、第二层「画集」=DirNames[1]
 	files := buildScanFiles([]FileEntry{{FullPath: `E:\库\作者甲\画集\a.jpg`, RelPath: "作者甲/画集/a.jpg"}})
-	decisions := RunPipeline(files, profile.Rules, nil)
+	decisions, _ := RunPipeline(files, profile.Rules, nil)
 	if len(decisions) != 1 {
 		t.Fatalf("单文件应产出一行流水线结论，实得 %d 行", len(decisions))
 	}
@@ -880,21 +880,22 @@ func (c *aggRegistryCtx) Warnf(format string, args ...any) {
 	c.warns = append(c.warns, fmt.Sprintf(format, args...))
 }
 
-// aggEmitFixture 聚合链直驱夹具：按快照行（含聚合归属与声明类型）落盘文件并
-// 推导选择域，返回直驱 emitSelectedWorks 的全部句柄（ctx 供注册表投影桩）。
-func aggEmitFixture(t *testing.T, files []SnapFile) (string, *LocalImportWorkFetcher, *SessionManager, *WorkbenchSession, []*SelectableWork) {
+// aggEmitFixture 聚合链直驱夹具：按快照行落盘文件并推导选择域，返回直驱
+// emitSelectedWorks 的全部句柄（ctx 供注册表投影桩）。阶段6 机械修复：成员与
+// 产出关系由快照作品清单承载（旧文件行聚合字段已删除）。
+func aggEmitFixture(t *testing.T, snap *RecognitionSnapshot) (string, *LocalImportWorkFetcher, *SessionManager, *WorkbenchSession, []*SelectableWork) {
 	t.Helper()
-	return aggEmitFixtureWithCtx(t, files, aggTypesStubCtx{stubPluginCtx: stubPluginCtx{kv: make(map[string]string)}, types: aggTestTypeSpecs()})
+	return aggEmitFixtureWithCtx(t, snap, aggTypesStubCtx{stubPluginCtx: stubPluginCtx{kv: make(map[string]string)}, types: aggTestTypeSpecs()})
 }
 
 // aggEmitFixtureWithCtx 指定插件上下文的聚合链直驱夹具（注册表桩变体注入面）。
-func aggEmitFixtureWithCtx(t *testing.T, files []SnapFile, ctx sdkdto.PluginContext) (string, *LocalImportWorkFetcher, *SessionManager, *WorkbenchSession, []*SelectableWork) {
+func aggEmitFixtureWithCtx(t *testing.T, snap *RecognitionSnapshot, ctx sdkdto.PluginContext) (string, *LocalImportWorkFetcher, *SessionManager, *WorkbenchSession, []*SelectableWork) {
 	t.Helper()
 	root := t.TempDir()
-	for i := range files {
-		writeTestFile(t, root+"/"+files[i].RelPath, "内容-"+files[i].RelPath)
+	for i := range snap.Files {
+		writeTestFile(t, root+"/"+snap.Files[i].RelPath, "内容-"+snap.Files[i].RelPath)
 	}
-	sess := &WorkbenchSession{Snapshot: &RecognitionSnapshot{Files: files}}
+	sess := &WorkbenchSession{Snapshot: snap}
 	works := DeriveWorkDomain(sess.Snapshot, nil).Works
 	m := NewSessionManagerWithStore(nil, nil, newFakeSessionStore())
 	h := &LocalImportWorkFetcher{sessions: m, ctx: ctx, hostContractFn: func() uint32 { return createChildrenBatchMinHostContract }}
@@ -910,17 +911,27 @@ func aggEmitFixtureWithCtx(t *testing.T, files []SnapFile, ctx sdkdto.PluginCont
 func TestCreateAggregatedWorksSingleChildAndTracks(t *testing.T) {
 	videoKey := "f:剧集/ep01.mp4"
 	articleKey := "f:图文/手记.txt"
-	root, h, m, sess, works := aggEmitFixture(t, []SnapFile{
-		{RelPath: "剧集/ep01.en.srt", FileName: "ep01.en.srt", DirRelKey: "剧集", State: snapStatePlain,
-			AggWorkKey: videoKey, AggTrackRole: contract.StoreTypeSubtitle, AggWorkType: sdkdto.ResourceTypeVideo},
-		{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified,
-			AggWorkKey: videoKey, AggTrackRole: sdkdto.StoreRoleVideoMain, AggWorkType: sdkdto.ResourceTypeVideo},
-		{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStatePlain,
-			AggWorkKey: videoKey, AggTrackRole: contract.StoreTypeSubtitle, AggWorkType: sdkdto.ResourceTypeVideo},
-		{RelPath: "图文/手记.txt", FileName: "手记.txt", DirRelKey: "图文", State: snapStateIdentified,
-			AggWorkKey: articleKey, AggTrackRole: sdkdto.StoreRoleDocument, AggWorkType: sdkdto.ResourceTypeArticle},
-		{RelPath: "图文/配图.jpg", FileName: "配图.jpg", DirRelKey: "图文", State: snapStatePlain,
-			AggWorkKey: articleKey, AggTrackRole: sdkdto.StoreRoleImage, AggWorkType: sdkdto.ResourceTypeArticle},
+	root, h, m, sess, works := aggEmitFixture(t, &RecognitionSnapshot{
+		// 阶段6 机械修复：成员与产出关系由作品清单承载（旧文件行聚合字段已删除）
+		Works: []SnapStructWork{
+			// RuleID 非空=规则作品（单子行形态的归类依据——work_fetch.go 放行单元
+			// 按 RuleID 分叉；缺省空串会被按范围表单文件作品逐文件扁平）
+			{Key: videoKey, RuleID: "work-video", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集/ep01.mp4", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集/ep01.mp4"}},
+				{Role: contract.StoreTypeSubtitle, Files: []string{"剧集/ep01.en.srt", "剧集/ep01.zh.srt"}},
+			}},
+			{Key: articleKey, RuleID: "work-article", WorkType: sdkdto.ResourceTypeArticle, MainFile: "图文/手记.txt", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleDocument, Files: []string{"图文/手记.txt"}},
+				{Role: sdkdto.StoreRoleImage, Files: []string{"图文/配图.jpg"}},
+			}},
+		},
+		Files: []SnapFile{
+			{RelPath: "剧集/ep01.en.srt", FileName: "ep01.en.srt", DirRelKey: "剧集", State: snapStatePlain},
+			{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified},
+			{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStatePlain},
+			{RelPath: "图文/手记.txt", FileName: "手记.txt", DirRelKey: "图文", State: snapStateIdentified},
+			{RelPath: "图文/配图.jpg", FileName: "配图.jpg", DirRelKey: "图文", State: snapStatePlain},
+		},
 	})
 	hashOf := func(rel string) string {
 		hash, err := ComputeFileHash(root + "/" + rel)
@@ -1005,31 +1016,48 @@ func TestEmitSelectedWorksCompanionMemberExcluded(t *testing.T) {
 	content := func(dim MetadataDimension, val string) SnapDecl {
 		return SnapDecl{Dimension: string(dim), Value: val, Source: string(SourceContent)}
 	}
-	root, h, m, sess, works := aggEmitFixture(t, []SnapFile{
-		{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified,
-			Final:        []SnapDecl{{Dimension: string(DimAuthor), Value: "Isel", Source: string(SourceFilename)}},
-			AggWorkKey:   videoKey,
-			AggTrackRole: sdkdto.StoreRoleVideoMain, AggWorkType: sdkdto.ResourceTypeVideo},
-		// 双重身份（非主导轨行）：被内容绑定的字幕轨——照常导入（轨道清单
-		// 照常含它），内容叠加产出
-		{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStateIdentified,
-			Final:        []SnapDecl{content(DimDescription, "字幕组备注整段")},
-			AggWorkKey:   videoKey,
-			AggTrackRole: contract.StoreTypeSubtitle, AggWorkType: sdkdto.ResourceTypeVideo},
-		{RelPath: "剧集/ep01.nfo", FileName: "ep01.nfo", DirRelKey: "剧集", State: snapStateIdentified,
-			Final: []SnapDecl{
-				content(DimDescription, "本字幕由个人制作"),
-				content(DimAuthor, "いせる"),
-			},
-			AggWorkKey: videoKey, AggWorkType: sdkdto.ResourceTypeVideo, AggCompanion: true},
-		// 双重身份（主导轨行）：被内容绑定的图文正文轨——照常导入，主导自身
-		// 的内容声明经载荷复原（执行期重算不重读内容）
-		{RelPath: "图文/手记.txt", FileName: "手记.txt", DirRelKey: "图文", State: snapStateIdentified,
-			Final:        []SnapDecl{content(DimDescription, "手记正文整段")},
-			AggWorkKey:   articleKey,
-			AggTrackRole: sdkdto.StoreRoleDocument, AggWorkType: sdkdto.ResourceTypeArticle},
-		{RelPath: "图文/配图.jpg", FileName: "配图.jpg", DirRelKey: "图文", State: snapStatePlain,
-			AggWorkKey: articleKey, AggTrackRole: sdkdto.StoreRoleImage, AggWorkType: sdkdto.ResourceTypeArticle},
+	root, h, m, sess, works := aggEmitFixture(t, &RecognitionSnapshot{
+		// 阶段6 机械修复：成员与产出关系由作品清单承载（旧文件行聚合字段已删除）
+		Works: []SnapStructWork{
+			// RuleID 非空=规则作品（单子行形态的归类依据；缺省空串会被按范围表
+			// 单文件作品逐文件扁平）
+			{Key: videoKey, RuleID: "work-video", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集/ep01.mp4", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集/ep01.mp4"}},
+				{Role: contract.StoreTypeSubtitle, Files: []string{"剧集/ep01.zh.srt"}},
+			}, Notes: []SnapStructNoteMembers{
+				{Name: "说明", Files: []string{"剧集/ep01.nfo"}},
+				// 双重身份（轨+说明两处同落——方案自决：同一文件同时命中轨卡与
+				// 说明项）：内容声明的载荷固化面只收说明成员（recognition.go
+				// contentDeclsByWork），被绑定轨行须经说明项登记其声明才流向作品
+				{Name: "字幕备注", Files: []string{"剧集/ep01.zh.srt"}},
+			}},
+			{Key: articleKey, RuleID: "work-article", WorkType: sdkdto.ResourceTypeArticle, MainFile: "图文/手记.txt", Tracks: []SnapStructTrack{
+				{Role: sdkdto.StoreRoleDocument, Files: []string{"图文/手记.txt"}},
+				{Role: sdkdto.StoreRoleImage, Files: []string{"图文/配图.jpg"}},
+			}, Notes: []SnapStructNoteMembers{
+				// 主文件兼说明成员（双身份）：主导自身的内容声明经载荷复原
+				//（执行期重算不重读内容——载荷口径照收主文件声明）
+				{Name: "正文", Files: []string{"图文/手记.txt"}},
+			}},
+		},
+		Files: []SnapFile{
+			{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified,
+				Final: []SnapDecl{{Dimension: string(DimAuthor), Value: "Isel", Source: string(SourceFilename)}}},
+			// 双重身份（非主导轨行）：被内容绑定的字幕轨——照常导入（轨道清单
+			// 照常含它），内容叠加产出
+			{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStateIdentified,
+				Final: []SnapDecl{content(DimDescription, "字幕组备注整段")}},
+			{RelPath: "剧集/ep01.nfo", FileName: "ep01.nfo", DirRelKey: "剧集", State: snapStateIdentified,
+				Final: []SnapDecl{
+					content(DimDescription, "本字幕由个人制作"),
+					content(DimAuthor, "いせる"),
+				}},
+			// 双重身份（主导轨行）：被内容绑定的图文正文轨——照常导入，主导自身
+			// 的内容声明经载荷复原（执行期重算不重读内容）
+			{RelPath: "图文/手记.txt", FileName: "手记.txt", DirRelKey: "图文", State: snapStateIdentified,
+				Final: []SnapDecl{content(DimDescription, "手记正文整段")}},
+			{RelPath: "图文/配图.jpg", FileName: "配图.jpg", DirRelKey: "图文", State: snapStatePlain},
+		},
 	})
 	// 说明成员磁盘缺席：创建仍须成功（说明文件不 Stat 不哈希——若进哈希面
 	// 即「磁盘对账未通过」中止）
@@ -1112,20 +1140,33 @@ func TestEmitSelectedWorksCompanionMemberExcluded(t *testing.T) {
 func TestCreateAggregatedDanglingTypeDropped(t *testing.T) {
 	t.Run("悬空与声明缺席整件放弃，在册照常产出", func(t *testing.T) {
 		ctx := &aggRegistryCtx{stubPluginCtx: stubPluginCtx{kv: make(map[string]string)}, types: aggTestTypeSpecs()}
-		root, h, m, sess, works := aggEmitFixtureWithCtx(t, []SnapFile{
-			// 悬空：声明类型 manga 不在注册表投影（域序在首——聚合放弃样本的采样位）
-			{RelPath: "漫画卷/卷一.db", FileName: "卷一.db", DirRelKey: "漫画卷", State: snapStateIdentified,
-				AggWorkKey: "f:漫画卷/卷一.db", AggTrackRole: sdkdto.StoreRoleDocument, AggWorkType: "manga"},
-			{RelPath: "漫画卷/卷一.png", FileName: "卷一.png", DirRelKey: "漫画卷", State: snapStatePlain,
-				AggWorkKey: "f:漫画卷/卷一.db", AggTrackRole: sdkdto.StoreRoleImage, AggWorkType: "manga"},
-			// 在册：video 声明照常单子行产出
-			{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified,
-				AggWorkKey: "f:剧集/ep01.mp4", AggTrackRole: sdkdto.StoreRoleVideoMain, AggWorkType: sdkdto.ResourceTypeVideo},
-			{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStatePlain,
-				AggWorkKey: "f:剧集/ep01.mp4", AggTrackRole: contract.StoreTypeSubtitle, AggWorkType: sdkdto.ResourceTypeVideo},
-			// 声明缺席：过期求值器产物形态
-			{RelPath: "无型/手记.txt", FileName: "手记.txt", DirRelKey: "无型", State: snapStateIdentified,
-				AggWorkKey: "f:无型/手记.txt", AggTrackRole: sdkdto.StoreRoleDocument},
+		root, h, m, sess, works := aggEmitFixtureWithCtx(t, &RecognitionSnapshot{
+			// 阶段6 机械修复：成员与产出关系由作品清单承载（旧文件行聚合字段已删除）
+			Works: []SnapStructWork{
+				// RuleID 非空=规则作品（单子行形态+类型声明的归类依据）
+				{Key: "f:漫画卷/卷一.db", RuleID: "work-manga", WorkType: "manga", MainFile: "漫画卷/卷一.db", Tracks: []SnapStructTrack{
+					{Role: sdkdto.StoreRoleDocument, Files: []string{"漫画卷/卷一.db"}},
+					{Role: sdkdto.StoreRoleImage, Files: []string{"漫画卷/卷一.png"}},
+				}},
+				{Key: "f:剧集/ep01.mp4", RuleID: "work-video", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集/ep01.mp4", Tracks: []SnapStructTrack{
+					{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集/ep01.mp4"}},
+					{Role: contract.StoreTypeSubtitle, Files: []string{"剧集/ep01.zh.srt"}},
+				}},
+				// 声明缺席（WorkType 空）：过期求值器产物形态
+				{Key: "f:无型/手记.txt", RuleID: "work-note", WorkType: "", MainFile: "无型/手记.txt", Tracks: []SnapStructTrack{
+					{Role: sdkdto.StoreRoleDocument, Files: []string{"无型/手记.txt"}},
+				}},
+			},
+			Files: []SnapFile{
+				// 悬空：声明类型 manga 不在注册表投影（域序在首——聚合放弃样本的采样位）
+				{RelPath: "漫画卷/卷一.db", FileName: "卷一.db", DirRelKey: "漫画卷", State: snapStateIdentified},
+				{RelPath: "漫画卷/卷一.png", FileName: "卷一.png", DirRelKey: "漫画卷", State: snapStatePlain},
+				// 在册：video 声明照常单子行产出
+				{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified},
+				{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStatePlain},
+				// 声明缺席：过期求值器产物形态
+				{RelPath: "无型/手记.txt", FileName: "手记.txt", DirRelKey: "无型", State: snapStateIdentified},
+			},
 		}, ctx)
 		items, reason, cancelled := collectEmittedWithReason(t, h, root, sess, works, "悬空批次")
 		if reason != "" || cancelled {
@@ -1155,11 +1196,20 @@ func TestCreateAggregatedDanglingTypeDropped(t *testing.T) {
 	})
 	t.Run("注册表拉取失败信任声明值直发", func(t *testing.T) {
 		ctx := &aggRegistryCtx{stubPluginCtx: stubPluginCtx{kv: make(map[string]string)}, fail: true}
-		root, h, m, sess, works := aggEmitFixtureWithCtx(t, []SnapFile{
-			{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified,
-				AggWorkKey: "f:剧集/ep01.mp4", AggTrackRole: sdkdto.StoreRoleVideoMain, AggWorkType: sdkdto.ResourceTypeVideo},
-			{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStatePlain,
-				AggWorkKey: "f:剧集/ep01.mp4", AggTrackRole: contract.StoreTypeSubtitle, AggWorkType: sdkdto.ResourceTypeVideo},
+		root, h, m, sess, works := aggEmitFixtureWithCtx(t, &RecognitionSnapshot{
+			// 阶段6 机械修复：成员与产出关系由作品清单承载（旧文件行聚合字段已删除）
+			Works: []SnapStructWork{{
+				// RuleID 非空=规则作品（单子行形态的归类依据）
+				Key: "f:剧集/ep01.mp4", RuleID: "work-video", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集/ep01.mp4",
+				Tracks: []SnapStructTrack{
+					{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集/ep01.mp4"}},
+					{Role: contract.StoreTypeSubtitle, Files: []string{"剧集/ep01.zh.srt"}},
+				},
+			}},
+			Files: []SnapFile{
+				{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified},
+				{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStatePlain},
+			},
 		}, ctx)
 		items, reason, cancelled := collectEmittedWithReason(t, h, root, sess, works, "信任批次")
 		if reason != "" || cancelled {
@@ -1248,6 +1298,76 @@ func TestWorkFetchAggregatedStartMultiTrackSpecs(t *testing.T) {
 	}
 	if err := h.Stop(&sdkdto.TaskResParam{Task: task}); err != nil {
 		t.Fatalf("关闭成员文件句柄失败: %v", err)
+	}
+}
+
+// TestWorkFetchStartSkipsThumbnailWhenTrackPresent 封面在场不生成缩略图（验收8
+// 的执行期门）：载荷携带缩略图轨有成员标记（FilePluginData v6
+// ThumbnailTrackPresent，创建链从作品清单条目 ThumbnailHasMembers 固化）时，
+// 请求缩略图角色不产出派生缩略图轨（封面已随缩略图轨导入为资源——该作品只有
+// 一个缩略图存储位）；标记缺席时照常产出（对照锚，防标记恒真退化）。
+func TestWorkFetchStartSkipsThumbnailWhenTrackPresent(t *testing.T) {
+	dir := t.TempDir()
+	mp4 := writeFile(t, filepath.Join(dir, "clip.mp4"), "mp4-payload")
+	jpg := writeFile(t, filepath.Join(dir, "clip.jpg"), "cover-bytes")
+	hashOf := func(path string) string {
+		hash, err := ComputeFileHash(path)
+		if err != nil {
+			t.Fatalf("计算测试文件哈希失败: %v", err)
+		}
+		return hash
+	}
+	buildTask := func(trackPresent bool, id int64) *sdkdto.TaskDTO {
+		fp := FilePluginData{
+			SchemaVersion: currentPluginDataVersion,
+			FullPath:      filepath.ToSlash(mp4), RelPath: "clip.mp4", Hash: hashOf(mp4), Size: 10,
+			ThumbnailTrackPresent: trackPresent,
+			Tracks: []TrackEntry{
+				{FullPath: filepath.ToSlash(mp4), RelPath: "clip.mp4", Hash: hashOf(mp4), Role: sdkdto.StoreRoleVideoMain},
+				{FullPath: filepath.ToSlash(jpg), RelPath: "clip.jpg", Hash: hashOf(jpg), Role: sdkdto.StoreRoleThumbnail},
+			},
+		}
+		fpJSON, _ := json.Marshal(fp)
+		return &sdkdto.TaskDTO{Id: id, PluginData: new(string(fpJSON))}
+	}
+
+	old := extensionGenerators[".mp4"]
+	extensionGenerators[".mp4"] = stubThumbGenerator{}
+	defer func() { extensionGenerators[".mp4"] = old }()
+	h := &LocalImportWorkFetcher{}
+
+	// 封面在场（缩略图轨有成员）：请求缩略图角色只发封面轨本身（downloaded
+	// 资源——封面已随缩略图轨导入），不再产派生缩略图轨
+	skipTask := buildTask(true, 23)
+	specs, _, err := h.Start(context.Background(), skipTask, []string{sdkdto.StoreRoleThumbnail})
+	if err != nil {
+		t.Fatalf("标记在场的缩略图角色请求不应报错: %v", err)
+	}
+	if len(specs) != 1 || specs[0].Role != sdkdto.StoreRoleThumbnail ||
+		specs[0].Generation != sdkdto.GenerationDownloaded {
+		t.Fatalf("封面在场应只发封面轨本身（downloaded）且零派生缩略图，实际 %+v", specs)
+	}
+	if err := h.Stop(&sdkdto.TaskResParam{Task: skipTask}); err != nil {
+		t.Fatalf("关闭句柄失败: %v", err)
+	}
+
+	// 对照锚：标记缺席 → 派生缩略图轨照常产出（derived 生成产物）
+	plainTask := buildTask(false, 24)
+	specs, _, err = h.Start(context.Background(), plainTask, []string{sdkdto.StoreRoleThumbnail})
+	if err != nil {
+		t.Fatalf("标记缺席的缩略图角色请求不应报错: %v", err)
+	}
+	var derived int
+	for _, s := range specs {
+		if s.Role == sdkdto.StoreRoleThumbnail && s.Generation == sdkdto.GenerationDerived {
+			derived++
+		}
+	}
+	if derived != 1 {
+		t.Fatalf("标记缺席应照常产出派生缩略图轨（恰 1 条 derived），实际 %+v", specs)
+	}
+	if err := h.Stop(&sdkdto.TaskResParam{Task: plainTask}); err != nil {
+		t.Fatalf("关闭句柄失败: %v", err)
 	}
 }
 
@@ -1369,11 +1489,10 @@ func TestEmitSelectedWorksChildOrderFollowsGroupSeq(t *testing.T) {
 	for _, m := range members {
 		writeTestFile(t, root+"/乙/"+m.name, m.name)
 		rel := "乙/" + m.name
-		// 集名来自产出四条目集名快照（条目 NameExtraction 捕获值；规则经上下文
-		// 档案载入，归集依据=序列群键 → 供集内序）。
+		// 集名来自快照作品集清单（结构匹配产物；阶段6 机械修复——旧文件行集
+		// 归属字段已删除，集归属改由清单承载，归集成员供集内序）。
 		sf := SnapFile{
 			RelPath: rel, FileName: m.name, DirRelKey: "乙",
-			SetGroupKey: "集名", SetName: "集名", SetRuleID: "ws-order",
 		}
 		if m.identified {
 			// 已识别形态：文件行不落群组键（群归属只在群卡）
@@ -1392,8 +1511,13 @@ func TestEmitSelectedWorksChildOrderFollowsGroupSeq(t *testing.T) {
 		})
 	}
 	sess.Snapshot.Groups = append(sess.Snapshot.Groups, SnapGroup{DirRelKey: "乙", Key: "集名", Members: groupMembers})
+	// 阶段6 机械修复：集名由作品集清单承载（成员=全部四件作品）。
+	sess.Snapshot.Worksets = append(sess.Snapshot.Worksets, SnapStructWorkset{
+		RuleID: "ws-order", IdentityValue: "集名", Name: "集名",
+		MemberWorkKeys: []string{"f:乙/集名_06.jpg", "f:乙/集名_1.jpg", "f:乙/集名_10.jpg", "f:乙/集名_2.jpg"},
+	})
 	m := NewSessionManagerWithStore(nil, nil, newFakeSessionStore())
-	ctx := stubPluginCtx{kv: orderRulesProfileKV(t, orderSeqEntryRule("ws-order"))}
+	ctx := stubPluginCtx{kv: make(map[string]string)}
 	h := &LocalImportWorkFetcher{sessions: m, ctx: ctx}
 
 	resps := emittedTasks(collectEmitted(t, h, root, sess, works, "集序批次"))
@@ -1622,10 +1746,9 @@ func TestEmitSelectedWorksChildOrderNaturalSeq(t *testing.T) {
 	for _, m := range members {
 		writeTestFile(t, root+"/乙/"+m.name, m.name)
 		rel := "乙/" + m.name
-		// 集名来自产出四条目集名快照（序列群键条目 → 供集内序）。
+		// 集名来自快照作品集清单（结构匹配产物；阶段6 机械修复）。
 		sess.Snapshot.Files = append(sess.Snapshot.Files, SnapFile{
 			RelPath: rel, FileName: m.name, DirRelKey: "乙", State: snapStatePlain,
-			SetGroupKey: "集名", SetName: "集名", SetRuleID: "ws-order",
 			GroupKey: "集名", GroupSeq: m.seq,
 		})
 		groupMembers = append(groupMembers, SnapGroupMember{RelPath: rel, Seq: m.seq, SeqText: m.seqText})
@@ -1635,8 +1758,13 @@ func TestEmitSelectedWorksChildOrderNaturalSeq(t *testing.T) {
 		})
 	}
 	sess.Snapshot.Groups = append(sess.Snapshot.Groups, SnapGroup{DirRelKey: "乙", Key: "集名", Members: groupMembers})
+	// 阶段6 机械修复：集名由作品集清单承载（成员=全部七件作品）。
+	sess.Snapshot.Worksets = append(sess.Snapshot.Worksets, SnapStructWorkset{
+		RuleID: "ws-order", IdentityValue: "集名", Name: "集名",
+		MemberWorkKeys: []string{"f:乙/集名_10.jpg", "f:乙/集名_1a.jpg", "f:乙/集名_1b.jpg", "f:乙/集名_2.jpg", "f:乙/集名_9.jpg", "f:乙/集名_ova.jpg", "f:乙/集名_sp.jpg"},
+	})
 	m := NewSessionManagerWithStore(nil, nil, newFakeSessionStore())
-	ctx := stubPluginCtx{kv: orderRulesProfileKV(t, orderSeqEntryRule("ws-order"))}
+	ctx := stubPluginCtx{kv: make(map[string]string)}
 	h := &LocalImportWorkFetcher{sessions: m, ctx: ctx}
 
 	resps := emittedTasks(collectEmitted(t, h, root, sess, works, "自然序批次"))

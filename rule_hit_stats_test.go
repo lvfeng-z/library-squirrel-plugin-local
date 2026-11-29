@@ -10,6 +10,9 @@ package main
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/lvfeng-z/library-squirrel-sdk/contract"
+	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
 )
 
 func TestRuleStatsCountGroupingRuleMembers(t *testing.T) {
@@ -87,3 +90,122 @@ func TestRuleStatsCountGroupingRuleMembers(t *testing.T) {
 // TestDirLevelRetiredAssertions），锚定层计数语义失去构造入口；多段目录模板
 // 的命中计数由后续阶段的通道用例承接（DirHit 记落地段层，计数面零扰动——
 // 自决6）。
+
+// TestRuleStatsCountStructureRuleMembers 结构规则命中计数锚（阶段12 缺陷修复·
+// live-test 缺陷3 收口）：work / workset / note 条目不进提取段/MatchedRuleIDs
+// 也不定群，命中计数改读两张清单与行注记——作品规则=其名下作品的成员文件去
+// 重件数 ∪ 未成件注记指向本规则的行；作品集规则=各集成员作品的主文件件数；说
+// 明规则（决策25）=名下说明项挂靠的说明文件件数（来源随作品说明成员落档）。夹
+// 具：甲话四件套（主/字幕/封面/说明，标识值同「甲」——说明文件经独立的说明规
+// 则挂靠）+ 乙字幕落单（标识值无主文件成组→未成件，计入作品规则）→ 作品规则
+// 4 件、说明规则 1 件；目录成集规则收甲话一件 → 1 件（成员作品主文件）。
+func TestRuleStatsCountStructureRuleMembers(t *testing.T) {
+	root := t.TempDir()
+	// 夹具落在子目录（库根直下文件的所属目录链为空、归集依据取值为空串不归
+	// 集——空值不成集的收紧口径，TestWorksetRootFileDirectoryGroupingNotCollected
+	// 锚定）；命中计数语义与目录无关，落子目录后同一夹具照常成立。
+	for _, name := range []string{"甲.mp4", "甲.srt", "甲.jpg", "甲.txt", "乙.srt"} {
+		writeTestFile(t, filepath.Join(root, "套一", name), "x")
+	}
+	extRow := func(tpl, ext string) CondxRow {
+		return structureFileRow(tpl, CondxAttach{Kind: CondxAttachFileExt, Value: ext})
+	}
+	videoSpec := []*sdkdto.ResourceTypeSpec{{
+		ResourceType: sdkdto.ResourceTypeVideo,
+		Roles: []*sdkdto.StoreRoleSpec{
+			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: contract.StoreTypeSubtitle},
+			{StoreType: sdkdto.StoreRoleThumbnail, Min: 0, Max: 1},
+		},
+	}}
+	workRule := RuleEntry{
+		ID: "st-hit-work", Description: "测试：视频作品规则", Source: RuleSourceManual, Enabled: true,
+		Category: RuleCategoryWork,
+		Structure: &RuleStructure{
+			WorkType: sdkdto.ResourceTypeVideo,
+			Tracks: []StructureTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{extRow(`{作品}`, ".mp4")}, Identity: []StructureIdentityPart{{Capture: "work"}}},
+				{Role: contract.StoreTypeSubtitle, Rows: []CondxRow{extRow(`{作品}`, ".srt")}, Identity: []StructureIdentityPart{{Capture: "work"}}},
+				{Role: sdkdto.StoreRoleThumbnail, Rows: []CondxRow{extRow(`{作品}`, ".jpg")}, Identity: []StructureIdentityPart{{Capture: "work"}}},
+			},
+		},
+	}
+	noteRule := RuleEntry{
+		ID: "st-hit-note", Description: "测试：说明文本说明规则", Source: RuleSourceManual, Enabled: true,
+		Category: RuleCategoryNote,
+		Structure: &RuleStructure{
+			Notes: []StructureNote{{
+				Name: "说明", Rows: []CondxRow{extRow(`{作品}`, ".txt")}, Content: []MetadataDimension{DimDescription},
+				Identity: []StructureIdentityPart{{Capture: "work"}},
+			}},
+		},
+	}
+	wsRule := RuleEntry{
+		ID: "st-hit-ws", Description: "测试：目录成集规则", Source: RuleSourceManual, Enabled: true,
+		Category: RuleCategoryWorkset,
+		Structure: &RuleStructure{
+			Members:  []StructureMember{{Rows: []CondxRow{extRow(`{任意}`, ".mp4")}}},
+			Grouping: &StructureGrouping{Mode: StructureGroupingDirectory},
+		},
+	}
+	store := newFakeSessionStore()
+	ctx := &workbenchTestCtx{store: store, resourceTypes: videoSpec}
+	m := NewSessionManagerWithStore(ctx, nil, store)
+	profile := &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{workRule, noteRule, wsRule}}
+	if err := SaveProfile(store, profile); err != nil {
+		t.Fatalf("写入测试规则档案失败: %v", err)
+	}
+	if _, err := m.CreateSession(root); err != nil {
+		t.Fatalf("建立会话失败: %v", err)
+	}
+	if err := m.runFullRecognition(root); err != nil {
+		t.Fatalf("全量识别失败: %v", err)
+	}
+	sess, err := m.SessionOf(root)
+	if err != nil {
+		t.Fatalf("读取会话失败: %v", err)
+	}
+	snap := sess.Snapshot
+	if snap == nil {
+		t.Fatal("识别完成后快照不在场")
+	}
+
+	// 前置事实：甲话成一件（四成员齐）、乙.srt 未成件注记指向作品规则。
+	if len(snap.Works) != 1 {
+		t.Fatalf("应成 1 件作品，实际 %d: %+v", len(snap.Works), snap.Works)
+	}
+	w := &snap.Works[0]
+	if w.RuleID != "st-hit-work" || len(w.Tracks) != 3 {
+		t.Fatalf("甲话作品形态不符: %+v", *w)
+	}
+	noteOf := func(rel string) *SnapStructFileNote {
+		for i := range snap.Files {
+			if snap.Files[i].RelPath == rel && snap.Files[i].StructNote != nil {
+				return snap.Files[i].StructNote
+			}
+		}
+		return nil
+	}
+	if n := noteOf("套一/乙.srt"); n == nil || n.UnformedRuleID != "st-hit-work" {
+		t.Fatalf("乙.srt 应带未成件注记指向 st-hit-work: %+v", noteOf("套一/乙.srt"))
+	}
+	if len(snap.Worksets) != 1 || snap.Worksets[0].RuleID != "st-hit-ws" || len(snap.Worksets[0].MemberWorkKeys) != 1 {
+		t.Fatalf("目录成集规则应收甲话一件: %+v", snap.Worksets)
+	}
+
+	// 命中统计：作品规则=4（主/字幕/封面成员+未成件行）、说明规则=1（说明文
+	// 件，来源随作品说明成员落档——决策25）、作品集规则=1（成员作品主文件）；
+	// 修复前两值恒 0（结构规则不进 MatchedRuleIDs/规则群卡）。
+	want := map[string]int{"st-hit-work": 4, "st-hit-note": 1, "st-hit-ws": 1}
+	for _, stat := range snap.RuleStats {
+		if expect, ok := want[stat.ID]; ok {
+			if stat.HitCount != expect {
+				t.Fatalf("规则 %s 命中数 = %d，期望 %d（两清单+行注记口径）", stat.ID, stat.HitCount, expect)
+			}
+			delete(want, stat.ID)
+		}
+	}
+	for id := range want {
+		t.Fatalf("规则统计缺 %s: %+v", id, snap.RuleStats)
+	}
+}

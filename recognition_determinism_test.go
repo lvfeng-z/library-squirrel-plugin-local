@@ -20,12 +20,12 @@ import (
 // 决胜键裁决（结构群规则 ID 空串、字典序居先）。
 //
 // 首项「平局/同键」为语义主形态；其余五项为放大形态，不可或缺：群卡映射
-//（aggregatePanorama 的 groups map）超过单桶容量（>8 群扩容分桶）后，map 迭代
+// （aggregatePanorama 的 groups map）超过单桶容量（>8 群扩容分桶）后，map 迭代
 // 序才在「相对次序」上真正随机——单桶 map 的迭代只是桶内插入序的随机旋转，
 // 相对序恒定，平局对终序会退化为巧合稳定、锚点检不出决胜键缺失。多平局对 +
 // 跨桶迭代让「决胜键缺失 → 两轮群卡序漂移」可检（13 张群卡跨两个桶，每轮
 // 迭代起始桶随机）。
-var determinismTieDirs = []struct{ dir, key string}{
+var determinismTieDirs = []struct{ dir, key string }{
 	{"平局", "同键"},
 	{"平局甲", "甲键"},
 	{"平局乙", "乙键"},
@@ -86,6 +86,9 @@ func assertSnapshotsCongruent(t *testing.T, got, want *RecognitionSnapshot) {
 	check("StaleAssignments（死路径赋值）", a.StaleAssignments, b.StaleAssignments)
 	check("DirMtimes（增量游标）", a.DirMtimes, b.DirMtimes)
 	check("Stats（汇总统计）", a.Stats, b.Stats)
+	// 阶段6 机械修复：快照 v5 起新增作品清单/作品集清单两分节，纳入全等面。
+	check("Works（作品清单）", a.Works, b.Works)
+	check("Worksets（作品集清单）", a.Worksets, b.Worksets)
 	t.Fatal("快照不全等：深度比较失败但未定位到不一致面（RecognitionSnapshot 字段清单外差异）")
 }
 

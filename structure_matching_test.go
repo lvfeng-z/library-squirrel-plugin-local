@@ -1,0 +1,1438 @@
+// 结构匹配纯函数测试（多文件结构性匹配独立成层方案·阶段2，第八版·决策17 至
+// 决策21 返工）：断言覆盖立项简档『对账结论』表（第 3 节 3.1/3.2 逐行）、方案
+// 十五个用户场景、两轮同输入结果全等（确定性）、各轨各说明项各算各的标识且
+// 等值才挂、{所在目录}成件、说明文件标识为空不挂、缩略图轨有无成员的标记、
+// 作品集三种归集选法各自成集、集名兜底与「集名来自兜底」标记、必含轨缺失记
+// 「不完整」，以及单文件作品范围表的数据化取值（决策8）。
+package main
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
+)
+
+// —— 构造助手（行级助手复用 rule_profile_structure_test.go 的
+// structureFileRow / structureSeqRow）——
+
+// smDirRow 构造目录目标行（目录名格式模板）。
+func smDirRow(tpl string) CondxRow {
+	return CondxRow{Condition: &Condx{
+		Target: CondxTargetDir,
+		Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: tpl},
+	}}
+}
+
+// smFileExtRow 构造带扩展名终结谓词的文件目标行（收敛档 R6：模板匹配去扩展名
+// 的基名，扩展名由 fileExt 谓词承载——模板内写「.扩展名」永不命中）。
+func smFileExtRow(tpl, ext string) CondxRow {
+	return structureFileRow(tpl, CondxAttach{Kind: CondxAttachFileExt, Value: ext})
+}
+
+// smFile 从相对路径构造扫描条目（末段=文件名，其余=目录链）。
+func smFile(rel string) ScanFile {
+	parts := splitRelPathForTest(rel)
+	return ScanFile{Path: rel, FileName: parts[len(parts)-1], DirNames: parts[:len(parts)-1], RelPath: rel}
+}
+
+// splitRelPathForTest 按 '/' 切相对路径（测试助手，避免依赖路径库的平台差异）。
+func splitRelPathForTest(rel string) []string {
+	var parts []string
+	start := 0
+	for i := 0; i < len(rel); i++ {
+		if rel[i] == '/' {
+			parts = append(parts, rel[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, rel[start:])
+}
+
+// smTypeIndex 测试类型规约投影：video（videoMain 必含单例+subtitle 可选+
+// thumbnail 单例上界 1）、image（image 必含单例+thumbnail 单例上界 1）、
+// duo（自定义类型：两个必含轨——缺下界轨的「不完整」断言用）。
+func smTypeIndex() *resourceTypeIndex {
+	return newResourceTypeIndex([]*sdkdto.ResourceTypeSpec{
+		{ResourceType: sdkdto.ResourceTypeVideo, Roles: []*sdkdto.StoreRoleSpec{
+			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: "subtitle", Min: 0, Max: 0},
+			{StoreType: sdkdto.StoreRoleThumbnail, Min: 0, Max: 1},
+		}},
+		{ResourceType: sdkdto.ResourceTypeImage, Roles: []*sdkdto.StoreRoleSpec{
+			{StoreType: sdkdto.StoreRoleImage, Min: 1, Max: 1},
+			{StoreType: sdkdto.StoreRoleThumbnail, Min: 0, Max: 1},
+		}},
+		{ResourceType: "duo", Roles: []*sdkdto.StoreRoleSpec{
+			{StoreType: "duoMain", Min: 1, Max: 1},
+			{StoreType: "duoExtra", Min: 1, Max: 1},
+		}},
+	})
+}
+
+// smWorkRule 构造启用的作品规则（决策17：标识在各轨上——tracks 自带 Identity；
+// 决策25：作品规则不带说明文件）。
+func smWorkRule(id, workType string, tracks []StructureTrack) RuleEntry {
+	return RuleEntry{
+		ID: id, Description: id, Source: RuleSourceManual, Enabled: true,
+		Category:  RuleCategoryWork,
+		Structure: &RuleStructure{WorkType: workType, Tracks: tracks},
+	}
+}
+
+// smNoteRule 构造启用的说明规则（决策25 第四类——说明文件只写在说明规则里）。
+func smNoteRule(id string, notes []StructureNote) RuleEntry {
+	return RuleEntry{
+		ID: id, Description: id, Source: RuleSourceManual, Enabled: true,
+		Category:  RuleCategoryNote,
+		Structure: &RuleStructure{Notes: notes},
+	}
+}
+
+// smNote 构造一份说明项声明（名、行、内容去向、标识）。
+func smNote(name string, rows []CondxRow, identity []StructureIdentityPart) StructureNote {
+	return StructureNote{Name: name, Rows: rows, Content: []MetadataDimension{DimDescription}, Identity: identity}
+}
+
+// smWorksetRule 构造启用的作品集规则（决策20：归集依据三选一 grouping）。
+func smWorksetRule(id string, members []StructureMember, grouping *StructureGrouping, name []StructureIdentityPart) RuleEntry {
+	return RuleEntry{
+		ID: id, Description: id, Source: RuleSourceManual, Enabled: true,
+		Category:  RuleCategoryWorkset,
+		Structure: &RuleStructure{Members: members, Grouping: grouping, Name: name},
+	}
+}
+
+// smWorkIdentity 占位词 {作品} 的标识（各轨各说明项通用的单占位项标识）。
+func smWorkIdentity() []StructureIdentityPart {
+	return []StructureIdentityPart{{Capture: "work"}}
+}
+
+// smWorkOf 按作品键取作品清单条目。
+func smWorkOf(t *testing.T, res *structureMatchResult, key string) *structureWork {
+	t.Helper()
+	for i := range res.Works {
+		if res.Works[i].Key == key {
+			return &res.Works[i]
+		}
+	}
+	t.Fatalf("作品清单缺少 %s（现有 %d 件）", key, len(res.Works))
+	return nil
+}
+
+// smFileNoteOf 按相对路径取文件行注记。
+func smFileNoteOf(t *testing.T, res *structureMatchResult, rel string) *structureFileNote {
+	t.Helper()
+	for i := range res.Files {
+		if res.Files[i].RelPath == rel {
+			return &res.Files[i]
+		}
+	}
+	t.Fatalf("文件行注记缺少 %s（现有 %d 行）", rel, len(res.Files))
+	return nil
+}
+
+// smWorksetOf 按规则与归集依据取值取作品集清单条目。
+func smWorksetOf(t *testing.T, res *structureMatchResult, ruleID, identity string) *structureWorkset {
+	t.Helper()
+	for i := range res.Worksets {
+		ws := &res.Worksets[i]
+		if ws.RuleID == ruleID && ws.IdentityValue == identity {
+			return ws
+		}
+	}
+	t.Fatalf("作品集清单缺少 规则 %s 标识 %s（现有 %d 个）", ruleID, identity, len(res.Worksets))
+	return nil
+}
+
+// smTrackFiles 取作品某轨的成员相对路径。
+func smTrackFiles(t *testing.T, w *structureWork, role string) []string {
+	t.Helper()
+	for i := range w.Tracks {
+		if w.Tracks[i].Role == role {
+			return w.Tracks[i].Files
+		}
+	}
+	t.Fatalf("作品 %s 缺少轨 %s", w.Key, role)
+	return nil
+}
+
+// 场景1 的共享夹具：视频作品规则（视频主体/字幕/缩略图）+ 说明规则（说明文
+// 件→描述），各轨与说明项标识={作品}（决策25：说明文件在独立的说明规则里，
+// 按标识值挂到任一已成立作品）。001 全套；002 只有视频（无字幕封面说明）；
+// 003 只有字幕。
+func smScenario1Rules() []RuleEntry {
+	note := smNote("说明文件", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())
+	tracks := []StructureTrack{
+		{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()},
+		{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}`, ".srt")}, Identity: smWorkIdentity()},
+		{Role: sdkdto.StoreRoleThumbnail, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()},
+	}
+	return []RuleEntry{smWorkRule("work-video", sdkdto.ResourceTypeVideo, tracks), smNoteRule("note-desc", []StructureNote{note})}
+}
+
+func smScenario1Files() []ScanFile {
+	return []ScanFile{smFile("001.mp4"), smFile("001.srt"), smFile("001.jpg"), smFile("001.txt"), smFile("002.mp4"), smFile("003.srt")}
+}
+
+// TestStructureScenario1VideoSuite 场景1（视频+字幕+封面+说明）＋对账结论
+// 3.1「视频文件必须在场」「封面可选」「说明文件可选、不作资源轨」＋3.2「说明
+// 文件必须在场、封面必须在场→明确不做」＋缩略图轨有无成员的标记。
+func TestStructureScenario1VideoSuite(t *testing.T) {
+	res := matchStructures(smScenario1Files(), smScenario1Files(), smScenario1Rules(), nil, smTypeIndex(), nil)
+	if len(res.Works) != 2 {
+		t.Fatalf("应成 2 件作品（003 组缺视频主体不成件），实际 %d", len(res.Works))
+	}
+	w1 := smWorkOf(t, res, "f:001.mp4")
+	if w1.WorkType != sdkdto.ResourceTypeVideo || w1.RuleID != "work-video" || w1.MainFile != "001.mp4" {
+		t.Fatalf("作品1 头部字段不符: %+v", *w1)
+	}
+	// 各轨成员：主文件轨=主文件、字幕、缩略图；说明文件不占轨（3.1）。
+	if got := smTrackFiles(t, w1, sdkdto.StoreRoleVideoMain); !reflect.DeepEqual(got, []string{"001.mp4"}) {
+		t.Fatalf("视频主体轨成员不符: %v", got)
+	}
+	if got := smTrackFiles(t, w1, "subtitle"); !reflect.DeepEqual(got, []string{"001.srt"}) {
+		t.Fatalf("字幕轨成员不符: %v", got)
+	}
+	if got := smTrackFiles(t, w1, sdkdto.StoreRoleThumbnail); !reflect.DeepEqual(got, []string{"001.jpg"}) {
+		t.Fatalf("缩略图轨成员不符: %v", got)
+	}
+	if len(w1.Notes) != 1 || w1.Notes[0].Name != "说明文件" || !reflect.DeepEqual(w1.Notes[0].Files, []string{"001.txt"}) {
+		t.Fatalf("说明文件挂靠不符: %+v", w1.Notes)
+	}
+	for _, tr := range w1.Tracks {
+		for _, f := range tr.Files {
+			if f == "001.txt" {
+				t.Fatalf("说明文件不应出现在任何轨: %+v", w1.Tracks)
+			}
+		}
+	}
+	if len(w1.Incomplete) != 0 {
+		t.Fatalf("全套作品不应有不完整原因: %v", w1.Incomplete)
+	}
+	// 缩略图轨有无成员的标记：001 有封面=有成员；002 无封面=无成员。
+	if !w1.ThumbnailHasMembers {
+		t.Fatalf("作品1 有封面，缩略图轨标记应为有成员")
+	}
+	w2 := smWorkOf(t, res, "f:002.mp4")
+	if got := smTrackFiles(t, w2, sdkdto.StoreRoleVideoMain); !reflect.DeepEqual(got, []string{"002.mp4"}) {
+		t.Fatalf("作品2 主文件轨成员不符: %v", got)
+	}
+	if len(w2.Notes) != 0 {
+		t.Fatalf("作品2 无说明文件: %+v", w2.Notes)
+	}
+	if len(w2.Incomplete) != 0 {
+		t.Fatalf("封面可选：无封面的作品不应记不完整（3.1 封面可选 / 3.2 必须在场明确不做）: %v", w2.Incomplete)
+	}
+	if w2.ThumbnailHasMembers {
+		t.Fatalf("作品2 无封面，缩略图轨标记应为无成员")
+	}
+	// 3.1 视频必须在场：003 组只有字幕——没有作品，字幕记未成件且不在导入范围。
+	note := smFileNoteOf(t, res, "003.srt")
+	if len(note.WorkKeys) != 0 {
+		t.Fatalf("003.srt 不应入任何作品: %v", note.WorkKeys)
+	}
+	if note.UnformedRuleID != "work-video" || note.UnformedRole != sdkdto.StoreRoleVideoMain ||
+		note.UnformedReason != structureUnformedPrefix+sdkdto.StoreRoleVideoMain {
+		t.Fatalf("003.srt 未成件标注不符: %+v", note)
+	}
+	if note.InImportScope {
+		t.Fatalf("003.srt 不在单文件作品范围，不应在导入范围")
+	}
+	// 说明成员的行注记：无轨名、属该作品、在导入范围。
+	n001txt := smFileNoteOf(t, res, "001.txt")
+	if n001txt.TrackRole != "" || !reflect.DeepEqual(n001txt.WorkKeys, []string{"f:001.mp4"}) || !n001txt.InImportScope {
+		t.Fatalf("001.txt 行注记不符: %+v", n001txt)
+	}
+}
+
+// TestStructureScenario2ImagePreset 场景2（单图配说明）＋对账结论 3.1「图片必须
+// 在场」「说明文件（图片）」：没有同名图片的 txt 回落为独立的文档作品。
+func TestStructureScenario2ImagePreset(t *testing.T) {
+	files := []ScanFile{smFile("a.jpg"), smFile("a.txt"), smFile("b.txt")}
+	rules := []RuleEntry{
+		smWorkRule("work-image", sdkdto.ResourceTypeImage,
+			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()}}),
+		smNoteRule("note-desc", []StructureNote{smNote("说明文件", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())}),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 2 {
+		t.Fatalf("应成 2 件作品（a 图文作品 + b.txt 文档作品），实际 %d", len(res.Works))
+	}
+	w := smWorkOf(t, res, "f:a.jpg")
+	if w.WorkType != sdkdto.ResourceTypeImage {
+		t.Fatalf("a.jpg 作品类型应为 image: %+v", *w)
+	}
+	if got := smTrackFiles(t, w, sdkdto.StoreRoleImage); !reflect.DeepEqual(got, []string{"a.jpg"}) {
+		t.Fatalf("图片轨成员不符: %v", got)
+	}
+	if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"a.txt"}) {
+		t.Fatalf("说明文件应挂到同名图片各自成的作品: %+v", w.Notes)
+	}
+	if len(w.Incomplete) != 0 {
+		t.Fatalf("图文作品不应记不完整: %v", w.Incomplete)
+	}
+	// b.txt：说明命中但无同名作品——不挂、不认领，按范围表回落为文档单文件
+	// 作品；说明文件不再参与未成件注记（决策25——b.txt 无「未成件」标注）。
+	nb := smFileNoteOf(t, res, "b.txt")
+	if nb.UnformedReason != "" {
+		t.Fatalf("说明文件不应记未成件（决策25——未成件注记不涉及说明文件）: %+v", nb)
+	}
+	wb := smWorkOf(t, res, "f:b.txt")
+	if wb.RuleID != "" || wb.WorkType != sdkdto.ResourceTypeDocument || wb.MainFile != "b.txt" {
+		t.Fatalf("b.txt 应回落为文档单文件作品: %+v", *wb)
+	}
+	if nb.TrackRole != sdkdto.StoreRoleDocument || !reflect.DeepEqual(nb.WorkKeys, []string{"f:b.txt"}) || !nb.InImportScope {
+		t.Fatalf("b.txt 行注记不符（已按单文件作品处理）: %+v", nb)
+	}
+}
+
+// TestStructureScenario3NoteSameDirectory 场景3：一份说明挂到同目录的全部作品
+// ——说明项标识={所在目录}，标识必须等值，所以图片轨的标识也要带 {所在目录}
+// （自决：把说明文件的标识写成 {所在目录} 对应今天的扇出式说明）。同目录两图
+// 各成一件（决策2：多份主文件各成一件），说明挂到该目录组内的全部作品；异目
+// 录的同名图片按各自的目录值分立、不误挂。
+func TestStructureScenario3NoteSameDirectory(t *testing.T) {
+	files := []ScanFile{smFile("图集/a.jpg"), smFile("图集/b.jpg"), smFile("图集/c.txt"), smFile("别卷/a.jpg")}
+	dirIdentity := []StructureIdentityPart{{Capture: structureIdentityDirectoryCapture}}
+	rules := []RuleEntry{
+		smWorkRule("work-image", sdkdto.ResourceTypeImage,
+			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: dirIdentity}}),
+		smNoteRule("note-dir", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{任意}`, ".txt")}, dirIdentity)}),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 3 {
+		t.Fatalf("图集两图各成一件+别卷一图应共 3 件，实际 %d（%v）", len(res.Works), workKeysForTest(res))
+	}
+	for _, key := range []string{"f:图集/a.jpg", "f:图集/b.jpg"} {
+		w := smWorkOf(t, res, key)
+		if len(w.Notes) != 1 || w.Notes[0].Name != "说明" || !reflect.DeepEqual(w.Notes[0].Files, []string{"图集/c.txt"}) {
+			t.Fatalf("说明应挂到同目录的全部作品（%s）: %+v", key, w.Notes)
+		}
+	}
+	if w := smWorkOf(t, res, "f:别卷/a.jpg"); len(w.Notes) != 0 {
+		t.Fatalf("异目录的同名图片不应挂到别卷的说明: %+v", w.Notes)
+	}
+	n := smFileNoteOf(t, res, "图集/c.txt")
+	if !reflect.DeepEqual(n.WorkKeys, []string{"f:图集/a.jpg", "f:图集/b.jpg"}) || n.TrackRole != "" || !n.InImportScope {
+		t.Fatalf("说明文件行注记不符（属 2 件作品）: %+v", n)
+	}
+}
+
+// TestStructureScenario4SingleFileWorksSet 场景4：单文件作品成集（作品集规则
+// 单用）——归集依据=手动拼接 {集名}（决策20），集名={集名}。
+func TestStructureScenario4SingleFileWorksSet(t *testing.T) {
+	files := []ScanFile{smFile("第foo话 01.mp4"), smFile("第foo话 02.mp4"), smFile("第bar话 01.mp4")}
+	rules := []RuleEntry{smWorksetRule("set-ep",
+		[]StructureMember{{Rows: []CondxRow{structureFileRow(`第{集名}话 {序号}`)}}},
+		&StructureGrouping{Mode: StructureGroupingManual, Parts: []StructureIdentityPart{{Capture: "setname"}}},
+		[]StructureIdentityPart{{Capture: "setname"}})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 3 {
+		t.Fatalf("三件单文件作品，实际 %d", len(res.Works))
+	}
+	foo := smWorksetOf(t, res, "set-ep", "foo")
+	if foo.Name != "foo" || foo.NameFromFallback {
+		t.Fatalf("foo 集名应取自占位词且非兜底: %+v", *foo)
+	}
+	if !reflect.DeepEqual(foo.MemberWorkKeys, []string{"f:第foo话 01.mp4", "f:第foo话 02.mp4"}) {
+		t.Fatalf("foo 集成员不符: %v", foo.MemberWorkKeys)
+	}
+	bar := smWorksetOf(t, res, "set-ep", "bar")
+	if bar.Name != "bar" || bar.NameFromFallback || !reflect.DeepEqual(bar.MemberWorkKeys, []string{"f:第bar话 01.mp4"}) {
+		t.Fatalf("bar 集不符: %+v", *bar)
+	}
+	if len(res.Worksets) != 2 {
+		t.Fatalf("应成 2 个作品集，实际 %d", len(res.Worksets))
+	}
+}
+
+// TestStructureScenario5WorksetOverMultiFileWorks 场景5＋对账结论 3.2「成员是
+// 多文件作品的作品集」：作品集规则的成员条件以作品的主文件判断。
+func TestStructureScenario5WorksetOverMultiFileWorks(t *testing.T) {
+	files := []ScanFile{smFile("x01.mp4"), smFile("x01.srt"), smFile("x02.mp4"), smFile("x02.srt")}
+	rules := []RuleEntry{
+		smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+			[]StructureTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()},
+				{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}`, ".srt")}, Identity: smWorkIdentity()},
+			}),
+		smWorksetRule("set-x",
+			[]StructureMember{{Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}}},
+			&StructureGrouping{Mode: StructureGroupingManual, Parts: smWorkIdentity()},
+			smWorkIdentity()),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	// 两件多文件作品（各=主文件+字幕）。
+	for _, key := range []string{"f:x01.mp4", "f:x02.mp4"} {
+		w := smWorkOf(t, res, key)
+		if got := smTrackFiles(t, w, "subtitle"); len(got) != 1 {
+			t.Fatalf("%s 应为多文件作品（带字幕成员），轨成员 %v", key, got)
+		}
+	}
+	if len(res.Worksets) != 2 {
+		t.Fatalf("应成 2 个作品集，实际 %d", len(res.Worksets))
+	}
+	s1 := smWorksetOf(t, res, "set-x", "x01")
+	if !reflect.DeepEqual(s1.MemberWorkKeys, []string{"f:x01.mp4"}) || s1.Name != "x01" || s1.NameFromFallback {
+		t.Fatalf("x01 集应以多文件作品为成员: %+v", *s1)
+	}
+}
+
+// TestStructureScenario6NoRules 场景6：不写任何规则——范围表内的文件各自成
+// 单文件作品；范围外文件不生成任务（不在导入范围）。
+func TestStructureScenario6NoRules(t *testing.T) {
+	files := []ScanFile{smFile("a.jpg"), smFile("b.srt"), smFile("c.xyz")}
+	res := matchStructures(files, files, nil, nil, smTypeIndex(), nil)
+	if len(res.Works) != 1 {
+		t.Fatalf("只有范围表内的 a.jpg 成件，实际 %d 件", len(res.Works))
+	}
+	w := smWorkOf(t, res, "f:a.jpg")
+	if w.WorkType != sdkdto.ResourceTypeImage || w.RuleID != "" {
+		t.Fatalf("单文件作品头部不符: %+v", *w)
+	}
+	for _, rel := range []string{"b.srt", "c.xyz"} {
+		n := smFileNoteOf(t, res, rel)
+		if len(n.WorkKeys) != 0 || n.InImportScope || n.UnformedReason != "" {
+			t.Fatalf("%s 应不列作品、不在导入范围、无未成件标注: %+v", rel, n)
+		}
+	}
+	if na := smFileNoteOf(t, res, "a.jpg"); !na.InImportScope || na.TrackRole != sdkdto.StoreRoleImage {
+		t.Fatalf("a.jpg 行注记不符: %+v", na)
+	}
+}
+
+// TestStructureScenario7MetadataExtractionRideAlong 场景7：作品规则同时声明
+// 提取元数据——结构匹配的产出与提取声明互不干扰（「成员文件的元数据」照常
+// 随规则存在，求值接线在调用位置切换阶段接入）。
+func TestStructureScenario7MetadataExtractionRideAlong(t *testing.T) {
+	withExtraction := smScenario1Rules()
+	withExtraction[0].Extractions = []ExtractionAction{{Dimension: DimAuthor, From: FromCapture, CaptureName: "work"}}
+	plain := smScenario1Rules()
+	files := smScenario1Files()
+	a := matchStructures(files, files, withExtraction, nil, smTypeIndex(), nil)
+	b := matchStructures(files, files, plain, nil, smTypeIndex(), nil)
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("提取声明不应改变结构匹配产出（两轮应全等）")
+	}
+	if len(a.Works) != 2 || len(a.Worksets) != 0 {
+		t.Fatalf("结构匹配产出不符: works=%d worksets=%d", len(a.Works), len(a.Worksets))
+	}
+}
+
+// TestStructureScenario8WorksetWithSeqGroup 场景8：序列定群机制维持现状，作品
+// 集规则的候选是一切作品（含有序列群归属的）——归集依据选「序列群键」（决策
+// 20）：行内群产物缺席时按库级群卡键兜底取值，集归属以作品集规则为准；落单
+// 成员（无库级群归属）不入集。
+func TestStructureScenario8WorksetWithSeqGroup(t *testing.T) {
+	files := []ScanFile{smFile("m1.mp4"), smFile("m2.mp4"), smFile("m3.mp4"), smFile("n.mp4")}
+	rules := []RuleEntry{
+		smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+			[]StructureTrack{{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()}}),
+		smWorksetRule("set-seq",
+			[]StructureMember{
+				{Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}},
+				{Rows: []CondxRow{structureSeqRow(`第{序号}话`)}},
+			},
+			&StructureGrouping{Mode: StructureGroupingSeqKey},
+			smWorkIdentity()),
+	}
+	groupKeys := libraryGroupKeyIndex{"m1.mp4": "seqA", "m2.mp4": "seqA", "m3.mp4": "seqA"}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), groupKeys)
+	// 四件作品照常成立（序列群归属不改变作品清单——序列定群维持现状）。
+	if len(res.Works) != 4 {
+		t.Fatalf("四件作品照常成立，实际 %d", len(res.Works))
+	}
+	if len(res.Worksets) != 1 {
+		t.Fatalf("应成 1 个作品集，实际 %d", len(res.Worksets))
+	}
+	set := smWorksetOf(t, res, "set-seq", "seqA")
+	if !reflect.DeepEqual(set.MemberWorkKeys, []string{"f:m1.mp4", "f:m2.mp4", "f:m3.mp4"}) {
+		t.Fatalf("有库级群归属的三件作品应归入作品集规则: %v", set.MemberWorkKeys)
+	}
+	// 组内集名取值（m1/m2/m3）不一致——集名=该组归集依据取值并记兜底。
+	if set.Name != "seqA" || !set.NameFromFallback {
+		t.Fatalf("集名应兜底为归集依据取值: %+v", *set)
+	}
+	if smFileNoteOf(t, res, "n.mp4") == nil {
+		t.Fatalf("n.mp4 行注记应存在")
+	}
+}
+
+// TestStructureScenario9TwoContainersSharedMembers 场景9＋对账结论 3.2「视频
+// 至少一件、可多件→多份主文件各成一件」：同一作品两种封装各成一件，字幕、
+// 封面、说明文件两件共用（文件行属 N 件作品）。
+func TestStructureScenario9TwoContainersSharedMembers(t *testing.T) {
+	files := []ScanFile{smFile("001.mp4"), smFile("001.mkv"), smFile("001.srt"), smFile("001.jpg"), smFile("001.txt")}
+	rules := []RuleEntry{
+		smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+			[]StructureTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{
+					smFileExtRow(`{作品}`, ".mp4"),
+					{Connector: "or", Condition: &Condx{
+						Target: CondxTargetFile, Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: `{作品}`},
+						Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".mkv"}},
+					}},
+				}, Identity: smWorkIdentity()},
+				{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}`, ".srt")}, Identity: smWorkIdentity()},
+				{Role: sdkdto.StoreRoleThumbnail, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()},
+			}),
+		smNoteRule("note-desc", []StructureNote{smNote("说明文件", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())}),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 2 {
+		t.Fatalf("标识值相同的多份主文件应各成一件，实际 %d", len(res.Works))
+	}
+	for _, key := range []string{"f:001.mp4", "f:001.mkv"} {
+		w := smWorkOf(t, res, key)
+		if got := smTrackFiles(t, w, "subtitle"); !reflect.DeepEqual(got, []string{"001.srt"}) {
+			t.Fatalf("%s 字幕成员不符: %v", key, got)
+		}
+		if got := smTrackFiles(t, w, sdkdto.StoreRoleThumbnail); !reflect.DeepEqual(got, []string{"001.jpg"}) {
+			t.Fatalf("%s 封面成员不符: %v", key, got)
+		}
+		if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"001.txt"}) {
+			t.Fatalf("%s 说明文件应共用: %+v", key, w.Notes)
+		}
+		if len(w.Incomplete) != 0 {
+			t.Fatalf("%s 不应记不完整: %v", key, w.Incomplete)
+		}
+	}
+	// 共用的文件行属 2 件作品。
+	for _, rel := range []string{"001.srt", "001.jpg", "001.txt"} {
+		n := smFileNoteOf(t, res, rel)
+		if !reflect.DeepEqual(n.WorkKeys, []string{"f:001.mp4", "f:001.mkv"}) {
+			t.Fatalf("%s 应属 2 件作品: %v", rel, n.WorkKeys)
+		}
+	}
+}
+
+// TestStructureScenario10TwoCoversOverBound 场景10＋对账结论 3.2「封面至多
+// 一件→不拦截、超上界记不完整」：一个视频两张封面，缩略图轨两份都挂上，
+// 作品标「不完整」并照常成件。
+func TestStructureScenario10TwoCoversOverBound(t *testing.T) {
+	files := []ScanFile{smFile("001.mp4"), smFile("001.jpg"), smFile("001.png")}
+	rules := []RuleEntry{smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{
+			{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()},
+			{Role: sdkdto.StoreRoleThumbnail, Rows: []CondxRow{
+				smFileExtRow(`{作品}`, ".jpg"),
+				{Connector: "or", Condition: &Condx{
+					Target: CondxTargetFile, Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: `{作品}`},
+					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".png"}},
+				}},
+			}, Identity: smWorkIdentity()},
+		})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 1 {
+		t.Fatalf("越界照常成件，实际 %d 件", len(res.Works))
+	}
+	w := smWorkOf(t, res, "f:001.mp4")
+	if got := smTrackFiles(t, w, sdkdto.StoreRoleThumbnail); !reflect.DeepEqual(got, []string{"001.jpg", "001.png"}) {
+		t.Fatalf("缩略图轨两份都挂上: %v", got)
+	}
+	if len(w.Incomplete) != 1 {
+		t.Fatalf("应记一条不完整原因: %v", w.Incomplete)
+	}
+	ic := w.Incomplete[0]
+	if ic.Role != sdkdto.StoreRoleThumbnail || ic.Kind != structureIncompleteOver || ic.Count != 2 || ic.Bound != 1 {
+		t.Fatalf("不完整结构化字段不符: %+v", ic)
+	}
+	if got := w.incompleteReasons(); !reflect.DeepEqual(got, []string{"不完整：thumbnail 2 份（上界 1）"}) {
+		t.Fatalf("不完整文案不符: %v", got)
+	}
+	if !w.ThumbnailHasMembers {
+		t.Fatalf("两张封面在场，缩略图轨标记应为有成员")
+	}
+	for _, rel := range []string{"001.jpg", "001.png"} {
+		if n := smFileNoteOf(t, res, rel); n.TrackRole != sdkdto.StoreRoleThumbnail || !n.InImportScope {
+			t.Fatalf("%s 行注记不符（照常可导入）: %+v", rel, n)
+		}
+	}
+}
+
+// TestStructureScenario11SetNameFallback 场景11＋「集名兜底与集名来自兜底」
+// 标记：按编号归集（归集依据=手动拼接 {作品号}）、集名另取（{标题}）——取不
+// 到集名占位词的组与组内取值不一致的组都兜底为该组的归集依据取值，并记
+// 「集名来自兜底」。
+func TestStructureScenario11SetNameFallback(t *testing.T) {
+	files := []ScanFile{smFile("[甲] 01.mp4"), smFile("[甲] 02.mp4"), smFile("[乙] 01.mp4"), smFile("03.mp4")}
+	rules := []RuleEntry{smWorksetRule("set-no",
+		[]StructureMember{
+			{Rows: []CondxRow{smFileExtRow(`[{标题}] {作品号}`, ".mp4")}},
+			{Rows: []CondxRow{smFileExtRow(`{作品号}`, ".mp4")}},
+		},
+		&StructureGrouping{Mode: StructureGroupingManual, Parts: []StructureIdentityPart{{Capture: "workid"}}},
+		[]StructureIdentityPart{{Capture: "title"}})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 4 {
+		t.Fatalf("四件单文件作品，实际 %d", len(res.Works))
+	}
+	// 组「01」：两件作品的标题取值不一致（甲/乙）——兜底为归集依据取值 01。
+	s01 := smWorksetOf(t, res, "set-no", "01")
+	if !reflect.DeepEqual(s01.MemberWorkKeys, []string{"f:[甲] 01.mp4", "f:[乙] 01.mp4"}) {
+		t.Fatalf("01 组成员不符: %v", s01.MemberWorkKeys)
+	}
+	if s01.Name != "01" || !s01.NameFromFallback {
+		t.Fatalf("标题不一致的组应兜底并记「集名来自兜底」: %+v", *s01)
+	}
+	// 组「02」：标题取得到——集名=甲，非兜底。
+	s02 := smWorksetOf(t, res, "set-no", "02")
+	if s02.Name != "甲" || s02.NameFromFallback {
+		t.Fatalf("取得到集名的组不应兜底: %+v", *s02)
+	}
+	// 组「03」：成员条件只命中裸文件名组，标题占位词取不到——兜底。
+	s03 := smWorksetOf(t, res, "set-no", "03")
+	if s03.Name != "03" || !s03.NameFromFallback || !reflect.DeepEqual(s03.MemberWorkKeys, []string{"f:03.mp4"}) {
+		t.Fatalf("取不到集名的组应兜底为归集依据取值: %+v", *s03)
+	}
+}
+
+// TestStructureScenario12DirectoryWork 场景12（第八版新增）：一个目录一件作
+// 品，文件名里没有可用段落——各轨标识={所在目录}（决策19），同一目录下命中
+// 的文件拼出同一个值，成一件作品；异目录独立成件。
+func TestStructureScenario12DirectoryWork(t *testing.T) {
+	files := []ScanFile{smFile("剧A/正片.mp4"), smFile("剧A/中文字幕.srt"), smFile("剧A/封面.jpg"), smFile("剧B/正片.mp4")}
+	dirIdentity := []StructureIdentityPart{{Capture: structureIdentityDirectoryCapture}}
+	rules := []RuleEntry{smWorkRule("work-dir", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{
+			{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{任意}`, ".mp4")}, Identity: dirIdentity},
+			{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{任意}`, ".srt")}, Identity: dirIdentity},
+			{Role: sdkdto.StoreRoleThumbnail, Rows: []CondxRow{smFileExtRow(`{任意}`, ".jpg")}, Identity: dirIdentity},
+		})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 2 {
+		t.Fatalf("两目录各成一件作品，实际 %d（%v）", len(res.Works), workKeysForTest(res))
+	}
+	wa := smWorkOf(t, res, "f:剧A/正片.mp4")
+	if got := smTrackFiles(t, wa, "subtitle"); !reflect.DeepEqual(got, []string{"剧A/中文字幕.srt"}) {
+		t.Fatalf("字幕按{所在目录}等值挂上: %v", got)
+	}
+	if got := smTrackFiles(t, wa, sdkdto.StoreRoleThumbnail); !reflect.DeepEqual(got, []string{"剧A/封面.jpg"}) {
+		t.Fatalf("封面按{所在目录}等值挂上: %v", got)
+	}
+	if len(wa.Incomplete) != 0 {
+		t.Fatalf("目录内全套作品不应记不完整: %v", wa.Incomplete)
+	}
+	wb := smWorkOf(t, res, "f:剧B/正片.mp4")
+	if got := smTrackFiles2(wb, "subtitle"); got != nil {
+		t.Fatalf("异目录文件不应误挂: %v", got)
+	}
+	if n := smFileNoteOf(t, res, "剧A/中文字幕.srt"); !reflect.DeepEqual(n.WorkKeys, []string{"f:剧A/正片.mp4"}) || n.TrackRole != "subtitle" {
+		t.Fatalf("目录成员行注记不符: %+v", n)
+	}
+}
+
+// TestStructureScenario13DifferentCaptureNames 场景13（第八版新增）：各轨占位
+// 词名字不同——视频主体模板「{作者}_{作品号}.mp4」、标识 {作者}+字面+{作品号}；
+// 缩略图模板「{标题}-{作品号}.jpg」、标识 {标题}+字面+{作品号}。两轨各用自己
+// 的占位词（author/title），拼出的值相等即同一件作品（技术要点二：字面项按原
+// 文拼接、等值口径——两侧取同一字面「_」，模板分隔「-」只影响行匹配不进标识）；
+// 值不等的命中挂不上（等值才挂的反锚）。
+func TestStructureScenario13DifferentCaptureNames(t *testing.T) {
+	files := []ScanFile{smFile("张三_01.mp4"), smFile("张三-01.jpg"), smFile("张三-02.jpg")}
+	rules := []RuleEntry{smWorkRule("work-cross", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{
+			{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作者}_{作品号}`, ".mp4")},
+				Identity: []StructureIdentityPart{{Capture: "author"}, {Literal: "_"}, {Capture: "workid"}}},
+			{Role: sdkdto.StoreRoleThumbnail, Rows: []CondxRow{smFileExtRow(`{标题}-{作品号}`, ".jpg")},
+				Identity: []StructureIdentityPart{{Capture: "title"}, {Literal: "_"}, {Capture: "workid"}}},
+		})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 2 {
+		t.Fatalf("视频作品+值不等的 jpg 回落单文件作品（决策7 范围表）应共 2 件，实际 %d（%v）", len(res.Works), workKeysForTest(res))
+	}
+	w := smWorkOf(t, res, "f:张三_01.mp4")
+	if got := smTrackFiles(t, w, sdkdto.StoreRoleThumbnail); !reflect.DeepEqual(got, []string{"张三-01.jpg"}) {
+		t.Fatalf("缩略图轨应按自己的占位词拼出等值挂上: %v", got)
+	}
+	// 值不等（张三_02）的命中挂不上：记未成件；jpg 在范围表内回落单文件作品。
+	n := smFileNoteOf(t, res, "张三-02.jpg")
+	if n.UnformedReason != structureUnformedPrefix+sdkdto.StoreRoleVideoMain {
+		t.Fatalf("值不等的命中不应挂上（等值才挂），应记未成件: %+v", n)
+	}
+	wj := smWorkOf(t, res, "f:张三-02.jpg")
+	if wj.RuleID != "" || wj.WorkType != sdkdto.ResourceTypeImage {
+		t.Fatalf("值不等的 jpg 应回落图片单文件作品: %+v", *wj)
+	}
+}
+
+// TestStructureScenario14DirectorySet 场景14（第八版新增）：一个目录一个集——
+// 归集依据=所属目录（成员作品主文件的直接父目录，从库根算起的完整路径；决策
+// 20），集名留空走兜底（=该目录路径），同一目录下的视频归成一个集。
+func TestStructureScenario14DirectorySet(t *testing.T) {
+	files := []ScanFile{smFile("动画/第一季/e1.mp4"), smFile("动画/第一季/e2.mp4"), smFile("动画/第二季/o.mp4")}
+	rules := []RuleEntry{smWorksetRule("set-dir",
+		[]StructureMember{{Rows: []CondxRow{smFileExtRow(`{任意}`, ".mp4")}}},
+		&StructureGrouping{Mode: StructureGroupingDirectory},
+		nil)}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 3 {
+		t.Fatalf("三件单文件作品，实际 %d", len(res.Works))
+	}
+	if len(res.Worksets) != 2 {
+		t.Fatalf("两个目录应各成一集，实际 %d（%+v）", len(res.Worksets), res.Worksets)
+	}
+	s1 := smWorksetOf(t, res, "set-dir", "动画/第一季")
+	if !reflect.DeepEqual(s1.MemberWorkKeys, []string{"f:动画/第一季/e1.mp4", "f:动画/第一季/e2.mp4"}) {
+		t.Fatalf("第一季集成员不符: %v", s1.MemberWorkKeys)
+	}
+	if s1.Name != "动画/第一季" || !s1.NameFromFallback {
+		t.Fatalf("集名留空应兜底为目录路径并记兜底: %+v", *s1)
+	}
+	s2 := smWorksetOf(t, res, "set-dir", "动画/第二季")
+	if !reflect.DeepEqual(s2.MemberWorkKeys, []string{"f:动画/第二季/o.mp4"}) || s2.Name != "动画/第二季" || !s2.NameFromFallback {
+		t.Fatalf("第二季集不符: %+v", *s2)
+	}
+}
+
+// TestStructureScenario15SeqKeySet 场景15（第八版新增）：按成套归集——归集依
+// 据=序列群键（成员条件含序列行，取成员作品主文件那一条序列行求值得到的群
+// 键；决策20），集名取不到时兜底为群键。同一套的各话归成一个集；落单成员（不
+// 足成群下限）不成集。
+func TestStructureScenario15SeqKeySet(t *testing.T) {
+	files := []ScanFile{smFile("第集A话_01.mp4"), smFile("第集A话_02.mp4"), smFile("第集A话_03.mp4"), smFile("第集B话_01.mp4")}
+	rules := []RuleEntry{smWorksetRule("set-seq",
+		[]StructureMember{{Rows: []CondxRow{structureSeqRow(`第{公共段}话_{序号}`)}}},
+		&StructureGrouping{Mode: StructureGroupingSeqKey},
+		[]StructureIdentityPart{{Capture: "seq"}})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 4 {
+		t.Fatalf("四件单文件作品，实际 %d", len(res.Works))
+	}
+	if len(res.Worksets) != 1 {
+		t.Fatalf("同群键三话应归成一个集、落单成员不成集，实际 %d（%+v）", len(res.Worksets), res.Worksets)
+	}
+	set := smWorksetOf(t, res, "set-seq", "集A")
+	if !reflect.DeepEqual(set.MemberWorkKeys, []string{"f:第集A话_01.mp4", "f:第集A话_02.mp4", "f:第集A话_03.mp4"}) {
+		t.Fatalf("集A 成员不符: %v", set.MemberWorkKeys)
+	}
+	// 集名占位词 {序号} 组内逐话互异——兜底为群键并记「集名来自兜底」。
+	if set.Name != "集A" || !set.NameFromFallback {
+		t.Fatalf("集名应兜底为序列群键: %+v", *set)
+	}
+	if n := smFileNoteOf(t, res, "第集B话_01.mp4"); len(n.WorkKeys) != 1 {
+		t.Fatalf("落单成员按范围表自成单文件作品: %+v", n)
+	}
+}
+
+// TestStructureScenario15SeqKeyTwoSetsInDirectory 场景15 补断言（决策24 两档
+// 语义复核）：同目录内成套（缺省）键=目录键加序列各段——同一目录里两套序列
+// 按各段分成两个集；纯 {序号} 序列行（行内群键空串）在嵌套目录里由目录锚承
+// 载键——一目录一集、兜底集名=直接父目录名；落单（同目录同键成员数不足下
+// 限）照旧不成集。
+func TestStructureScenario15SeqKeyTwoSetsInDirectory(t *testing.T) {
+	// （a）同目录两套命名序列（{公共段}_{序号}）分成两个集，兜底集名=各段。
+	files := []ScanFile{
+		smFile("动画/第一季/集A_01.mp4"), smFile("动画/第一季/集A_02.mp4"),
+		smFile("动画/第一季/集B_01.mp4"), smFile("动画/第一季/集B_02.mp4"),
+	}
+	rules := []RuleEntry{smWorksetRule("set-two",
+		[]StructureMember{{Rows: []CondxRow{structureSeqRow(`{公共段}_{序号}`)}}},
+		&StructureGrouping{Mode: StructureGroupingSeqKey},
+		nil)}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Worksets) != 2 {
+		t.Fatalf("同目录两套序列应按各段分成两个集，实际 %d（%+v）", len(res.Worksets), res.Worksets)
+	}
+	setA := smWorksetOf(t, res, "set-two", "集A")
+	if !reflect.DeepEqual(setA.MemberWorkKeys, []string{"f:动画/第一季/集A_01.mp4", "f:动画/第一季/集A_02.mp4"}) ||
+		setA.Name != "集A" || !setA.NameFromFallback {
+		t.Fatalf("集A 应独立成集、集名兜底为各段: %+v", *setA)
+	}
+	smWorksetOf(t, res, "set-two", "集B")
+
+	// （b）纯 {序号} 序列行（行内群键空串）在嵌套目录里一目录一集、兜底集名
+	// =直接父目录名（场景15——模板只有 {序号} 时集名=目录名）；隔壁目录独苗
+	// 成员数不足下限（数同目录兄弟两档都不动）不成集。
+	pure := []ScanFile{
+		smFile("画集/第一季/01.jpg"), smFile("画集/第一季/02.jpg"),
+		smFile("画集/第一季/03.jpg"), smFile("画集/第二季/01.jpg"),
+	}
+	pureRules := []RuleEntry{smWorksetRule("set-pure",
+		[]StructureMember{{Rows: []CondxRow{structureSeqRow(`{序号}`)}}},
+		&StructureGrouping{Mode: StructureGroupingSeqKey},
+		nil)}
+	pureRes := matchStructures(pure, pure, pureRules, nil, smTypeIndex(), nil)
+	if len(pureRes.Works) != 4 {
+		t.Fatalf("四件单文件作品，实际 %d", len(pureRes.Works))
+	}
+	if len(pureRes.Worksets) != 1 {
+		t.Fatalf("纯序列应一目录一集（第一季三件成套），实际 %d（%+v）", len(pureRes.Worksets), pureRes.Worksets)
+	}
+	set := smWorksetOf(t, pureRes, "set-pure", "第一季")
+	if set.Name != "第一季" || !set.NameFromFallback {
+		t.Fatalf("纯序列兜底集名应为直接父目录名: %+v", *set)
+	}
+	if !reflect.DeepEqual(set.MemberWorkKeys, []string{"f:画集/第一季/01.jpg", "f:画集/第一季/02.jpg", "f:画集/第一季/03.jpg"}) {
+		t.Fatalf("第一季集成员不符: %v", set.MemberWorkKeys)
+	}
+	if n := smFileNoteOf(t, pureRes, "画集/第二季/01.jpg"); len(n.WorkKeys) != 1 {
+		t.Fatalf("落单成员照旧不成集: %+v", n)
+	}
+}
+
+// TestStructureScenario16CrossDirectorySeqSet 场景16（第十版新增，决策24）：
+// 同一作品的文件被错放进不同目录——两个目录里同名序列的文件选「跨目录成套」
+// 并成一个集（键=序列各段、不含目录）；同形态选缺省的「同目录内成套」分成两
+// 个集（键含目录锚）。代价知情（方案场景16 行）：跨目录档键与兜底集名都不含
+// 目录，两部同名作品的序列也会并成一个集。
+func TestStructureScenario16CrossDirectorySeqSet(t *testing.T) {
+	files := []ScanFile{
+		smFile("上部/错放A 第01话.mp4"), smFile("上部/错放A 第02话.mp4"), smFile("上部/错放A 第03话.mp4"),
+		smFile("下部/错放A 第01话.mp4"), smFile("下部/错放A 第02话.mp4"), smFile("下部/错放A 第03话.mp4"),
+	}
+	members := []StructureMember{{Rows: []CondxRow{structureSeqRow(`{集名} 第{序号}话`)}}}
+	cross := []RuleEntry{smWorksetRule("set-cross", members,
+		&StructureGrouping{Mode: StructureGroupingSeqKey, Scope: StructureGroupingScopeCrossDir}, nil)}
+	crossRes := matchStructures(files, files, cross, nil, smTypeIndex(), nil)
+	if len(crossRes.Works) != 6 {
+		t.Fatalf("六件单文件作品，实际 %d", len(crossRes.Works))
+	}
+	if len(crossRes.Worksets) != 1 {
+		t.Fatalf("跨目录成套应把两目录同名序列并成一个集，实际 %d（%+v）", len(crossRes.Worksets), crossRes.Worksets)
+	}
+	set := smWorksetOf(t, crossRes, "set-cross", "错放A")
+	if !reflect.DeepEqual(set.MemberWorkKeys, []string{
+		"f:上部/错放A 第01话.mp4", "f:上部/错放A 第02话.mp4", "f:上部/错放A 第03话.mp4",
+		"f:下部/错放A 第01话.mp4", "f:下部/错放A 第02话.mp4", "f:下部/错放A 第03话.mp4"}) {
+		t.Fatalf("跨目录集成员应含两目录全部六件: %v", set.MemberWorkKeys)
+	}
+	if set.Name != "错放A" || !set.NameFromFallback {
+		t.Fatalf("兜底集名应取序列各段（不含目录）: %+v", *set)
+	}
+
+	// 同形态缺省档（同目录内成套）：键含目录锚——两目录各成一集。
+	def := []RuleEntry{smWorksetRule("set-def", members,
+		&StructureGrouping{Mode: StructureGroupingSeqKey}, nil)}
+	defRes := matchStructures(files, files, def, nil, smTypeIndex(), nil)
+	if len(defRes.Worksets) != 2 {
+		t.Fatalf("同目录内成套应分成两个集，实际 %d（%+v）", len(defRes.Worksets), defRes.Worksets)
+	}
+	up := smWorksetOf(t, defRes, "set-def", "错放A")
+	if !reflect.DeepEqual(up.MemberWorkKeys, []string{"f:上部/错放A 第01话.mp4", "f:上部/错放A 第02话.mp4", "f:上部/错放A 第03话.mp4"}) {
+		t.Fatalf("上部集成员不符: %v", up.MemberWorkKeys)
+	}
+	if n := smFileNoteOf(t, defRes, "下部/错放A 第01话.mp4"); len(n.WorkKeys) != 1 {
+		t.Fatalf("下部作品照常成件、各自归集: %+v", n)
+	}
+}
+
+// TestStructureExtraGroupingConditions 对账结论 3.2「两个成员之间的额外归组
+// 条件」：标识支持多个占位词与字面拼接（目录名加文件名的复合标识，场景13 同
+// 源）；序列条件行命中的文件，标识直接写它模板里的占位词，不另设「序列群键」
+// 成分（决策19）。
+func TestStructureExtraGroupingConditions(t *testing.T) {
+	// （a）目录名+文件名的复合标识（占位词×2+字面分隔）：同名文件按目录拆开。
+	files := []ScanFile{smFile("作者甲/a.jpg"), smFile("作者甲/b.jpg"), smFile("作者乙/a.jpg")}
+	rules := []RuleEntry{smWorkRule("work-image", sdkdto.ResourceTypeImage,
+		[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{
+			smDirRow(`{作者}`),
+			{Connector: "and", Condition: &Condx{
+				Target: CondxTargetFile, Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: `{作品}`},
+				Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}},
+			}},
+		}, Identity: []StructureIdentityPart{{Capture: "author"}, {Literal: "_"}, {Capture: "work"}}}})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 3 {
+		t.Fatalf("复合标识应拆出 3 件作品，实际 %d（%v）", len(res.Works), workKeysForTest(res))
+	}
+	for _, key := range []string{"f:作者甲/a.jpg", "f:作者甲/b.jpg", "f:作者乙/a.jpg"} {
+		smWorkOf(t, res, key)
+	}
+	if n := smFileNoteOf(t, res, "作者乙/a.jpg"); !reflect.DeepEqual(n.WorkKeys, []string{"f:作者乙/a.jpg"}) {
+		t.Fatalf("同名文件不应跨目录误挂: %+v", n)
+	}
+
+	// （b）序列行的模板占位词直接作标识（决策19）：主文件轨与字幕轨都以序列
+	// 行命中、标识={公共段}——同公共段的几份各成一件、字幕两份共用。主文件
+	// 轨以成员类型过滤只认视频类成员；字幕轨不过滤（字幕扩展名不在类型词表
+	// 内，未认领的文件才流入该轨）。
+	mainSeq := structureSeqRow(`{公共段}_{序号}`)
+	mainSeq.Condition.Attach = []CondxAttach{{Kind: CondxAttachSeqMemberType, Types: []string{"video"}}}
+	keyIdentity := []StructureIdentityPart{{Capture: "key"}}
+	seqFiles := []ScanFile{smFile("第seqA_01.mp4"), smFile("第seqA_02.mp4"), smFile("第seqA_01.srt"), smFile("第seqA_02.srt")}
+	seqRules := []RuleEntry{smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{
+			{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{mainSeq}, Identity: keyIdentity},
+			{Role: "subtitle", Rows: []CondxRow{structureSeqRow(`{公共段}_{序号}`)}, Identity: keyIdentity},
+		})}
+	seqRes := matchStructures(seqFiles, seqFiles, seqRules, nil, smTypeIndex(), nil)
+	if len(seqRes.Works) != 2 {
+		t.Fatalf("同公共段的两份主文件应各成一件作品（两集各一件），实际 %d", len(seqRes.Works))
+	}
+	for _, key := range []string{"f:第seqA_01.mp4", "f:第seqA_02.mp4"} {
+		w := smWorkOf(t, seqRes, key)
+		if got := smTrackFiles(t, w, "subtitle"); !reflect.DeepEqual(got, []string{"第seqA_01.srt", "第seqA_02.srt"}) {
+			t.Fatalf("%s 字幕按公共段等值共用两份: %v", key, got)
+		}
+	}
+}
+
+// TestStructureNoteEmptyIdentityNotAttached 说明文件标识为空不挂（决策18，阶段
+// 2 退出标准）：说明项恒可选——标识留空的说明项命中文件不挂靠任何作品、不认
+// 领，按范围表回落单文件作品，不影响作品成立。
+func TestStructureNoteEmptyIdentityNotAttached(t *testing.T) {
+	files := []ScanFile{smFile("a.jpg"), smFile("a.txt")}
+	rules := []RuleEntry{
+		smWorkRule("work-image", sdkdto.ResourceTypeImage,
+			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()}}),
+		smNoteRule("note-desc", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, nil)}),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	w := smWorkOf(t, res, "f:a.jpg")
+	if len(w.Notes) != 0 {
+		t.Fatalf("标识为空的说明项不应挂靠: %+v", w.Notes)
+	}
+	// a.txt：说明命中但标识为空——不挂、不认领，按范围表回落文档单文件作品。
+	n := smFileNoteOf(t, res, "a.txt")
+	if !reflect.DeepEqual(n.WorkKeys, []string{"f:a.txt"}) || n.TrackRole != sdkdto.StoreRoleDocument {
+		t.Fatalf("标识为空的说明文件应按范围表回落单文件作品: %+v", n)
+	}
+}
+
+// TestStructureIncompleteMissingRequiredTrack 必含轨缺失记「不完整」：自定义
+// 类型第二个必含轨没有成员——作品照常成件并记「不完整：缺少」。
+func TestStructureIncompleteMissingRequiredTrack(t *testing.T) {
+	files := []ScanFile{smFile("001.mp4")}
+	rules := []RuleEntry{smWorkRule("work-duo", "duo",
+		[]StructureTrack{
+			{Role: "duoMain", Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()},
+			{Role: "duoExtra", Rows: []CondxRow{smFileExtRow(`{作品}`, ".ini")}, Identity: smWorkIdentity()},
+		})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 1 {
+		t.Fatalf("缺下界轨照常成件，实际 %d 件", len(res.Works))
+	}
+	w := smWorkOf(t, res, "f:001.mp4")
+	if len(w.Incomplete) != 1 {
+		t.Fatalf("应记一条不完整原因: %v", w.Incomplete)
+	}
+	ic := w.Incomplete[0]
+	if ic.Role != "duoExtra" || ic.Kind != structureIncompleteMissing {
+		t.Fatalf("缺失必含轨的结构化字段不符: %+v", ic)
+	}
+	if got := w.incompleteReasons(); !reflect.DeepEqual(got, []string{"不完整：缺少 duoExtra"}) {
+		t.Fatalf("缺失文案不符: %v", got)
+	}
+	if smFileNoteOf(t, res, "001.mp4").TrackRole != "duoMain" {
+		t.Fatalf("主文件轨角色不符")
+	}
+}
+
+// TestStructureDeterminism 两轮同输入结果全等（确定性）。
+func TestStructureDeterminism(t *testing.T) {
+	files := smScenario1Files()
+	rules := append(smScenario1Rules(), smWorksetRule("set-ep",
+		[]StructureMember{{Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}}},
+		&StructureGrouping{Mode: StructureGroupingManual, Parts: smWorkIdentity()},
+		smWorkIdentity()))
+	first := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	second := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("两轮同输入的结构匹配产出应全等")
+	}
+	if len(first.Files) != len(files) {
+		t.Fatalf("文件行注记应与输入同长: %d vs %d", len(first.Files), len(files))
+	}
+	// 增量轮形态：求值面与全量树清单不同也不影响两轮各自的全等。
+	mixed1 := matchStructures(files, append(append([]ScanFile{}, files...), smFile("z.tmp")), rules, nil, smTypeIndex(), nil)
+	mixed2 := matchStructures(files, append(append([]ScanFile{}, files...), smFile("z.tmp")), rules, nil, smTypeIndex(), nil)
+	if !reflect.DeepEqual(mixed1, mixed2) {
+		t.Fatalf("增量形态两轮同输入应全等")
+	}
+	if !reflect.DeepEqual(mixed1.Works, first.Works) {
+		t.Fatalf("树面清单只供求值面构造，不应改变作品清单")
+	}
+}
+
+// TestDefaultSingleFileScope 单文件作品范围表数据化（决策8）：.bmp/.tiff/.tif
+// 不再自动成作品、unknown 类型不再自动成作品、.md 归专栏正文；范围表是
+// 「类型、主角色、扩展名集合」的按类型数据。
+func TestDefaultSingleFileScope(t *testing.T) {
+	// 三类图片文件退出范围表。
+	for _, ext := range []string{".bmp", ".tiff", ".tif"} {
+		if _, ok := singleFileScopeOfName("x" + ext); ok {
+			t.Fatalf("%s 不应再在单文件作品范围表内（决策8）", ext)
+		}
+		if got := classifyResourceType("x" + ext); got != sdkdto.ResourceTypeUnknown {
+			t.Fatalf("classifyResourceType(x%s) = %q，应为 unknown", ext, got)
+		}
+	}
+	// .md 归专栏正文：类型 article、主角色 document（正文）。
+	row, ok := singleFileScopeOfName("x.md")
+	if !ok || row.resourceType != sdkdto.ResourceTypeArticle || row.mainRole != sdkdto.StoreRoleDocument {
+		t.Fatalf(".md 范围表行不符: %+v ok=%v", row, ok)
+	}
+	if got := classifyResourceType("x.md"); got != sdkdto.ResourceTypeArticle {
+		t.Fatalf("classifyResourceType(x.md) = %q，应为 article", got)
+	}
+	// 视频保留既有 12 种扩展名（与 thumbnail.go 同源）。
+	if len(videoExtensions) != 12 {
+		t.Fatalf("videoExtensions 应为 12 种，实际 %d", len(videoExtensions))
+	}
+	for ext := range videoExtensions {
+		if row, ok := singleFileScopeOfName("x" + ext); !ok || row.resourceType != sdkdto.ResourceTypeVideo || row.mainRole != sdkdto.StoreRoleVideoMain {
+			t.Fatalf("视频扩展名 %s 应在范围表内且主角色 videoMain: %+v ok=%v", ext, row, ok)
+		}
+	}
+	// 其余类型的主角色映射。
+	cases := []struct {
+		rt   string
+		role string
+	}{
+		{sdkdto.ResourceTypeImage, sdkdto.StoreRoleImage},
+		{sdkdto.ResourceTypeAudio, sdkdto.StoreRoleAudioMain},
+		{sdkdto.ResourceTypeDocument, sdkdto.StoreRoleDocument},
+		{sdkdto.ResourceTypeArticle, sdkdto.StoreRoleDocument},
+	}
+	for _, c := range cases {
+		if got := mainStoreRole(c.rt); got != c.role {
+			t.Fatalf("mainStoreRole(%q) = %q，应为 %q", c.rt, got, c.role)
+		}
+	}
+	// unknown 不在表内：类型判 unknown、主角色为空串（旧 image 兜底退役）。
+	if got := mainStoreRole(sdkdto.ResourceTypeUnknown); got != "" {
+		t.Fatalf("unknown 不再兜底 image，实际 %q", got)
+	}
+	if _, ok := singleFileScopeOfName("x.xyz"); ok {
+		t.Fatalf("范围外扩展名不应在表内")
+	}
+	// 求值侧：范围表内各自成件（.md=article 作品）、范围外与 bmp 不成件。
+	files := []ScanFile{smFile("a.jpg"), smFile("b.md"), smFile("c.bmp"), smFile("d.xyz")}
+	res := matchStructures(files, files, nil, nil, smTypeIndex(), nil)
+	if len(res.Works) != 2 {
+		t.Fatalf("应成 2 件单文件作品（jpg+md），实际 %d（%v）", len(res.Works), workKeysForTest(res))
+	}
+	wj := smWorkOf(t, res, "f:a.jpg")
+	if wj.WorkType != sdkdto.ResourceTypeImage {
+		t.Fatalf("a.jpg 作品类型不符: %+v", *wj)
+	}
+	wm := smWorkOf(t, res, "f:b.md")
+	if wm.WorkType != sdkdto.ResourceTypeArticle {
+		t.Fatalf("b.md 应为专栏单文件作品: %+v", *wm)
+	}
+	if got := smTrackFiles(t, wm, sdkdto.StoreRoleDocument); !reflect.DeepEqual(got, []string{"b.md"}) {
+		t.Fatalf("专栏正文轨成员不符: %v", got)
+	}
+	for _, rel := range []string{"c.bmp", "d.xyz"} {
+		if n := smFileNoteOf(t, res, rel); n.InImportScope || len(n.WorkKeys) != 0 {
+			t.Fatalf("%s 不应自动成作品（范围外）: %+v", rel, n)
+		}
+	}
+}
+
+// workKeysForTest 作品键清单（失败信息用）。
+func workKeysForTest(res *structureMatchResult) []string {
+	out := make([]string, 0, len(res.Works))
+	for i := range res.Works {
+		out = append(out, res.Works[i].Key)
+	}
+	return out
+}
+
+// TestStructureWorksetArchiveOrderFirstCome 作品集档案序先到先得（对账：旧
+// TestWorkSetAggArchiveOrderFirstCome）：两条作品集规则命中同一批作品时，档案
+// 序居前者先归集、被归属的作品不再改判（takenSets 先到先得——structure_matching
+// 的集归属先后）；居后规则只得剩余作品。
+func TestStructureWorksetArchiveOrderFirstCome(t *testing.T) {
+	files := []ScanFile{smFile("x01.mp4"), smFile("x02.mp4"), smFile("x03.mp4")}
+	rules := []RuleEntry{
+		smWorksetRule("set-first",
+			[]StructureMember{{Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}}},
+			&StructureGrouping{Mode: StructureGroupingManual, Parts: smWorkIdentity()},
+			smWorkIdentity()),
+		smWorksetRule("set-second",
+			[]StructureMember{{Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}}},
+			&StructureGrouping{Mode: StructureGroupingManual, Parts: smWorkIdentity()},
+			smWorkIdentity()),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	// 档案序居前的规则先归集：它把三个标识值（x01/x02/x03）各成集并全部占位，
+	// 居后规则无可归作品（先到先得）。
+	if len(res.Worksets) != 3 {
+		t.Fatalf("档案序居前的规则应把三个标识值各成一集，实际 %d", len(res.Worksets))
+	}
+	for _, w := range res.Worksets {
+		if w.RuleID != "set-first" {
+			t.Fatalf("全部作品已被在先规则归属，居后规则不应产出集: %+v", res.Worksets)
+		}
+	}
+	if got := smWorksetOf(t, res, "set-first", "x01"); !reflect.DeepEqual(got.MemberWorkKeys, []string{"f:x01.mp4"}) {
+		t.Fatalf("集成员不符: %+v", got)
+	}
+}
+
+// TestStructureNoteIdentityInlineOnly 说明项标识的行内独占（对账：旧
+// TestGroupingMetadataBindingZeroDrift 的零漂移锚）：说明项标识与资源轨标识都
+// 只读本规则命中行内的捕获与{所在目录}，不读库级群卡键——库级群卡键兜底仅
+// 授权给作品集归集依据选「序列群键」的行内缺席兜底（worksetGroupingValue）；
+// 即使库级索引含该文件，行内标识对不上的说明文件也不挂靠（回落范围表单文件
+// 作品）。
+func TestStructureNoteIdentityInlineOnly(t *testing.T) {
+	files := []ScanFile{smFile("无题/无题_01.jpg"), smFile("无题/无题_03.txt")}
+	mainSeq := structureSeqRow(`{作品}_{序号}`)
+	mainSeq.Condition.Attach = []CondxAttach{{Kind: CondxAttachSeqMemberType, Types: []string{"image"}}}
+	rules := []RuleEntry{
+		smWorkRule("work-image", sdkdto.ResourceTypeImage,
+			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{mainSeq}, Identity: smWorkIdentity()}}),
+		smNoteRule("note-desc", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())}),
+	}
+	// 库级索引确含说明文件（夹具活性：说明项通路不接库级兜底，txt 不因库级键
+	// 挂进图片作品——其行内标识「无题_03」与主文件标识「无题」不等值）。
+	groupKeys := libraryGroupKeyIndex{"无题/无题_03.txt": "无题"}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), groupKeys)
+	n := smFileNoteOf(t, res, "无题/无题_03.txt")
+	for _, k := range n.WorkKeys {
+		if k == "f:无题/无题_01.jpg" {
+			t.Fatalf("说明文件不得经库级群卡键挂进图片作品（行内独占）: %+v", n)
+		}
+	}
+	// 不挂也不记未成件（决策25——未成件注记不再涉及说明文件），不落轨。
+	if n.TrackRole == sdkdto.StoreRoleImage || n.UnformedReason != "" {
+		t.Fatalf("说明项应不挂不标（行内标识不等值，未挂不记未成件——决策25）: %+v", n)
+	}
+	// 夹具活性：同一库级索引形态下作品集规则可把两件作品归集成集（对照面——
+	// 集归属通路在场：归集依据=序列群键经成员条件序列行行内取值）。
+	wsRules := []RuleEntry{smWorksetRule("set-seq",
+		[]StructureMember{{Rows: []CondxRow{structureSeqRow(`{作品}_{序号}`)}}},
+		&StructureGrouping{Mode: StructureGroupingSeqKey},
+		smWorkIdentity())}
+	res2 := matchStructures(files, files, wsRules, nil, smTypeIndex(), groupKeys)
+	found := false
+	for i := range res2.Worksets {
+		for _, k := range res2.Worksets[i].MemberWorkKeys {
+			if k == "f:无题/无题_03.txt" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("夹具缺损：作品集规则应把两件作品归集成集（对照面）: %+v", res2.Worksets)
+	}
+}
+
+// TestStructureTrackBooleanShapeGate 轨成员判定读布尔形态字面（对账：旧
+// TestAggregationBooleanShapeGate/TestConnectorLiteralMembership 的成员判定
+// 内核锚）：轨行支持括号子组、行级非与行间 and——主文件轨 =（{作品}.mp4）且
+// 非 {任意}.md：门内文件照常落主文件轨、门不过的文件（草稿 .md）不入命中面；
+// 行级非把整行命中取反；行间 and 按字面生效；字幕轨独立照常。
+func TestStructureTrackBooleanShapeGate(t *testing.T) {
+	files := []ScanFile{smFile("d/a.mp4"), smFile("d/a.zh.srt"), smFile("d/草稿.md")}
+	rule := smWorkRule("work-gate", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{
+			{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{
+				{Group: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}},
+				{Connector: "and", Negated: true, Condition: &Condx{
+					Target: CondxTargetFile, Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: `{任意}`},
+					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".md"}},
+				}},
+			}, Identity: smWorkIdentity()},
+			{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}.{任意}`, ".srt")}, Identity: smWorkIdentity()},
+		})
+	res := matchStructures(files, files, []RuleEntry{rule}, nil, smTypeIndex(), nil)
+	if len(res.Works) != 2 {
+		t.Fatalf("门内视频应照常成件（md 按决策8 回落专栏单文件作品），实际 %d", len(res.Works))
+	}
+	w := smWorkOf(t, res, "f:d/a.mp4")
+	if got := smTrackFiles(t, w, "subtitle"); !reflect.DeepEqual(got, []string{"d/a.zh.srt"}) {
+		t.Fatalf("字幕轨成员不符: %v", got)
+	}
+	// 布尔门不过的文件不入轨命中面；md 在范围表内（专栏）→ 回落单文件作品。
+	md := smWorkOf(t, res, "f:d/草稿.md")
+	if md.RuleID != "" || md.WorkType != sdkdto.ResourceTypeArticle {
+		t.Fatalf("门外的 md 应按范围表回落专栏单文件作品: %+v", md)
+	}
+	if smTrackFiles2(md, "subtitle") != nil {
+		t.Fatalf("门外的 md 不应进任何轨: %+v", md)
+	}
+}
+
+// —— 提取求值一步（决策22·技术要点十）——
+//
+// smExtractDeclsOf 流水线结论按键取声明清单（断言助手：决策 相对路径 → 该文件
+// 的声明「维度=值」清单）。
+func smExtractDeclsOf(t *testing.T, decisions []FileDecision, rel string) map[string]string {
+	t.Helper()
+	for i := range decisions {
+		if decisions[i].RelPath == rel {
+			out := make(map[string]string, len(decisions[i].Declarations))
+			for _, d := range decisions[i].Declarations {
+				out[string(d.Dimension)+"="+d.Value] = d.RuleID
+			}
+			return out
+		}
+	}
+	t.Fatalf("未找到文件 %q 的结论", rel)
+	return nil
+}
+
+// TestStructureExtractionMemberValues 提取求值一步·取值面（决策22 第 2/3/4
+// 条）：提取动作按卡引用，成员文件各自从「它实际命中的那一行」的卡命中上下文
+// 取值——主文件取主文件卡、字幕成员取字幕卡；单文件作品即它自己；未成件文件
+// （003.srt 无主文件成组）不产声明；声明归属产出规则、来源=文件名解析。说明
+// 成员不产提取声明（决策25 收窄——说明规则没有提取动作，说明文件只走内容绑
+// 定通路送正文）。
+func TestStructureExtractionMemberValues(t *testing.T) {
+	rules := smScenario1Rules()
+	rules[0].Extractions = []ExtractionAction{
+		{Dimension: DimTitle, From: FromCapture, CaptureName: "work",
+			Card: &StructureCardRef{TrackRole: sdkdto.StoreRoleVideoMain}},
+		{Dimension: DimAuthor, From: FromCapture, CaptureName: "work",
+			Card: &StructureCardRef{TrackRole: "subtitle"}},
+	}
+	files := smScenario1Files()
+	decisions, res := RunPipelineWithTypes(files, rules, nil, smTypeIndex())
+	if len(res.Works) != 2 {
+		t.Fatalf("结构匹配产出不符: works=%d", len(res.Works))
+	}
+	// 主文件=主文件卡命中行取值（001.mp4 命中 .mp4 行、002.mp4 同）。
+	if got := smExtractDeclsOf(t, decisions, "001.mp4"); got["title=001"] != "work-video" {
+		t.Fatalf("001.mp4 应有 主文件卡提取 title=001（归属 work-video）: %v", got)
+	}
+	if got := smExtractDeclsOf(t, decisions, "002.mp4"); got["title=002"] != "work-video" {
+		t.Fatalf("002.mp4 单文件作品应取自身主文件卡值 title=002: %v", got)
+	}
+	// 字幕成员=字幕卡取值。
+	if got := smExtractDeclsOf(t, decisions, "001.srt"); got["author=001"] != "work-video" {
+		t.Fatalf("001.srt 字幕成员应取字幕卡值 author=001: %v", got)
+	}
+	// 说明成员零提取声明（决策25 收窄）。
+	if got := smExtractDeclsOf(t, decisions, "001.txt"); len(got) != 0 {
+		t.Fatalf("说明成员不应有提取声明（决策25——说明规则没有提取动作）: %v", got)
+	}
+	// 未成件文件不产声明（003.srt 无主文件成组——技术要点十第 2 条）。
+	if got := smExtractDeclsOf(t, decisions, "003.srt"); len(got) != 0 {
+		t.Fatalf("003.srt 未成件不应有任何声明: %v", got)
+	}
+	// 声明落成员文件、来源=文件名解析（取自命中行捕获）。
+	for i := range decisions {
+		for _, d := range decisions[i].Declarations {
+			if d.RuleID == "work-video" && d.Source != SourceFilename {
+				t.Fatalf("%s 的结构提取声明来源应为 filename: %+v", decisions[i].RelPath, d)
+			}
+		}
+	}
+}
+
+// TestStructureExtractionMultiRowCardAnyHit 多行卡命中任行都取得到值（决策22
+// 第 3 条·验收12）：主文件卡两行（.mp4 与 .mkv），两种封装各成一件作品，各从
+// 「它实际命中的那一行」取同名的占位词值——不必每行各配一个动作。
+func TestStructureExtractionMultiRowCardAnyHit(t *testing.T) {
+	rule := smWorkRule("work-anyrow", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{
+			{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{
+				smFileExtRow(`{作品}`, ".mp4"),
+				{Connector: "or", Condition: &Condx{
+					Target: CondxTargetFile, Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: `{作品}`},
+					Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".mkv"}},
+				}},
+			}, Identity: smWorkIdentity()},
+		})
+	rule.Extractions = []ExtractionAction{{Dimension: DimTitle, From: FromCapture, CaptureName: "work",
+		Card: &StructureCardRef{TrackRole: sdkdto.StoreRoleVideoMain}}}
+	files := []ScanFile{smFile("甲.mp4"), smFile("乙.mkv")}
+	decisions, res := RunPipelineWithTypes(files, []RuleEntry{rule}, nil, smTypeIndex())
+	if len(res.Works) != 2 {
+		t.Fatalf("两种封装各成一件，实际 %d", len(res.Works))
+	}
+	if got := smExtractDeclsOf(t, decisions, "甲.mp4"); got["title=甲"] != "work-anyrow" {
+		t.Fatalf(".mp4 行命中应取值 title=甲: %v", got)
+	}
+	if got := smExtractDeclsOf(t, decisions, "乙.mkv"); got["title=乙"] != "work-anyrow" {
+		t.Fatalf(".mkv 行命中（同卡另一行）应取值 title=乙: %v", got)
+	}
+}
+
+// TestStructureExtractionWorksetMainFiles 集规则取成员作品的主文件（决策22 第
+// 2 条·作品集分支）：成员条件卡按组序引用，声明落在各成员作品的主文件上——
+// 非主文件成员（此处无）与未入集作品不产声明。
+func TestStructureExtractionWorksetMainFiles(t *testing.T) {
+	work := smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()}})
+	work.Extractions = []ExtractionAction{{Dimension: DimTitle, From: FromCapture, CaptureName: "work",
+		Card: &StructureCardRef{TrackRole: sdkdto.StoreRoleVideoMain}}}
+	ws := smWorksetRule("set-dir",
+		[]StructureMember{{Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}}},
+		&StructureGrouping{Mode: StructureGroupingDirectory}, nil)
+	ws.Extractions = []ExtractionAction{{Dimension: DimAuthor, From: FromCapture, CaptureName: "work",
+		Card: &StructureCardRef{MemberGroup: 1}}}
+	files := []ScanFile{smFile("甲/m1.mp4"), smFile("甲/m2.mp4"), smFile("乙/n.mp4")}
+	decisions, res := RunPipelineWithTypes(files, []RuleEntry{work, ws}, nil, smTypeIndex())
+	if len(res.Works) != 3 || len(res.Worksets) != 2 {
+		t.Fatalf("两目录各成集（甲 2 件、乙 1 件），实际 works=%d worksets=%d", len(res.Works), len(res.Worksets))
+	}
+	// 作品规则声明照常落在各主文件；集规则声明落在同批主文件（成员作品主文件）。
+	for _, rel := range []string{"甲/m1.mp4", "甲/m2.mp4", "乙/n.mp4"} {
+		base := strings.TrimSuffix(strings.Split(rel, "/")[1], ".mp4")
+		got := smExtractDeclsOf(t, decisions, rel)
+		if got["title="+base] != "work-video" {
+			t.Fatalf("%s 应有作品规则 title 声明: %v", rel, got)
+		}
+		if got["author="+base] != "set-dir" {
+			t.Fatalf("%s 应有集规则成员条件卡 author 声明: %v", rel, got)
+		}
+	}
+}
+
+// TestStructureExtractionDeterminismWithRules 提取登记面不改变结构匹配产出
+// （对账：场景7 的全等锚在带提取动作的规则上仍成立——两轮同输入含登记面的
+// 整个产出全等）。
+func TestStructureExtractionDeterminismWithRules(t *testing.T) {
+	rules := smScenario1Rules()
+	rules[0].Extractions = []ExtractionAction{{Dimension: DimAuthor, From: FromCapture, CaptureName: "work",
+		Card: &StructureCardRef{TrackRole: sdkdto.StoreRoleVideoMain}}}
+	files := smScenario1Files()
+	a := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	b := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("两轮同输入（含提取登记面）应全等")
+	}
+	plain := smScenario1Rules()
+	c := matchStructures(files, files, plain, nil, smTypeIndex(), nil)
+	if !reflect.DeepEqual(a.Works, c.Works) || !reflect.DeepEqual(a.Files, c.Files) || !reflect.DeepEqual(a.Worksets, c.Worksets) {
+		t.Fatalf("提取动作不应改变结构匹配清单与行注记（场景7 对账）")
+	}
+}
+
+// —— 说明规则挂靠步（决策25·技术要点十）——
+
+// TestStructureNoteRuleCrossTypeBind 决策25 补断言一：一条说明规则同时挂到视
+// 频作品与图片作品（查找范围=全部已成立作品，跨规则、跨作品类型）。
+func TestStructureNoteRuleCrossTypeBind(t *testing.T) {
+	files := []ScanFile{smFile("甲.mp4"), smFile("甲.jpg"), smFile("甲.txt")}
+	rules := []RuleEntry{
+		smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+			[]StructureTrack{{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()}}),
+		smWorkRule("work-image", sdkdto.ResourceTypeImage,
+			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()}}),
+		smNoteRule("note-desc", []StructureNote{smNote("说明文本", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())}),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 2 {
+		t.Fatalf("视频与图片各成一件作品，实际 %d（%v）", len(res.Works), workKeysForTest(res))
+	}
+	wv := smWorkOf(t, res, "f:甲.mp4")
+	wi := smWorkOf(t, res, "f:甲.jpg")
+	if len(wv.Notes) != 1 || !reflect.DeepEqual(wv.Notes[0].Files, []string{"甲.txt"}) || wv.Notes[0].RuleID != "note-desc" {
+		t.Fatalf("说明规则应挂到视频作品: %+v", wv.Notes)
+	}
+	if len(wi.Notes) != 1 || !reflect.DeepEqual(wi.Notes[0].Files, []string{"甲.txt"}) || wi.Notes[0].RuleID != "note-desc" {
+		t.Fatalf("同一条说明规则应同时挂到图片作品: %+v", wi.Notes)
+	}
+	// 说明文件行注记：属两件作品、在导入范围。
+	n := smFileNoteOf(t, res, "甲.txt")
+	if !reflect.DeepEqual(n.WorkKeys, []string{"f:甲.mp4", "f:甲.jpg"}) || !n.InImportScope {
+		t.Fatalf("说明文件行注记不符（属 2 件作品）: %+v", n)
+	}
+}
+
+// TestStructureNoteRuleArchiveOrderIndependent 决策25 补断言二：说明规则在档
+// 案序中排作品规则前面或后面，挂靠结果相同（位置不影响能挂到哪件作品——查找
+// 范围恒为全部已成立作品）。
+func TestStructureNoteRuleArchiveOrderIndependent(t *testing.T) {
+	files := smScenario1Files()
+	noteRule := smNoteRule("note-desc", []StructureNote{smNote("说明文件", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())})
+	workRules := smScenario1Rules()[:1] // 只取作品规则（smScenario1Rules 的第 0 条）
+	before := matchStructures(files, files, append([]RuleEntry{noteRule}, workRules...), nil, smTypeIndex(), nil)
+	after := matchStructures(files, files, append(workRules, noteRule), nil, smTypeIndex(), nil)
+	if !reflect.DeepEqual(before.Works, after.Works) {
+		t.Fatalf("说明规则排作品规则前/后，作品清单（含说明挂靠）应相同:\n前 %+v\n后 %+v", before.Works, after.Works)
+	}
+	if !reflect.DeepEqual(before.Files, after.Files) {
+		t.Fatalf("说明规则排作品规则前/后，文件行注记应相同:\n前 %+v\n后 %+v", before.Files, after.Files)
+	}
+	// 夹具活性：说明确实挂上了（1 件作品各带说明）。
+	w := smWorkOf(t, after, "f:001.mp4")
+	if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"001.txt"}) {
+		t.Fatalf("夹具缺损：说明文件应挂到作品: %+v", w.Notes)
+	}
+}
+
+// TestStructureNoteRuleFirstCome 决策25 补断言三：两条说明规则争同一文件时靠
+// 前者先（已被在先说明规则认领的文件不再改挂）。
+func TestStructureNoteRuleFirstCome(t *testing.T) {
+	files := []ScanFile{smFile("001.mp4"), smFile("001.txt")}
+	workRule := smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()}})
+	first := smNoteRule("note-first", []StructureNote{smNote("首个说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())})
+	second := smNoteRule("note-second", []StructureNote{smNote("次个说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())})
+	res := matchStructures(files, files, []RuleEntry{workRule, first, second}, nil, smTypeIndex(), nil)
+	w := smWorkOf(t, res, "f:001.mp4")
+	if len(w.Notes) != 1 || w.Notes[0].Name != "首个说明" || w.Notes[0].RuleID != "note-first" {
+		t.Fatalf("靠前的说明规则应先挂（靠后者不再改挂）: %+v", w.Notes)
+	}
+	// 档案序对调：次个说明排前——挂靠来源随之（口径=说明规则间的先到先得）。
+	res2 := matchStructures(files, files, []RuleEntry{workRule, second, first}, nil, smTypeIndex(), nil)
+	w2 := smWorkOf(t, res2, "f:001.mp4")
+	if len(w2.Notes) != 1 || w2.Notes[0].Name != "次个说明" || w2.Notes[0].RuleID != "note-second" {
+		t.Fatalf("对调后应仍靠前者先: %+v", w2.Notes)
+	}
+}
+
+// TestStructureNoteRuleKeyCompositionEquality 决策25 补断言四（等值谓词=标识并
+// 组键，与轨挂靠同口径）：作品规则标识={作者}+字面「_」+{作品号}、说明规则标识
+// =单占位词 {作品}——两者呈现拼接串同为「甲_01」但并组键不同（字面分隔项参与
+// 键），说明文件不得因呈现串撞车误挂（边界：说明想按目录挂，资源轨的标识也得
+// 恰好是 {所在目录} 一项、不能多带别的项——同一口径的另一面）。
+func TestStructureNoteRuleKeyCompositionEquality(t *testing.T) {
+	files := []ScanFile{smFile("甲_01.mp4"), smFile("甲_01.txt")}
+	workRule := smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+		[]StructureTrack{{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作者}_{作品号}`, ".mp4")},
+			Identity: []StructureIdentityPart{{Capture: "author"}, {Literal: "_"}, {Capture: "workid"}}}})
+	noteRule := smNoteRule("note-txt", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())})
+	res := matchStructures(files, files, []RuleEntry{workRule, noteRule}, nil, smTypeIndex(), nil)
+	w := smWorkOf(t, res, "f:甲_01.mp4")
+	if len(w.Notes) != 0 {
+		t.Fatalf("并组键不同的同串标识不得互挂（等值谓词=并组键）: %+v", w.Notes)
+	}
+	// 夹具活性：说明标识改为同构拼接（{作者}+_+{作品号} 的 .txt 行）即挂上。
+	noteRule2 := smNoteRule("note-txt", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{作者}_{作品号}`, ".txt")},
+		[]StructureIdentityPart{{Capture: "author"}, {Literal: "_"}, {Capture: "workid"}})})
+	res2 := matchStructures(files, files, []RuleEntry{workRule, noteRule2}, nil, smTypeIndex(), nil)
+	w2 := smWorkOf(t, res2, "f:甲_01.mp4")
+	if len(w2.Notes) != 1 || !reflect.DeepEqual(w2.Notes[0].Files, []string{"甲_01.txt"}) {
+		t.Fatalf("同构拼接标识应等值挂上: %+v", w2.Notes)
+	}
+}
+
+// TestStructureNoteRuleDualIdentityWithTrack 双重身份分属两条规则（决策25·边
+// 界条件）：同一文件既被作品规则认作轨成员、又被说明规则认作说明文件——照常
+// 落轨并提供内容（说明规则挂靠步不受作品规则认领面限制）。
+func TestStructureNoteRuleDualIdentityWithTrack(t *testing.T) {
+	files := []ScanFile{smFile("001.mp4"), smFile("001.srt"), smFile("001.nfo")}
+	rules := []RuleEntry{
+		smWorkRule("work-video", sdkdto.ResourceTypeVideo,
+			[]StructureTrack{
+				{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()},
+				{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}`, ".srt")}, Identity: smWorkIdentity()},
+			}),
+		smNoteRule("note-nfo", []StructureNote{
+			smNote("字幕说明", []CondxRow{smFileExtRow(`{作品}`, ".srt")}, smWorkIdentity()),
+			smNote("同名说明", []CondxRow{smFileExtRow(`{作品}`, ".nfo")}, smWorkIdentity()),
+		}),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	w := smWorkOf(t, res, "f:001.mp4")
+	if got := smTrackFiles(t, w, "subtitle"); !reflect.DeepEqual(got, []string{"001.srt"}) {
+		t.Fatalf("字幕轨成员不符: %v", got)
+	}
+	// .srt 兼任说明文件：既落轨又供内容（轨成员不被说明规则认领面拦下）；
+	// .nfo 只作说明（说明项声明序物化：字幕说明在前、同名说明在后）。
+	if len(w.Notes) != 2 || !reflect.DeepEqual(w.Notes[0].Files, []string{"001.srt"}) ||
+		w.Notes[0].Name != "字幕说明" ||
+		!reflect.DeepEqual(w.Notes[1].Files, []string{"001.nfo"}) || w.Notes[1].Name != "同名说明" {
+		t.Fatalf("轨成员与独立说明都应挂为说明成员（双重身份分属两条规则）: %+v", w.Notes)
+	}
+	// .srt 行注记：轨名=subtitle（主身份）、属作品；.nfo 行注记：无轨名、无未成
+	// 件注记。
+	nsrt := smFileNoteOf(t, res, "001.srt")
+	if nsrt.TrackRole != "subtitle" || !reflect.DeepEqual(nsrt.WorkKeys, []string{"f:001.mp4"}) {
+		t.Fatalf("双重身份文件行注记应带轨名与作品键: %+v", nsrt)
+	}
+	nnfo := smFileNoteOf(t, res, "001.nfo")
+	if nnfo.TrackRole != "" || nnfo.UnformedReason != "" {
+		t.Fatalf("说明文件不应落轨、不应记未成件: %+v", nnfo)
+	}
+}

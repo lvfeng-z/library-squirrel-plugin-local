@@ -78,22 +78,40 @@ func previewDraftEntry(ruleJSON []byte) (*RuleEntry, error) {
 
 // PreviewRule 规则草稿的命中预览（只读，不写档案）：返回命中数、快照文件总数
 // 与样例。库根无活动会话或会话尚无识别快照时返回 ErrPreviewRuleNoSnapshot。
-// 求值口径见 previewRuleConclusions。
+// 求值口径见 previewRuleConclusions。结构规则草稿（work / workset / note）的
+// 命中数口径沿用规则管理页（决策23；说明规则的口径随决策25：名下说明项挂靠
+// 的说明文件）：作品规则=成员文件与未成件注记行的并集、作品集规则=成员作品
+// 的主文件、说明规则=挂靠的说明文件——与保存后重识别的命中数同源（快照面
+// structureRuleHitCounts 的同构投影 structureRuleHitFileSets）。
 func (m *SessionManager) PreviewRule(root string, ruleJSON []byte) (*rulesPreviewResult, error) {
-	conclusions, entry, err := m.previewRuleConclusions(root, ruleJSON)
+	conclusions, entry, structs, err := m.previewRuleConclusions(root, ruleJSON)
 	if err != nil {
 		return nil, err
+	}
+	structure := (entry.Category == RuleCategoryWork || entry.Category == RuleCategoryWorkset || entry.Category == RuleCategoryNote) && entry.Structure != nil
+	var hitSet map[string]bool
+	if structure && structs != nil {
+		if set, ok := structureRuleHitFileSets(structs)[entry.ID]; ok {
+			hitSet = set
+		}
 	}
 	result := &rulesPreviewResult{HitTotal: len(conclusions), Samples: []rulesPreviewSample{}}
 	var samples, fallback []rulesPreviewSample
 	seenDirs := make(map[string]bool)
 	for i := range conclusions {
 		c := &conclusions[i]
+		// 命中判据：结构草稿=成员文件 ∪ 未成件注记行（或成员作品主文件）的
+		// 命中件集；其余草稿=该文件命中规则清单含草稿规则 ID（与工作台命中
+		// 列同源口径）。
 		hit := false
-		for _, id := range c.MatchedRuleIDs {
-			if id == entry.ID {
-				hit = true
-				break
+		if structure {
+			hit = hitSet[c.RelPath]
+		} else {
+			for _, id := range c.MatchedRuleIDs {
+				if id == entry.ID {
+					hit = true
+					break
+				}
 			}
 		}
 		if !hit {
@@ -133,14 +151,18 @@ func (m *SessionManager) PreviewRule(root string, ruleJSON []byte) (*rulesPrevie
 
 // previewRuleConclusions 命中预览的求值主体：草稿并入现行档案（同 ID 条目
 // 原位替换、新建追加；ID 缺省按保存同款生成去重）后取启用规则集，对该会话
-// 最近一次识别快照的全库文件跑一遍合并求值，返回逐文件结论与构造后的草稿
-// 条目（ID 已定，供命中匹配）。
+// 最近一次识别快照的全库文件跑一遍合并求值，返回逐文件结论、构造后的草稿
+// 条目（ID 已定，供命中匹配）与结构匹配产物（决策23——结构草稿命中数与样例
+// 的口径基座；元数据草稿为 nil）。
 //
 // 求值参数面与真实识别入口一致——「保存后全量识别结果与此一致」的实现基座：
 //   - 合并求值走唯一实现 MergedRecognitionWithTree，求值面与目录树面都取
 //     快照文件全量（同目录兄弟清单、各层子女与子目录数按全量树聚合，与识别
 //     时磁盘全枚举同构——序列成员计数与目录子女类终结谓词不因求值面缺省
 //     而保守失真）；
+//   - 结构匹配段与提取求值一步照识别轮同款接线（决策23：草稿并入档案、整库
+//     跑一遍识别——结构规则草稿参与求值，成员文件的提取声明与保存后识别同
+//     源；元数据草稿同样过结构段，档案在册结构规则的声明与保存后一致）；
 //   - 库内谓词索引按识别同款 BuildLibraryIndex 构造并挂靠会话缓存条目复用
 //     （建任务收批失效；「在库名单」小标与贪婪识别提取的求值依赖；索引缺席
 //     会令这两类规则预览失真——命中数与声明偏离保存后识别）；
@@ -148,27 +170,27 @@ func (m *SessionManager) PreviewRule(root string, ruleJSON []byte) (*rulesPrevie
 //
 // 库根无活动会话或会话尚无识别快照时返回 ErrPreviewRuleNoSnapshot；规则档案
 // 存储不可读时返回装载错误。
-func (m *SessionManager) previewRuleConclusions(root string, ruleJSON []byte) ([]FileConclusion, *RuleEntry, error) {
+func (m *SessionManager) previewRuleConclusions(root string, ruleJSON []byte) ([]FileConclusion, *RuleEntry, *structureMatchResult, error) {
 	entry, err := previewDraftEntry(ruleJSON)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sess, err := m.cachedSession(root) // 只读求值前置读：共享只读实例
 	if err != nil {
 		if errors.Is(err, ErrWorkbenchSessionNotFound) {
-			return nil, nil, ErrPreviewRuleNoSnapshot
+			return nil, nil, nil, ErrPreviewRuleNoSnapshot
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if sess.Snapshot == nil {
-		return nil, nil, ErrPreviewRuleNoSnapshot
+		return nil, nil, nil, ErrPreviewRuleNoSnapshot
 	}
 	profile, errs := LoadProfile(m.store)
 	for _, loadErr := range errs {
 		m.warnf("规则档案载入异常（命中预览）: %v", loadErr)
 	}
 	if profile == nil {
-		return nil, nil, fmt.Errorf("规则档案不可载入，无法预览: %w", errors.Join(errs...))
+		return nil, nil, nil, fmt.Errorf("规则档案不可载入，无法预览: %w", errors.Join(errs...))
 	}
 	if entry.ID == "" {
 		entry.ID = ensureRuleIDUnique(profile, generatedRuleID("manual", entry.Description))
@@ -192,10 +214,11 @@ func (m *SessionManager) previewRuleConclusions(root string, ruleJSON []byte) ([
 
 	// 快路径（阶段3）：新增草稿且受影响集={草稿} 时，基座逐文件原始声明 ∪ 草稿
 	// 逐文件求值声明 → 同一 Synthesize 合成重放；守卫或形态不符返回未命中，
-	// 落到下方现行整库全量路径（结果一致）。
+	// 落到下方现行整库全量路径（结果一致）。结构规则草稿恒回退（决策23——快
+	// 路径只对草稿做逐文件求值，结构草稿恒计 0）。
 	if !replaced {
 		if conclusions, ok := m.previewDraftFastConclusions(sess, profile, enabled, entry); ok {
-			return conclusions, entry, nil
+			return conclusions, entry, nil, nil
 		}
 	}
 
@@ -209,7 +232,17 @@ func (m *SessionManager) previewRuleConclusions(root string, ruleJSON []byte) ([
 	//（清单重建与档案∪草稿合并求值不变）。
 	lib := m.libraryIndexOf(sess)
 	conclusions := MergedRecognitionWithTree(files, files, enabled, lib, sess.Assignments)
-	return conclusions, entry, nil
+	// 结构匹配段＋提取求值一步（决策22/23；说明规则草稿随决策25 同走全量路
+	// 径）：结构规则草稿走全量路径——草稿并入档案的启用集内参与结构求值，成
+	// 员文件声明与保存后重识别同源；元数据草照不跑结构段（已交付的元数据预览
+	// 口径零改动——快路径基座与其全量回退的等值锚照旧；结构规则携提取动作时
+	// 快路径已被等值护栏拒入，两路不含结构段声明同态）。
+	if (entry.Category == RuleCategoryWork || entry.Category == RuleCategoryWorkset || entry.Category == RuleCategoryNote) && entry.Structure != nil {
+		structs := runStructureMatchingOnConclusions(conclusions, files, files, enabled, lib, fetchResourceTypeIndex(m.ctx, m.warnf))
+		applyStructureExtractionConclusions(conclusions, files, structs, enabled, sess.Assignments)
+		return conclusions, entry, structs, nil
+	}
+	return conclusions, entry, nil, nil
 }
 
 // —— 弹窗草稿快路径（阶段3：草稿逐文件求值 + 基座合成重放）——
@@ -375,12 +408,18 @@ func (m *SessionManager) previewDraftFastConclusions(sess *WorkbenchSession, pro
 	return conclusions, true
 }
 
-// previewDraftFastEligible 快路径形态判定（受影响集={草稿}）：草稿非定群形态、
-// 条件行不含 refScope 附件（草稿自身消费供给方——
-// 门段在草稿独集上求值时供给方不在场，快路径结论将偏离整库全量，风险5），
-// 且任何启用档案规则不以草稿 ID 为供给方。替换形态（草稿 ID 与档案条目同
-// ID）由调用方先行排除。
+// previewDraftFastEligible 快路径形态判定（受影响集={草稿}）：结构规则草稿
+// 恒回退（决策23——快路径只对草稿做逐文件求值，结构草稿的条件行散在各卡、
+// 整条不进提取段，命中恒计 0；说明规则草稿同回退——决策25，挂靠步在结构段，
+// 预览是用户确认「它认出了什么」的唯一手段，走整库全量路径跑结构匹配）；其余
+// 草稿须非定群形态、条件行不含 refScope 附件（草稿自身消费供给方——门段在草
+// 稿独集上求值时供给方不在场，快路径结论将偏离整库全量，风险5），且任何启用
+// 档案规则不以草稿 ID 为供给方。替换形态（草稿 ID 与档案条目同 ID）由调用方
+// 先行排除。
 func previewDraftFastEligible(enabled []RuleEntry, entry *RuleEntry) bool {
+	if (entry.Category == RuleCategoryWork || entry.Category == RuleCategoryWorkset || entry.Category == RuleCategoryNote) && entry.Structure != nil {
+		return false // 结构草稿恒回退整库全量路径（决策23·预览快路径退役）
+	}
 	if isGroupingRule(entry) {
 		return false
 	}
@@ -459,7 +498,26 @@ func exprReferencesRuleID(e *CondExpr, ruleID string) bool {
 //     序尾、看到的是被此类规则改写后的群组上下文，基座规则段只存提取段前
 //     的初值——群组操作数/群组前缀提取的草稿结论将偏离。定群形态规则被
 //     提取段跳过（isGroupingRule 分支），零共享上下文写，不在此列。
+//
+// archiveRuleBlocksDraftFastPath 判定启用档案规则是否阻断快路径（等值护栏）：
+//   - 生效条件（When）动作：两遍执行的第二遍产物并入声明序列，与草稿首遍
+//     产物在全量求值内交错不同序——union 去重保首个与 highTrust 取首个对
+//     序列顺序敏感，基座「首遍原始声明」无法重放交错序；
+//   - 贪婪识别（scan）动作：第三遍产物同上；
+//   - 结构规则携带提取动作（决策22）：其成员文件声明产自提取求值一步（识别
+//     轮在 rawDecls 铸造基座时已含），而元数据草稿的整库全量回退路径不跑结
+//     构段——快路径基座声明与回退路径结论将偏离，等值护栏拒入快路径；
+//   - 模式树消费库内谓词索引：基座按识别轮名单铸造，建任务收批后名单换代即
+//     偏离；
+//   - 非定群形态规则的模式树含群组写点（SeqSubjectPattern / SiblingPattern
+//     求值写 ctx.Group，经 absorbScoped 并回共享上下文）：全量路径中草稿居
+//     序尾、看到的是被此类规则改写后的群组上下文，基座规则段只存提取段前
+//     的初值——群组操作数/群组前缀提取的草稿结论将偏离。定群形态规则被
+//     提取段跳过（isGroupingRule 分支），零共享上下文写，不在此列。
 func archiveRuleBlocksDraftFastPath(rule *RuleEntry) bool {
+	if (rule.Category == RuleCategoryWork || rule.Category == RuleCategoryWorkset) && rule.Structure != nil && len(rule.Extractions) > 0 {
+		return true // 结构规则的提取声明只在结构段产出（决策22 的快路径等值护栏）
+	}
 	for i := range rule.Extractions {
 		action := &rule.Extractions[i]
 		if action.When != nil || action.From == FromScan {

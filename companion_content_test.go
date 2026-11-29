@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf16"
 
+	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
@@ -194,6 +196,71 @@ func TestCompanionContentHitSetSupplyEmpty(t *testing.T) {
 	if hits := companionContentHitSet(nil, nil); len(hits) != 0 {
 		t.Fatalf("空输入供给应为空集: %+v", hits)
 	}
+}
+
+// TestCompanionContentHitSetSupplyStructNote 命中集供给的新模型正锚（阶段6：
+// 旧内容绑定通路的对应物）：作品规则说明项的 Content 即采集意图——说明项匹配
+// 行命中的文件进命中集（作品集规则与无内容说明项不供给）；采集注入后第二相
+// 整段取值产声明（来源=内容、截断标注随行），与会话赋值的维度覆盖重放一致。
+func TestCompanionContentHitSetSupplyStructNote(t *testing.T) {
+	workRule := RuleEntry{
+		ID: "w1", Description: "图文作品", Source: RuleSourceManual, Enabled: true,
+		Category: RuleCategoryWork,
+		Structure: &RuleStructure{
+			WorkType: sdkdto.ResourceTypeArticle,
+			Tracks: []StructureTrack{{Role: sdkdto.StoreRoleDocument, Rows: []CondxRow{
+				structureFileRow(`{作品}`, CondxAttach{Kind: CondxAttachFileExt, Value: ".txt"})},
+				Identity: []StructureIdentityPart{{Capture: "work"}}}},
+			Notes: []StructureNote{{
+				Name:     "说明",
+				Rows:     []CondxRow{structureFileRow(`{作品}`, CondxAttach{Kind: CondxAttachFileExt, Value: ".nfo"})},
+				Content:  []MetadataDimension{DimDescription},
+				Identity: []StructureIdentityPart{{Capture: "work"}},
+			}},
+		},
+	}
+	files := aggScanFiles("p/a.txt", "p/a.nfo", "p/a.log")
+	conclusions := MergedRecognition(files, []RuleEntry{workRule}, nil, nil)
+
+	// 命中集=说明项匹配行的命中文件（a.nfo）；无内容去向的轨行（a.log）不供给。
+	hits := companionContentHitSet([]RuleEntry{workRule}, conclusions)
+	if !reflect.DeepEqual(hits, []string{"p/a.nfo"}) {
+		t.Fatalf("采集命中集应恰含说明项命中的说明文件: %+v", hits)
+	}
+
+	// 采集注入 + 第二相：整段内容产描述声明（来源=内容、截断标注随行）。
+	applyCompanionContent(files, map[string]CompanionContent{
+		"p/a.nfo": {Text: "本字幕由个人制作", Truncated: true},
+	})
+	applyCompanionContentDeclarations(conclusions, files, []RuleEntry{workRule}, nil)
+	nfo := aggConclusionOf(t, conclusions, "p/a.nfo")
+	var decl *MetadataDeclaration
+	for i := range nfo.Final {
+		if nfo.Final[i].Dimension == DimDescription && nfo.Final[i].Source == SourceContent {
+			decl = &nfo.Final[i]
+		}
+	}
+	if decl == nil || decl.Value != "本字幕由个人制作" || !decl.Truncated || decl.RuleID != "w1" {
+		t.Fatalf("说明文件第二相应产整段描述声明（截断标注/规则出处随行）: %+v", nfo.Final)
+	}
+
+	// 会话赋值按维度覆盖重放：赋值作者压过内容声明（特异性知识优先）。
+	assigns := map[string]SessionAssignment{"p/a.nfo": {Author: "手工作者甲"}}
+	applyCompanionContentDeclarations(conclusions, files, []RuleEntry{workRule}, assigns)
+	nfo = aggConclusionOf(t, conclusions, "p/a.nfo")
+	if !finalHasDecl2(nfo.Final, DimAuthor, "手工作者甲", SourceAssignment) {
+		t.Fatalf("会话赋值应按维度覆盖重放: %+v", nfo.Final)
+	}
+}
+
+// finalHasDecl2 结论终选声明包含判定（维度+值+来源三对齐）。
+func finalHasDecl2(final []MetadataDeclaration, dim MetadataDimension, val string, src SourceKind) bool {
+	for i := range final {
+		if final[i].Dimension == dim && final[i].Value == val && final[i].Source == src {
+			return true
+		}
+	}
+	return false
 }
 
 // TestCompanionContentCursorMismatchDirs 游标失配判定：跳过目录里被采集

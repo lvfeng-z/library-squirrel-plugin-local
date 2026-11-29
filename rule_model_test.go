@@ -420,8 +420,7 @@ func TestCompositePatternEvaluate(t *testing.T) {
 // 规则数一致且规则 ID 保序。
 func TestRuleProfileJSONRoundTrip(t *testing.T) {
 	profile := RuleProfile{
-		SchemaVersion:           CurrentSchemaVersion,
-		ConnectorLiteralNoticed: true,
+		SchemaVersion: CurrentSchemaVersion,
 		Rules: []RuleEntry{
 			{
 				ID:          "rule-comic",

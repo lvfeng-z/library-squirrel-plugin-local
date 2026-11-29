@@ -6,13 +6,23 @@
 // 提取动作 JSON 的前端镜像（when 为原样透传的条件表达式树；row 为 v4 capture
 // 来源行号——「行N·{词}」寻址，1 起缺省；refRule 为 refCapture 来源的供给方
 // 规则 ID——本规则目录行作用域附件（refScope）所引供给方；refRule/row/
-// captureName 三元寻址）。
+// captureName 三元寻址。card 为结构规则（work/workset）提取动作的按卡引用
+//（决策22·第九版——row 行号引用对结构规则退役）：trackRole=资源轨卡（角色
+// 值）/ memberGroup=作品集成员条件卡（组序 1 起）二选一；说明文件卡（noteName）
+// 随决策25 退役——作品规则不再有说明文件、说明规则没有提取动作；键名与内核
+// StructureCardRef 的 json 标签逐键一致）。
+export interface ExtractionCardRefJSON {
+  trackRole?: string
+  memberGroup?: number
+}
+
 export interface ExtractionActionJSON {
   dimension?: string
   from?: string
   captureName?: string
   refRule?: string
   row?: number
+  card?: ExtractionCardRefJSON
   constant?: string
   scanScope?: string
   roleName?: string
@@ -1736,7 +1746,8 @@ export function condxGroupWordOf(group: string): string {
 }
 
 // 产出卡片摘要（单行）：维度 ← 来源摘要（capture/refCapture 携「第 N 行·{词}」
-// 寻址、常量携值）+角色/仅序列成员小缀。refLabelOf 由调用方传入（供给方规则的
+// 寻址、常量携值；结构规则的按卡引用携卡名前缀 cardText——决策22 选卡再选占
+// 位词）+角色/仅序列成员小缀。refLabelOf 由调用方传入（供给方规则的
 // 显示名解析，保持本函数纯——不挂档案数据源）。
 export interface ExtractionCardSource {
   dimension: string
@@ -1748,6 +1759,7 @@ export interface ExtractionCardSource {
   scanScope?: string
   roleName?: string
   seqOnly?: boolean
+  cardText?: string
 }
 
 export interface ExtractionCardView {
@@ -1762,7 +1774,7 @@ export function extractionCardView(row: ExtractionCardSource, refLabelOf?: (rule
   const rowNo = row.captureRow || 1
   let fromText = from ? from.label : row.from
   if (row.from === 'capture' && row.captureName) {
-    fromText = `第 ${rowNo} 行·{${condxGroupWordOf(row.captureName)}}`
+    fromText = row.cardText ? `${row.cardText}·{${condxGroupWordOf(row.captureName)}}` : `第 ${rowNo} 行·{${condxGroupWordOf(row.captureName)}}`
   } else if (row.from === 'refCapture' && row.captureName) {
     const label = refLabelOf && row.refRule ? refLabelOf(row.refRule) : row.refRule || '?'
     fromText = `${label}·第 ${rowNo} 行·{${condxGroupWordOf(row.captureName)}}`
@@ -1775,362 +1787,11 @@ export function extractionCardView(row: ExtractionCardSource, refLabelOf?: (rule
   return { dimLabel: dim ? dim.label : row.dimension, fromText, roleSuffix: suffix.length ? ` · ${suffix.join(' · ')}` : '' }
 }
 
-// —— 分组声明（三子句编辑面·决策9/10 终审重梳轮）——
-// 纯函数与常量：分组声明的表单形态（编辑面专用——分组只在分组区声明、不参与
-// 布尔运算、作用于匹配求值后的命中集）、声明文案（帧锚）与键字段的序列化映射
-//（聚合产出绑定→identity；「元数据文件」产出绑定→grouping，保存只写新键）。
-// 载入侧校验在插件 Go 侧。
-
-// 分组声明的键源：capture=匹配行捕获（行号+捕获名，可拼接）；seqKey=序列群键
-//（保留名 groupKey，只选自序列目标行）。目录不是手写声明的键源——目录分组只由
-// 目录条件行派生为自动项（一条目录行=一个分组项），不存在不挂行的「所在目录」
-// 手写声明。
-export type GroupKeySource = 'capture' | 'seqKey'
-
-// 键源选项（分组声明弹窗的「键源：」选择器条目）。
-export const GROUP_KEY_SOURCE_OPTIONS: { value: GroupKeySource; label: string }[] = [
-  { value: 'capture', label: '匹配行捕获' },
-  { value: 'seqKey', label: '序列群键' }
-]
-
-// 分组声明表单形态：uid 为声明稳定标识（产出绑定引用——聚合/元数据文件产出各
-// 绑一条声明）；parts 为键部分（capture 可多部分拼接；seqKey 恒单部分=序列行的
-// 群键保留名）。声明为编辑面形态，保存时映射到键字段（groupDeclIdentityParts/
-// groupDeclGrouping）。
-export interface GroupDeclForm {
-  uid: number
-  keySource: GroupKeySource
-  parts: IdentityPartForm[]
-}
-
-// 声明块文案（分组区的声明块正文）：capture=各部分「第N行{词}」以 + 连接；
-// seqKey=「序列分组 · 第 N 行群键」（与同一序列行的自动项同词——同形声明与自动项
-// 在分组区互为同形去重对、下拉同词）。（文案不带条目符号前缀。）
-export function groupDeclBlockLabel(d: GroupDeclForm): string {
-  if (d.keySource === 'seqKey') {
-    const row = d.parts[0] ? d.parts[0].row : 1
-    return `序列分组 · 第 ${row} 行群键`
-  }
-  const segs = (d.parts || [])
-    .map((p) => `第${p.row}行{${aggIdentityWordOf(p.capture)}}`)
-    .join('+')
-  return segs ? `按 ${segs} 分组` : '按（未选键）分组'
-}
-
-// 声明下拉条目文案（去「第N行」前缀的短形态）：capture=各部分「{词}」以 +
-// 连接；seqKey=与自动项同词的「序列分组 · 第 N 行群键」。
-export function groupDeclOptionLabel(d: GroupDeclForm): string {
-  if (d.keySource === 'seqKey') {
-    const row = d.parts[0] ? d.parts[0].row : 1
-    return `序列分组 · 第 ${row} 行群键`
-  }
-  const segs = (d.parts || []).map((p) => `{${aggIdentityWordOf(p.capture)}}`).join('+')
-  return segs ? `按 ${segs} 分组` : '按（未选键）分组'
-}
-
-// 声明 → 聚合产出 identity（保存序列化）：capture/seqKey 携 parts（seqKey 的
-// 保留名即 groupKey）；null（未绑定声明）→ null，调用方按未绑定拦。
-export function groupDeclIdentityParts(d: GroupDeclForm | null): IdentityPartForm[] | null {
-  if (!d) return null
-  return (d.parts || []).map((p) => ({ row: p.row, capture: p.capture }))
-}
-
-// 声明 → 分组绑定（保存序列化；「元数据文件」产出落 metadataFile.grouping）：
-// capture/seqKey → 标识分组（identity 形态，键部分=声明 parts）；null（未绑定
-// 声明且无聚合产出）→ undefined（并用时可省略——缺省=聚合成作品所绑分组）。
-export function groupDeclGrouping(d: GroupDeclForm | null): GroupingBindingForm | undefined {
-  if (!d) return undefined
-  return { mode: 'identity', identity: (d.parts || []).map((p) => ({ row: p.row, capture: p.capture })) }
-}
-
-// 聚合 identity → 声明（加载既有档案）：全部部分为保留名 groupKey 时键源=
-// seqKey（单部分），否则 capture（复合键=多部分拼接）。
-export function groupDeclFromIdentity(parts: IdentityPartForm[] | null | undefined, uid: number): GroupDeclForm | null {
-  if (!parts || !parts.length) return null
-  const list = parts.map((p) => ({ row: p.row, capture: p.capture }))
-  if (list.length === 1 && list[0].capture === AGG_GROUP_KEY_CAPTURE) {
-    return { uid, keySource: 'seqKey', parts: list }
-  }
-  return { uid, keySource: 'capture', parts: list }
-}
-
-// 分组绑定 → 声明（加载既有档案）：identity 形态按保留名分辨 seqKey/capture
-//（单保留名部分=seqKey，其余=capture）；directory 形态与 undefined 均返回 null
-//——所在目录分组不是手写声明，它由目录条件行派生为自动项，调用方按形态键
-//（groupingShapeKey）回查分组区的自动项。
-export function groupDeclFromGrouping(grouping: GroupingBindingForm | null | undefined, uid: number): GroupDeclForm | null {
-  if (!grouping || !grouping.mode || grouping.mode === 'directory') return null
-  const list = (grouping.identity || []).map((p) => ({ row: p.row, capture: p.capture }))
-  if (list.length === 1 && list[0].capture === AGG_GROUP_KEY_CAPTURE) {
-    return { uid, keySource: 'seqKey', parts: list }
-  }
-  return { uid, keySource: 'capture', parts: list }
-}
-
-// —— 分组区自动项 ——
-// 目录/序列行在场时分组区自动出现的只读分组——每条条件行各自是一个分组项
-//（目录行→该行的目录分组、序列行→该行的序列分组；文件行不产分组），可被产出
-// 绑定、不可编辑；同形显式声明在场时不重复出。
-
-// 自动项形态：directory=目录行派生（第 N 行的目录分组，每目录行一项）；
-// seqKey=序列行派生（第 N 行群键，每序列行一项）。两者均带产生行行号。
-export type GroupAutoItem = { kind: 'seqKey'; row: number } | { kind: 'directory'; row: number }
-
-// 条件行表 → 自动项清单：按行序逐行派生（目录行一项目录分组、序列行一项
-// 序列分组；文件行不产）。
-export function groupAutoItems(rows: CondxRowForm[]): GroupAutoItem[] {
-  const out: GroupAutoItem[] = []
-  for (const f of condxFlatRows(rows)) {
-    if (!f.condx) continue
-    if (f.condx.target === 'seq') out.push({ kind: 'seqKey', row: f.row })
-    else if (f.condx.target === 'dir') out.push({ kind: 'directory', row: f.row })
-  }
-  return out
-}
-
-// 自动项块文案：目录行=「目录分组 · 第 N 行」、序列行=「序列分组 · 第 N 行群键」；
-// 只读标注（自动·只读）由呈现层另缀。
-export function groupAutoBlockLabel(item: GroupAutoItem): string {
-  return item.kind === 'directory' ? `目录分组 · 第 ${item.row} 行` : `序列分组 · 第 ${item.row} 行群键`
-}
-
-// 自动项下拉条目文案（产出分组下拉=自动项+显式声明并列，同词于显式声明
-// 同形项的下拉文案）。
-export function groupAutoOptionLabel(item: GroupAutoItem): string {
-  return groupAutoBlockLabel(item)
-}
-
-// 同形键（同形去重的对照键）：声明与自动项各自归一键——seqKey 按（键源,行号）、
-// directory 按产生行（directory:N）、capture 按部分序列（永无自动项同形，不参与
-// 去重、仅供对照）。
-export function groupDeclShapeKey(d: GroupDeclForm): string {
-  if (d.keySource === 'seqKey') return `seqKey:${d.parts[0] ? d.parts[0].row : -1}`
-  return `capture:${(d.parts || []).map((p) => `${p.row}/${p.capture}`).join('+')}`
-}
-
-export function groupAutoShapeKey(item: GroupAutoItem): string {
-  return item.kind === 'directory' ? `directory:${item.row}` : `seqKey:${item.row}`
-}
-
-// 分组绑定（落档形态）→ 同形键（与 groupDeclShapeKey/groupAutoShapeKey 同键
-// 口径）：所在目录分组按产生行（directory:N）、单序列群键按行（seqKey:N）、其余
-// 标识分组按键部分序列（capture:行/捕获+…）。装载期据此回查分组区既有项。
-export function groupingShapeKey(grouping: GroupingBindingForm): string {
-  if (grouping.mode === 'directory') return `directory:${grouping.row || 0}`
-  const list = grouping.identity || []
-  if (list.length === 1 && list[0].capture === AGG_GROUP_KEY_CAPTURE) return `seqKey:${list[0].row}`
-  return `capture:${list.map((p) => `${p.row}/${p.capture}`).join('+')}`
-}
-
-// 自动项 → 分组绑定（保存序列化）：seqKey → 标识分组（保留名 groupKey 即键
-// 部分）；directory → 所在目录分组（产生行=该目录行）。
-export function groupAutoGrouping(item: GroupAutoItem | null): GroupingBindingForm | undefined {
-  if (!item) return undefined
-  if (item.kind === 'directory') return { mode: 'directory', row: item.row }
-  return { mode: 'identity', identity: [{ row: item.row, capture: AGG_GROUP_KEY_CAPTURE }] }
-}
-
-// 自动项 → 聚合产出 identity（保存序列化）：仅 seqKey 形态可绑（directory 形态
-// 的聚合绑定落 aggregate.grouping、不进 identity——规则级作品标识声明与目录分组
-// 绑定互斥，只能落其一）。
-export function groupAutoIdentityParts(item: GroupAutoItem | null): IdentityPartForm[] | null {
-  if (!item || item.kind !== 'seqKey') return null
-  return [{ row: item.row, capture: AGG_GROUP_KEY_CAPTURE }]
-}
-
-// 产出的分组绑定引用（编辑面绑定态）：decl=显式声明 uid 引用；auto=自动项引用
-//（行派生、不物化为声明——行在场即有效，序列行删除后其键部分由保存闸门拦）。
-export type GroupingRef = { kind: 'decl'; uid: number } | { kind: 'auto'; item: GroupAutoItem }
-
-// 引用 → 下拉取值编码（decl:uid / auto:seqKey:N / auto:directory:N；null=''）。
-export function groupingRefValue(r: GroupingRef | null): string {
-  if (!r) return ''
-  if (r.kind === 'decl') return `decl:${r.uid}`
-  return r.item.kind === 'directory' ? `auto:directory:${r.item.row}` : `auto:seqKey:${r.item.row}`
-}
-
-// 下拉取值编码 → 引用（groupingRefValue 的逆：decl:uid / auto:seqKey:N /
-// auto:directory:N；空串与不识别的编码=null，按未绑定处理）。
-export function groupingRefOfValue(value: string): GroupingRef | null {
-  if (!value) return null
-  if (value.startsWith('decl:')) return { kind: 'decl', uid: Number(value.slice(5)) || 0 }
-  if (value.startsWith('auto:seqKey:')) {
-    return { kind: 'auto', item: { kind: 'seqKey', row: Number(value.slice(12)) || 1 } }
-  }
-  if (value.startsWith('auto:directory:')) {
-    return { kind: 'auto', item: { kind: 'directory', row: Number(value.slice(15)) || 1 } }
-  }
-  return null
-}
-
-// 未绑定声明的保存拦截文案（微型闸门·未锚微文案——待下轮剧本补锚）。
-export const GROUP_DECL_UNBOUND_ERROR = '分组声明未被产出绑定——请绑定产出或删除声明'
-
-// 「+ 聚合成作品」gating 附注（D 帧4 逐字）。
-export const AGG_ADDITION_GATING_NOTE = '需可绑定分组·自动或声明，暂不可加'
-
-// 「+ 聚合成作品」入场条件：分组区存在可绑定分组（自动或声明）= 显式声明，或
-// 条件行派生的自动项（目录行的目录分组、序列行的序列群键——「聚合成作品」对
-// 两类自动项均可绑）；文件名行不派生自动项。
-export function aggAdditionGated(decls: GroupDeclForm[], rows: CondxRowForm[]): boolean {
-  if (decls.some((d) => !!d)) return false
-  return !groupAutoItems(rows).length
-}
-
-// —— 聚合规则表单模型（两级类别·聚合声明镜像）——
-// 纯函数与常量：作品标识声明（IdentityPart）、分轨入口（AggregateProduction/
-// TrackAssign）的表单形态、类型投影消费（类型标签/角色标签/可用轨清单）与保存
-// 闸门校验。载入侧校验在插件 Go 侧 validateAggregateEntry（前后双校验的另一面）。
-
-// 序列群键保留捕获名（与内核 identityGroupKeyCapture 同值）：标识声明的专用取值
-// ——取该行序列求值写入的群组键，只在序列目标行上可声明。
+// —— 序列群键保留名（标识词反查用）——
+// 序列群键保留捕获名（与内核 identityGroupKeyCapture 同值）：聚合时代的标识
+// 专用取值（取该行序列求值写入的群组键）。聚合规则类别已退役（决策7），本名仅
+// 供 aggIdentityWordOf 的显示词反查保留。
 export const AGG_GROUP_KEY_CAPTURE = 'groupKey'
-
-// 作品标识声明的一个部分（表单形态；落 JSON 字段 row/capture 与内核同形）。
-export interface IdentityPartForm {
-  row: number
-  capture: string
-}
-
-// 分轨入口的单行角色分配（落 JSON 字段 row/role 与内核同形）。
-export interface TrackAssignForm {
-  row: number
-  role: string
-}
-
-// 内容绑定（ContentBinding 表单形态；落 JSON 字段 row/dimension 与内核同形）：
-// 把本规则一条条件行命中文件的伴随说明内容整段声明到某含义维度——一期零参数
-//（整段→维度），一行内容可整段同时映射多个维度（多目标=同行多条目），同一行
-// 同一维度唯一（重复勾选无效果）。绑定行可为轨行（并用时照常导入，内容叠加
-// 产出）或说明行（仅绑定行命中=元数据源文件，不导入——内容按分组绑定扇出给
-// 组内全部作品）；「元数据文件」弹窗（MetadataFileDialog）是唯一指派面。
-export interface ContentBindingForm {
-  row: number
-  dimension: string
-}
-
-// 分组绑定取值（与内核 GroupingMode 同集；「元数据文件」产出分组绑定的序列化
-// 字段词汇——编辑面以「分组」呈现，绑定声明/自动项映射到本字段）：
-// identity=标识分组（键部分=行号+捕获名按声明序拼成复合标识，捕获值相等即
-// 一组——说明文件与资源文件各自从自己的命中行取同名捕获）；directory=
-// 所在目录分组（分组键=文件所在目录，不携带键部分）。
-export type GroupingModeForm = 'identity' | 'directory'
-
-// 分组绑定声明（GroupingBinding 表单形态；落 JSON 字段 mode/identity 与内核
-// 同形，只落 metadataFile.grouping 键）：「元数据文件」产出自己的字段——与
-// 聚合规则的作品标识各自独立、并用互不牵连（规则级 identity 维持聚合专属）。
-// 映射单用（本规则无聚合产出）时必填，否则说明内容无分组可依；并用时可省略
-//（缺省=聚合成作品所绑分组）。
-export interface GroupingBindingForm {
-  mode: GroupingModeForm
-  // 所在目录分组的产生行行号（directory 形态必填）：须指向本规则的一条目录
-  // 条件行——该分组的键集只由这一行命中文件的所在目录构成，集名也只取这一行
-  // 的捕获；标识分组不使用本字段。
-  row?: number
-  identity?: IdentityPartForm[]
-}
-
-// 「元数据文件」产出表单形态（规则级独立落档位，与「聚合成作品」平级、各自可
-// 单独添加或同规则并用）：内容绑定列表+分组绑定声明。元数据规则与聚合规则均可
-// 携带；null=未加该产出（保存载荷不落键）。
-export interface MetadataFileProductionForm {
-  grouping?: GroupingBindingForm
-  contentBindings?: ContentBindingForm[]
-}
-
-// —— 「作品集聚合」产出（BT 按分组绑定·已审图 bs-target-flow.png）表单形态 ——
-// 条目 = 卡内的「分组」下拉（分组区里的一项：显式声明或自动项——与「聚合成作品」
-// 及各条目 1:1，已被占用者不入列）+ 卡内的「集名 ← {集名}」集名来源（条件行号+
-// 捕获名，指匹配区捕获）。规则可携带多条：一条绑一个分组、各出一个作品集。
-// 编辑态引用形态见 GroupingRef（RuleEditDialog 侧以 ref + 行号/捕获名承载），
-// 落档形态见 WorkSetAggregationSaveItem（与内核 WorkSetAggregationProduction 同形：
-// grouping + nameExtraction）。
-export interface NameExtractionForm {
-  row: number
-  capture: string
-}
-
-// 单条目的落档形态（grouping=分组绑定、nameExtraction=集名来源）。
-export interface WorkSetAggregationSaveItem {
-  grouping: GroupingBindingForm
-  nameExtraction: NameExtractionForm
-}
-
-// 卡内文案锚（已审图「✚ 分组：」「✚ 集名 ← {集名}」逐字；条目符号前缀全数去除）。
-export const WORKSET_CARD_LABEL = '作品集聚合'
-export const WORKSET_GROUP_LABEL = '分组：'
-export const WORKSET_NAME_LABEL = '集名 ←'
-export const WORKSET_NAME_PLACEHOLDER = '{集名}'
-// 集名行的取值口径说明（图内「从匹配区捕获取值（不是手打名字）」）。
-export const WORKSET_NAME_NOTE = '从匹配区捕获取值（不是手打名字）'
-
-// 集名行的空态说明（未选分组时）：集名只能取自所绑分组项的产生行，先选分组。
-export const WORKSET_NAME_UNBOUND_HINT = '先选分组——集名只能取自该分组所在的那一行'
-
-// 所绑分组的产生行没有可用捕获时的提示：卡内实时提示，同时是保存被拦红字
-//（集名无从取——先给那一行留占位词）。
-export const WORKSET_NAME_ROW_NO_CAPTURE = '所选分组的条件行没有可用捕获——先在匹配区给那一行留占位词（如 {集名}）'
-
-// 保存闸门红字：条目未选分组 / 未选集名。
-export const WORKSET_SAVE_GROUP_MISSING = '请为该条目选择分组'
-export const WORKSET_SAVE_NAME_MISSING = '请选择条件里的一个捕获作为集名（条件里没有可用捕获时，先在匹配区给集名留占位词）'
-
-// 分组下拉空态说明：分组区一项可绑的都没有 / 全被其它聚合占用（1:1 的可见解释）。
-export const WORKSET_GROUP_EMPTY_NOTE = '分组区里没有可绑定的分组——先在分组区加一项（条件里有序列行/目录行时会自动出现分组项）'
-export const WORKSET_GROUP_ALL_TAKEN_NOTE = '分组区里的分组都已被其它聚合占用——一个分组只归一个聚合，请换绑或移除其它聚合'
-
-// 分组已被占用的卡片说明（边界条件：「该分组已用于…」可读提示）。
-export function worksetGroupTakenNote(owner: string): string {
-  return `该分组已用于${owner}——一个分组只归一个聚合，请换绑或移除该聚合`
-}
-
-// 卡内预览行（图内「预览：第 2 行模板成套的 20 个文件 → 一个作品集，集名取公共段」
-// 同型：随所选分组与集名来源实时改口）。
-export function worksetPreviewText(groupLabel: string, nameSource: string): string {
-  const g = groupLabel || '（未选分组）'
-  const n = nameSource || '（未选集名）'
-  return `预览：${g} 成套的命中文件 → 一个作品集，集名取 ${n}`
-}
-
-// 条目集名候选：只列所绑分组项产生行的捕获（成员与集名同源——组键可得则集名
-// 必可得）：绑目录行/序列行自动项=该行的全部命名捕获（序列行的群键保留名只是
-// 分组键、不作集名）；绑手写声明=声明键的各部分（单序列群键声明与其同形自动项
-// 同列——取该序列行的捕获）；未绑定=空。
-export function worksetNameCandidatesOf(
-  rows: CondxRowForm[],
-  target: GroupDeclForm | GroupAutoItem | null
-): AggIdentityCandidate[] {
-  if (!target) return []
-  // 目录/序列行自动项：候选=该行的全部命名捕获
-  if (!('uid' in target)) {
-    return rowCandidatesOf(target.row)
-  }
-  // 单序列群键声明：与同一序列行的自动项同形——候选=该序列行的命名捕获
-  if (target.keySource === 'seqKey') {
-    return rowCandidatesOf(target.parts[0] ? target.parts[0].row : 0)
-  }
-  // 手写拼接声明：候选=声明键的各部分
-  return (target.parts || [])
-    .filter((p) => !!p && !!p.capture)
-    .map((p) => ({ row: p.row, group: p.capture, word: aggIdentityWordOf(p.capture) }))
-
-  // 某条件行的集名候选：该行的命名捕获，群键保留名除外（它只是分组键）
-  function rowCandidatesOf(row: number): AggIdentityCandidate[] {
-    return aggIdentityCandidates(rows).filter((c) => c.row === row && c.group !== AGG_GROUP_KEY_CAPTURE)
-  }
-}
-
-// 分轨入口表单形态。companionUse 为规则级历史字段——内核口径=规则级仅 track
-// 可写（空串载入归一 track；metadata 载入即拒并指路行级指派——处置语义由分轨
-// 入口（轨道行=导入）+内容绑定勾选（内容产出元数据）合成表达，见插件 Go 侧
-// validateAggregateEntry 的拒载文案）；前端表单不出现 metadata 选项，保存载荷
-// 恒归一 track 落档。内容绑定已迁至规则级「元数据文件」产出
-//（MetadataFileProductionForm），聚合产出不再携带。
-export interface AggregateProductionForm {
-  workType: string
-  tracks: TrackAssignForm[]
-  companionUse: string
-}
 
 // 类型投影条目（ListResourceTypes 应答条目的前端投影：结构角色与基数）。投影缺席
 // （查询失败/无会话）时清单为空——分轨入口类型步呈现不可用态。
@@ -2182,25 +1843,6 @@ export function aggRoleLabel(role: string): string {
   return AGG_ROLE_LABELS[role] || role
 }
 
-// 角色短词（行标去「轨」形态，与 ParseView 确认框轨别摘要短名同口径）：元数据
-// 文件弹窗的轨道随行标注用——剧本1 帧2「（轨道：视频）」「（轨道：字幕）」、
-// 剧本2 帧2「（轨道：图片）」「（轨道：正文）」；未分配轨道行不取词（弹窗侧标
-// 注「（未分配轨道）」）。未知角色值照原样呈现。
-export const AGG_ROLE_SHORT_LABELS: Record<string, string> = {
-  videoMain: '视频',
-  subtitle: '字幕',
-  image: '图片',
-  document: '正文',
-  thumbnail: '缩略图',
-  videoTrack: '视频原料',
-  audioTrack: '音频原料',
-  audioMain: '音频主体'
-}
-
-export function aggRoleShortLabel(role: string): string {
-  return AGG_ROLE_SHORT_LABELS[role] || role
-}
-
 // 内容去向维度枚举（与内核 knownBindingDimensions 同集；一行内容整段可同时映射
 // 多个维度，各维独立走既有合成与冲突判定）。描述为本批主用形态列首；顺序即弹窗
 // 勾选组呈现序（剧本A 帧2「☑描述 ☐标签 ☐标题 ☐作者」）。作品集维度已退役
@@ -2213,38 +1855,12 @@ export const CONTENT_BINDING_DIMENSIONS: { value: string; label: string }[] = [
   { value: 'author', label: '作者' }
 ]
 
-export function contentBindingDimensionLabel(dim: string): string {
-  const hit = CONTENT_BINDING_DIMENSIONS.find((d) => d.value === dim)
-  return hit ? hit.label : dim
+export function aggTypeSpecOf(types: AggTypeSpec[], type: string): AggTypeSpec | null {
+  return (types || []).find((t) => t && t.resourceType === type) || null
 }
 
-// 产出区「元数据文件」入口摘要（帧文案「元数据文件（0）」/「元数据文件（1）：
-// 内容来源：第 2 行 → 描述」，多目标摘要连写「描述+标签」）：绑定按行号升序、
-// 行内维度按枚举序以「+」连写、行间以「、」连排；计数=被指派行数（同行多维度
-// 合并为一段）；有绑定时计数后缀「内容来源：」再接行段。SubpageRules 规则列表
-// 摘要同词复用。
-export function aggMetadataFileSummary(bindings: ContentBindingForm[] | null | undefined): string {
-  const list = (bindings || []).filter(Boolean).slice().sort((a, b) => a.row - b.row)
-  const byRow = new Map<number, string[]>()
-  for (const b of list) {
-    const dims = byRow.get(b.row) || []
-    dims.push(b.dimension)
-    byRow.set(b.row, dims)
-  }
-  if (!byRow.size) return '元数据文件（0）'
-  const segs: string[] = []
-  for (const [row, dims] of byRow) {
-    const sorted = dims
-      .slice()
-      .sort((x, y) => CONTENT_BINDING_DIMENSIONS.findIndex((d) => d.value === x) - CONTENT_BINDING_DIMENSIONS.findIndex((d) => d.value === y))
-      .map((v) => contentBindingDimensionLabel(v))
-    segs.push(`第 ${row} 行 → ${sorted.join('+')}`)
-  }
-  return `元数据文件（${byRow.size}）：内容来源：${segs.join('、')}`
-}
-
-// 类型清单（分轨入口第一步的按钮清单）：滤除无结构角色的类型（unknown），返回
-// 标签与规约；投影缺席返回空清单。
+// 类型清单（✚2 作品类型下拉）：滤除无结构角色的类型（unknown——roles 空不参与
+// 结构编辑），返回标签与规约；投影缺席返回空清单。
 export function aggTypeOptions(types: AggTypeSpec[]): { value: string; label: string; spec: AggTypeSpec }[] {
   const out: { value: string; label: string; spec: AggTypeSpec }[] = []
   for (const t of types || []) {
@@ -2252,10 +1868,6 @@ export function aggTypeOptions(types: AggTypeSpec[]): { value: string; label: st
     out.push({ value: t.resourceType, label: aggTypeLabel(t.resourceType), spec: t })
   }
   return out
-}
-
-export function aggTypeSpecOf(types: AggTypeSpec[], type: string): AggTypeSpec | null {
-  return (types || []).find((t) => t && t.resourceType === type) || null
 }
 
 // 角色是否必含（类型规约 Min≥1）：必含轨所在行承载聚合作品的主导文件与作品级
@@ -2278,51 +1890,6 @@ export function aggAvailableTracksText(spec: AggTypeSpec): string {
   return `类型「${aggTypeLabel(spec.resourceType)}」的可用轨：${roles.join(' · ')}`
 }
 
-// 产出卡摘要：「聚合成作品 · 视频（主体+字幕轨）」——必含角色的轨行归并为「主体」，
-// 其余角色按首现序各一条（多轨行同角色 ×N 缀尾）。类型缺席（悬空）按类型值原样。
-export function aggProductionSummary(types: AggTypeSpec[], prod: AggregateProductionForm | null): string {
-  if (!prod || !prod.workType) return '聚合成作品 · （未选类型）'
-  const spec = aggTypeSpecOf(types, prod.workType)
-  const segs: string[] = []
-  const seen = new Set<string>()
-  let hasRequired = false
-  for (const ta of prod.tracks || []) {
-    if (!ta || !ta.role) continue
-    if (spec && aggRoleRequired(spec, ta.role)) {
-      hasRequired = true
-      continue
-    }
-    if (seen.has(ta.role)) continue
-    seen.add(ta.role)
-    const n = (prod.tracks || []).filter((t) => t && t.role === ta.role).length
-    segs.push(n > 1 ? `${aggRoleLabel(ta.role)}×${n}` : aggRoleLabel(ta.role))
-  }
-  if (hasRequired) segs.unshift('主体')
-  return `聚合成作品 · ${aggTypeLabel(prod.workType)}（${segs.join('+')}）`
-}
-
-// 标识候选（各轨行捕获汇集）：全部条件行的命名捕获（按行号序；重复段位多值
-// 禁引剔除）+ 序列目标行的群键保留名。目录轨行的目录捕获即目录行的普通捕获，
-// 天然在列。
-export interface AggIdentityCandidate {
-  row: number
-  word: string
-  group: string
-}
-
-export function aggIdentityCandidates(rows: CondxRowForm[]): AggIdentityCandidate[] {
-  const out: AggIdentityCandidate[] = []
-  for (const f of condxFlatRows(rows)) {
-    for (const p of condxRowPlaceholders(f.condx)) {
-      out.push({ row: f.row, word: p.word, group: p.group })
-    }
-    if (f.condx.target === 'seq') {
-      out.push({ row: f.row, word: '群键', group: AGG_GROUP_KEY_CAPTURE })
-    }
-  }
-  return out
-}
-
 // 标识部分的下拉显示词：群键保留名显示「群键」，其余按组名反查词条（含位次化
 // 组名「词·第N处」）。
 export function aggIdentityWordOf(capture: string): string {
@@ -2340,29 +1907,6 @@ const COMMON_FILE_EXTS: string[] = [
   '.ogg', '.aac', '.mka', '.opus', '.zip', '.rar', '.7z', '.tar', '.gz', '.bz2',
   '.cbz', '.cbr'
 ]
-
-// 扩展名记号归一（小写带点形）：容忍无点写法（"jpg"→".jpg"）；非「字母数字
-// 串」记号（空串等）返回空串不入集。
-function normalizeFileExtToken(raw: string): string {
-  const m = /^\.?([A-Za-z0-9]+)$/.exec((raw || '').trim())
-  return m ? `.${m[1].toLowerCase()}` : ''
-}
-
-// 文件轨行尾部扩展名识别白名单：常见扩展名集 ∪ 类型投影各角色文件标准
-//（storeStandards）的扩展名并集。投影缺席（查询失败）时退化为常见扩展名集。
-function aggFileExtWhitelist(types: AggTypeSpec[]): Set<string> {
-  const out = new Set(COMMON_FILE_EXTS)
-  for (const t of types || []) {
-    const standards = (t && t.storeStandards) || {}
-    for (const key of Object.keys(standards)) {
-      for (const f of (standards[key] && standards[key].formats) || []) {
-        const ext = normalizeFileExtToken(f)
-        if (ext) out.add(ext)
-      }
-    }
-  }
-  return out
-}
 
 // 模板尾字面段（最后一个占位词之后的字面文本；无占位词即整条模板）以白名单
 // 扩展名收尾时返回该扩展名（小写带点形），否则空串。文件主体模板对去扩展名的
@@ -2383,9 +1927,9 @@ function condxTplTailKnownExt(tpl: string, known: Set<string>): string {
 // 同口径同文案方向）：文件名行模板对去扩展名的文件名求值，尾字面白名单扩展
 // 名恒不命中——此前元数据类别无守卫（静默死行），保存闸门补齐拦截+指路
 // 「扩展名是」附加条件；dir/seq 目标行不受影响（名不去扩展名）。白名单基底=
-// 常见扩展名集（内核 knownFileExtsForTplTail 同源清单；聚合面按类型投影并集、
-// 元数据行无轨类型语境，取基底集）。聚合类别行不经本函数（聚合面闸门
-// aggFormErrors「文件轨行」措辞先行，聚合路径零变化）。
+// 常见扩展名集（内核 knownFileExtsForTplTail 同源清单）。聚合面已随决策7 退役；
+// 结构规则面（work/workset）行的后端保存校验不查此形态，前端闸补齐防静默死行
+//（成员行同守卫——见 worksetStructureFormErrors）。
 export function condxFileRowInlineExtError(rows: CondxRowForm[]): string {
   const known = new Set(COMMON_FILE_EXTS)
   for (const f of condxFlatRows(rows)) {
@@ -2399,124 +1943,231 @@ export function condxFileRowInlineExtError(rows: CondxRowForm[]): string {
   return ''
 }
 
-// 聚合表单保存闸门（纯函数）：条件行布尔自由（括号子组/行级非放开——决策10
-// 与内核 validateAggregateEntry 同口径；跨行相等值校验与作用域附件仍拒——
-// 内核同口径拦）+ 文件条件行模板尾部误写扩展名拒绝（模板只匹配去扩展名的
-// 文件名，该形态恒不命中——与内核同口径）+ 分组绑定（「聚合成作品」所绑分组项
-// 的落档形态：未绑定拦；所在目录分组=产生行须为目录条件行；标识分组=行号界内、
-// 捕获在条件行声明、群键只选自序列行）+ 分轨入口（类型在册、
-// 角色∈类型规约、行号界内、必含角色被至少一条件行覆盖）。companionUse 处置
-// 维度不进本闸门：内核口径=规则级仅 track 可写（metadata 载入即拒并指路行级
-// 指派——分轨入口+内容绑定勾选合成表达），前端表单不出 metadata 选项、载荷
-// 恒归一 track。返回错误清单（空=通过）；文案为编辑面锚文案。
-export function aggFormErrors(
-  rows: CondxRowForm[],
-  grouping: GroupingBindingForm | undefined,
-  prod: AggregateProductionForm | null,
-  types: AggTypeSpec[]
-): string[] {
+// —— 作品规则结构编辑模型（多文件结构性匹配独立成层方案·第八版 阶段8 续做；
+// 决策25 收口：说明文件区迁出作品面，notes 只在说明规则〔见文件尾的说明规则
+// 模型〕）——
+// 纯函数与常量：✚1 类别选项、✚2 类型区消费（复用聚合面的类型投影与可用轨文案）、
+// ✚3 资源轨（出现约束只读徽标＋逐轨标识拼接行 ✚18）、保存闸门与阶段1 落档形态
+// 序列化。标识为每轨各自一份（决策17——规则级标识、「各轨从哪里取」的来源表与
+// 「序列群键」「本轨其他占位词」两种专门取值来源已退役：决策19），占位项取本轨
+// 模板声明面内的占位词、可含字面项与 {所在目录}（保留名 directory，无须声明）。
+// 落档键序与内核 ruleEntryJSON/RuleStructure 的 json 标签逐键一致：
+// structure=workType / tracks（work 面 notes/grouping 不落——决策25/决策20）；
+// 轨=role / rows /（identity）；标识项=capture | literal（二选一）。
+
+// 类别选项（✚1；✚21 决策25：第四类「说明规则」）：''=元数据规则（缺省类别，
+// 落档 category 键省略）；work=作品规则；workset=作品集规则；note=说明规则
+//（说明文件只在这一类里写——structure.notes 唯一落档位）。
+export const RULE_CATEGORY_OPTIONS: { value: '' | 'work' | 'workset' | 'note'; label: string }[] = [
+  { value: '', label: '元数据规则' },
+  { value: 'work', label: '作品规则' },
+  { value: 'workset', label: '作品集规则' },
+  { value: 'note', label: '说明规则' }
+]
+
+// {所在目录} 保留名（与内核 structureIdentityDirectoryCapture 同值）：占位项写
+// 本名即取命中文件的直接父目录，免于「占位词须在本轨模板里声明过」的校验
+//（决策19——「一个目录一件作品」的结构由此可写）。
+export const STRUCTURE_IDENTITY_DIRECTORY_CAPTURE = 'directory'
+
+// 结构标识的一个部分（表单形态；capture/literal 二选一，与内核
+// StructureIdentityPart 同形同键）。
+export interface StructureIdentityPartForm {
+  capture?: string
+  literal?: string
+}
+
+// 资源轨（表单形态）：identity=本轨标识（✚18 拼接行编辑；占位项取本轨模板声明
+// 面内的占位词、可含字面项与 {所在目录}；留空=挂不上任何作品，保存拦截——决策17；
+// 不预填）。
+export interface StructureTrackForm {
+  role: string
+  rows: CondxRowForm[]
+  identity: StructureIdentityPartForm[]
+}
+
+// 说明文件（表单形态；决策25 起为说明规则〔noteStructureFormOf〕与 work 面
+// ✚22 共用的说明项卡形态）：identity=本项标识（决策18——与资源轨标识并列、
+// 各算各的，与某件作品的值相等才挂上；可空：为空不挂、恒可选，不在保存面拦截）。
+export interface StructureNoteForm {
+  name: string
+  rows: CondxRowForm[]
+  content: string[]
+  identity: StructureIdentityPartForm[]
+}
+
+// 作品规则结构表单（✚2~✚3 编辑态；决策25——说明文件区迁出作品面，表单只有
+// 类型与轨）。
+export interface WorkStructureForm {
+  workType: string
+  tracks: StructureTrackForm[]
+}
+
+// 档案 structure 投影（RuleEntryView.structure 的原样 JSON——rows 为 v4 条件行
+// 数组，装载时归一为 CondxRowForm；work 面 notes 键随决策25 退役不读）。
+export interface WorkStructureInput {
+  workType?: string
+  tracks?: { role?: string; rows?: unknown; identity?: StructureIdentityPartForm[] | null }[] | null
+}
+
+// 落档形态（阶段1 契约逐键；键序与内核 RuleStructure 的 json 标签一致；identity
+// 空=键省略〔omitempty 镜像〕；work 面 notes/grouping 不落——决策25/决策20）。
+export interface WorkStructureSave {
+  workType: string
+  tracks: { role: string; rows: unknown[]; identity?: StructureIdentityPartForm[] }[]
+}
+
+// 标识逐项清洗（装载共用）：剔除非法项、二选一归一（capture 在场优先取捕获——
+// 双写形态由后端构造校验拒载，装载面宽容取其一、不吞其余项）。
+export function structureIdentityPartsOf(parts: unknown): StructureIdentityPartForm[] {
+  return ((Array.isArray(parts) ? parts : []) as (StructureIdentityPartForm | null | undefined)[])
+    .filter((p): p is StructureIdentityPartForm => !!p && (typeof p.capture === 'string' || typeof p.literal === 'string'))
+    .map((p) => (p.capture ? { capture: p.capture } : { literal: p.literal || '' }))
+}
+
+// 标识占位组名的显示词（保留名 {所在目录} 显示「所在目录」；其余按组名反查词条）。
+export function structureIdentityWordOf(capture: string): string {
+  return capture === STRUCTURE_IDENTITY_DIRECTORY_CAPTURE ? '所在目录' : condxGroupWordOf(capture)
+}
+
+// 拼接行行下提示（决策21③——相邻两项都是占位项时只提示、不拦截，提示归前端）。
+export function structureIdentityAdjacentHint(parts: StructureIdentityPartForm[]): string {
+  const list = parts || []
+  for (let i = 1; i < list.length; i++) {
+    if (list[i] && list[i - 1] && list[i].capture && list[i - 1].capture) {
+      return '两个占位词直接相连，不同的取值可能拼出同一个值'
+    }
+  }
+  return ''
+}
+
+// 轨卡只读出现约束徽标（✚3，图三种形态；由类型规约 min/max 推导——max=0 表示
+// 不限，主程序规约口径）。
+export function structureTrackBoundText(min: number, max: number): string {
+  if (min >= 1) return max === 1 ? '必须在场 · 恰一' : '必须在场 · 一到多'
+  return max === 1 ? '可选 · 零或一' : '可选 · 零到多'
+}
+
+// 轨行声明面内的裸捕获组名集（与内核 structureRowCaptures 同口径：逐叶行收集
+// 基组名——不含行号前缀与位次后缀，重复段与可选词位均计入；标识占位项按轨内
+// 名字引用、与提取引用的行号前缀口径不同源不同名）。
+function structureTrackCaptureSet(rows: CondxRowForm[]): Set<string> {
+  const out = new Set<string>()
+  for (const f of condxFlatRows(rows || [])) {
+    for (const p of condxRowAllPlaceholders(f.condx)) out.add(p.base)
+  }
+  return out
+}
+
+// 选类型后生成轨骨架（✚2→✚3）：该类型规约序逐轨一卡，rows 与标识皆空
+//（标识不预填——决策17，用户从「+ 加一项」开始拼）。
+export function workStructureSkeletonOf(workType: string, types: AggTypeSpec[]): StructureTrackForm[] {
+  const spec = workType ? aggTypeSpecOf(types, workType) : null
+  return (spec ? spec.roles : [])
+    .map((r) => (r ? r.storeType : ''))
+    .filter((s) => s)
+    .map((role) => ({ role, rows: [] as CondxRowForm[], identity: [] as StructureIdentityPartForm[] }))
+}
+
+// 档案 structure → 表单（按类型规约补全轨骨架——规约序逐轨一卡、档案轨按角色
+// 对号入座；轨/说明项标识按各自落档位装载；类型悬空时骨架=档案轨原样，锚定
+// 停用语义在后端，编辑面不吞内容）。行装载走 condxNormalizeRows（{键}/{作品}
+// 旧词归一，与保存载荷构造同一归一函数）。
+export function workStructureFormOf(structure: WorkStructureInput | null | undefined, types: AggTypeSpec[]): WorkStructureForm {
+  const workType = structure && structure.workType ? structure.workType : ''
+  const spec = workType ? aggTypeSpecOf(types, workType) : null
+  const savedTracks = (structure && Array.isArray(structure.tracks) ? structure.tracks : []).filter(
+    (t): t is NonNullable<NonNullable<WorkStructureInput['tracks']>[number]> => !!t && typeof t.role === 'string'
+  )
+  const byRole = new Map(savedTracks.map((t) => [t.role, t]))
+  const roles = spec
+    ? (spec.roles || []).map((r) => (r ? r.storeType : '')).filter((s) => s)
+    : savedTracks.map((t) => t.role)
+  const tracks: StructureTrackForm[] = roles.map((role) => {
+    const hit = byRole.get(role)
+    return {
+      role,
+      rows: hit && Array.isArray(hit.rows) ? (condxNormalizeRows(cloneJSON(hit.rows)) as CondxRowForm[]) : [],
+      identity: structureIdentityPartsOf(hit && hit.identity)
+    }
+  })
+  // 规约外（悬空/已注销角色）的档案轨保底排在骨架尾部，保存按原样带回
+  for (const t of savedTracks) {
+    if (roles.indexOf(t.role) >= 0) continue
+    tracks.push({
+      role: t.role,
+      rows: Array.isArray(t.rows) ? (condxNormalizeRows(cloneJSON(t.rows)) as CondxRowForm[]) : [],
+      identity: structureIdentityPartsOf(t.identity)
+    })
+  }
+  return { workType, tracks }
+}
+
+// 表单 → 阶段1 落档形态（workStructureToSave；键序逐键对齐内核 json 标签）：
+// 轨只落有匹配模式的（留空轨不参与——与内核「轨留空即不参与」口径一致，其标识
+// 一并不落）；轨的标识为空即键省略（omitempty 镜像）；work 面 notes/grouping
+// 不落（说明文件迁入说明规则——决策25；归集依据属作品集规则形态——决策20）。
+export function workStructureToSave(form: WorkStructureForm): WorkStructureSave {
+  const tracks: WorkStructureSave['tracks'] = []
+  for (const track of form.tracks || []) {
+    if (!track || !track.rows.length) continue
+    const entry: WorkStructureSave['tracks'][number] = {
+      role: track.role,
+      rows: condxNormalizeRows(cloneJSON(track.rows)) as unknown[]
+    }
+    const identity = structureIdentityPartsOf(track.identity)
+    if (identity.length) entry.identity = identity
+    tracks.push(entry)
+  }
+  return { workType: form.workType, tracks }
+}
+
+// 作品结构保存闸门（纯函数；阶段8 前端第一道闸，与内核 validateWorkStructure 同
+// 口径）：两处必拦=必含轨留空、参与的轨标识为空（自决校验口径——留空=挂不上任何
+// 作品）；另按后端同序镜像兜底=标识逐项形态（二选一/非空/字面不含花括号〔决策21②
+// ——「花括号是占位词的记号，字面里不能出现」〕）、占位词须在本轨模板里声明过
+//（{所在目录} 保留名免声明——决策19）、类型在册、轨行完整。相邻占位项不拦（决
+// 策21③——提示归拼接行）。说明项校验随决策25 迁入说明规则（noteStructureFormErrors）。
+// 返回错误清单（空=通过）。
+export function workStructureFormErrors(form: WorkStructureForm, types: AggTypeSpec[]): string[] {
   const errs: string[] = []
-  const flat = condxFlatRows(rows)
-  const total = flat.length
-  if (!flat.length) {
-    errs.push('条件行列表不能为空（聚合规则须至少一行条件行）')
+  if (!form.workType) {
+    errs.push('作品类型未选择（类型先行：类型规约决定可用轨与角色基数）')
+    return errs
   }
-  const knownExts = aggFileExtWhitelist(types)
-  let n = 0
-  const walkShape = (list: CondxRowForm[]): void => {
-    for (const row of list) {
-      if (row.group) {
-        walkShape(row.group)
-        continue
-      }
-      n += 1
-      if (!row.condition) continue
-      for (const b of row.condition.badges || []) {
-        if (b && b.kind === 'equal') {
-          errs.push(`第 ${n} 行携带相等值校验：条件行独立求值，不支持跨行相等`)
-        }
-      }
-      // 文件条件行模板尾部误写扩展名（仅 file 目标行；dir/seq 目标名不去扩展名，
-      // 模板带点尾合法）：拒绝并指路 fileExt 谓词（「扩展名是」）。
-      if (row.condition.target === 'file' && row.condition.format.mode !== 'contains') {
-        const ext = condxTplTailKnownExt(row.condition.format.tpl || '', knownExts)
-        if (ext) {
-          errs.push(
-            `第 ${n} 行模板尾部误写扩展名 ${ext}：文件条件行模板只匹配去扩展名的文件名，该形态恒不命中，请删除模板尾部的 ${ext}，改用「扩展名是」附加条件承载扩展名`
-          )
-        }
-      }
+  const spec = aggTypeSpecOf(types, form.workType)
+  if (!spec) {
+    errs.push(`作品类型「${aggTypeLabel(form.workType)}」不在资源类型注册表（可能已随插件停用或卸载注销）`)
+    return errs
+  }
+  for (const track of form.tracks || []) {
+    if (!track) continue
+    const label = aggRoleLabel(track.role)
+    const roleSpec = (spec.roles || []).find((r) => r && r.storeType === track.role)
+    const required = !!roleSpec && roleSpec.min >= 1
+    if (required && !track.rows.length) {
+      errs.push(`必含轨「${label}」必须填匹配模式`)
+      continue
     }
-  }
-  walkShape(rows)
-  // 标识分组取其键部分（其余形态为空）；未绑定、或标识分组无键部分，均按缺少
-  // 分组绑定拦
-  const identity = grouping && grouping.mode === 'identity' ? grouping.identity || [] : []
-  if (!grouping || !grouping.mode || (grouping.mode !== 'directory' && !identity.length)) {
-    errs.push('缺少分组绑定——作品标识=绑定的分组，请先在分组区加分组声明并在「聚合成作品」内绑定')
-  } else if (grouping.mode === 'directory') {
-    const dirErr = directoryGroupingError(rows, grouping, '聚合成作品')
-    if (dirErr) errs.push(dirErr)
-  } else {
-    const candidates = new Set(aggIdentityCandidates(rows).map((c) => `${c.row}/${c.group}`))
-    const anyRowCaptures = new Set(aggIdentityCandidates(rows).map((c) => c.group))
-    const rowByNo = new Map(flat.map((f) => [f.row, f.condx]))
-    for (let i = 0; i < identity.length; i++) {
-      const part = identity[i]
-      if (!part) continue
-      if (part.row < 1 || part.row > total) {
-        errs.push(`标识第 ${i + 1} 部分行号 ${part.row} 越界（共 ${total} 行）`)
-        continue
-      }
-      if (!part.capture) {
-        errs.push(`标识第 ${i + 1} 部分缺少捕获名`)
-        continue
-      }
-      if (part.capture === AGG_GROUP_KEY_CAPTURE) {
-        const target = rowByNo.get(part.row)
-        if (!target || target.target !== 'seq') {
-          errs.push(`标识第 ${i + 1} 部分：序列群键只能选自序列目标行`)
-        }
-        continue
-      }
-      if (!candidates.has(`${part.row}/${part.capture}`)) {
-        errs.push(
-          anyRowCaptures.has(part.capture)
-            ? `标识第 ${i + 1} 部分引用的 {${aggIdentityWordOf(part.capture)}} 已不在第 ${part.row} 行声明（可改选条件行汇集候选中的同词位）`
-            : `标识第 ${i + 1} 部分引用的 {${aggIdentityWordOf(part.capture)}} 未在任何条件行声明`
-        )
-      }
-    }
-  }
-  if (!prod) {
-    errs.push('缺少分轨入口——产出区请加「聚合成作品」并选类型分配轨道')
-  } else {
-    if (!prod.workType) {
-      errs.push('作品类型未选择（类型先行：类型规约决定可用轨与角色基数）')
+    // 留空轨不参与：标识有否不论（落档不收该轨）
+    if (!track.rows.length) continue
+    const rowErr = condxRowsError(track.rows)
+    if (rowErr) errs.push(`轨「${label}」${rowErr}`)
+    // 模板尾内联扩展名守卫（与元数据/聚合两面同口径——结构行的后端保存校验不查
+    // 此形态，前端闸补齐防静默死行）
+    const extErr = condxFileRowInlineExtError(track.rows)
+    if (extErr) errs.push(`轨「${label}」${extErr}`)
+    // 参与的轨标识非空（自决校验口径：留空=挂不上，保存拦截）
+    if (!(track.identity || []).length) {
+      errs.push(`轨「${label}」没有标识，挂不上任何作品（标识取本轨模板里的占位词拼接，可含字面项与{所在目录}）`)
     } else {
-      const spec = aggTypeSpecOf(types, prod.workType)
-      if (!spec) {
-        errs.push(`作品类型「${aggTypeLabel(prod.workType)}」不在资源类型注册表（可能已随插件停用或卸载注销）`)
-      } else {
-        const legalRoles = new Set((spec.roles || []).map((r) => (r ? r.storeType : '')))
-        for (let i = 0; i < (prod.tracks || []).length; i++) {
-          const ta = prod.tracks[i]
-          if (!ta) continue
-          if (ta.row < 1 || ta.row > total) {
-            errs.push(`分轨第 ${i + 1} 项行号 ${ta.row} 越界（共 ${total} 行）`)
-            continue
-          }
-          if (!ta.role) {
-            errs.push(`分轨第 ${i + 1} 项缺少角色`)
-            continue
-          }
-          if (!legalRoles.has(ta.role)) {
-            errs.push(`分轨第 ${i + 1} 项角色「${aggRoleLabel(ta.role)}」不在类型「${aggTypeLabel(prod.workType)}」的规约（下拉只出该类型可用轨）`)
-          }
-        }
-        const covered = (prod.tracks || []).some((ta) => ta && legalRoles.has(ta.role) && aggRoleRequired(spec, ta.role))
-        if (!covered) {
-          errs.push('分轨入口未覆盖必含角色（类型规约 Min≥1 的角色）——主导文件无从判定，请把某条件行分到必含轨')
+      structureIdentityPartFormErrors(`轨「${label}」的标识`, track.identity, errs)
+      // 占位词须在本轨模板里声明过、{所在目录} 保留名免声明（决策19；与内核
+      // validateStructureIdentityCaptures 同文案）
+      const declared = structureTrackCaptureSet(track.rows)
+      for (const p of track.identity || []) {
+        if (p && p.capture && p.capture !== STRUCTURE_IDENTITY_DIRECTORY_CAPTURE && !declared.has(p.capture)) {
+          errs.push(`轨「${label}」的标识占位词 {${structureIdentityWordOf(p.capture)}} 未在匹配模式的声明面内（占位词须在本轨模板里声明过；{所在目录} 可直接写）`)
         }
       }
     }
@@ -2524,128 +2175,336 @@ export function aggFormErrors(
   return errs
 }
 
-// 所在目录分组绑定（directory 形态）的产生行校验（与内核 validateGroupingBindingShape
-// 同口径）：须指定产生行、行号在条件行范围内、且该行目标为目录——绑定后条件行
-// 被改走或删除会使既绑的目录行自动项失效，保存前就地拦下。通过=空串；where 为
-// 改选入口所属的产出名（错误文案指路用）。
-function directoryGroupingError(rows: CondxRowForm[], grouping: GroupingBindingForm, where: string): string {
-  const row = grouping.row || 0
-  const target = row > 0 ? condxFlatRows(rows).find((f) => f.row === row) : undefined
-  if (!target) {
-    return `目录分组 · 第 ${row} 行 不在条件行范围内——请在「${where}」的分组下拉改选目录行派生的分组项`
+// 标识逐项形态校验（与内核 validateStructureIdentityParts 同序镜像）：占位词与
+// 字面项二选一、各自非空；字面项含花括号保存拦截（决策21②）；相邻两项都是占位
+// 项不拦（决策21③——提示归拼接行）。label 为「轨「×」的标识」形态的呈现前缀。
+// 占位词的声明面校验（内核 validateStructureIdentityCaptures）各承载面文案不同
+//（轨/说明项=本轨模板声明面；作品集归集依据/集名=成员条件声明面），由调用方
+// 自持——见 workStructureFormErrors 与 worksetStructureFormErrors。
+function structureIdentityPartFormErrors(label: string, parts: StructureIdentityPartForm[], errs: string[]): void {
+  ;(parts || []).forEach((p, i) => {
+    if (!p) return
+    if (p.capture && p.literal) errs.push(`${label}第 ${i + 1} 项形态非法：占位词（capture）与字面项（literal）二选一`)
+    else if (!p.capture && !p.literal) errs.push(`${label}第 ${i + 1} 项为空：占位词与字面项至少写一项，字面项不得留空`)
+    else if (p.literal && /[{}]/.test(p.literal)) errs.push(`${label}第 ${i + 1} 项字面含花括号：花括号是占位词的记号，字面里不能出现`)
+  })
+}
+
+// —— 作品集规则结构编辑模型（多文件结构性匹配独立成层方案·第八版 阶段9）——
+// 纯函数与常量：✚19 归集依据三选一（structure.grouping：seqKey=序列群键 /
+// directory=所属目录 / manual=手动拼接——决策20）、成员条件行（✚7）、集名占位词
+// 组合（可空=空走兜底——决策13，不设手打名字）。落档键序与内核 RuleStructure
+// 的 json 标签逐键一致：structure=members / grouping / name；分组=mode /（parts，
+// manual 选法才落）；标识项=capture | literal（二选一，与 work 面同形同键）。
+// 编辑面只写单一成员条件组（成员作品区一张条件行清单——✚7 图口径）：装载把
+// 档案多组行并入一张清单、保存恒落一组（内核 Members 多组是求值面的 OR 备选
+// 形态，编辑面不产出）。
+
+// 归集依据选法（与内核 StructureGrouping.Mode 三取值同形同值）。
+export type WorksetGroupingMode = 'seqKey' | 'directory' | 'manual'
+
+// 「按什么归成一集」下拉三选一（✚19 图逐字：序列群键 · 所属目录 · 手动拼接）。
+export const WORKSET_GROUPING_OPTIONS: { value: WorksetGroupingMode; label: string }[] = [
+  { value: 'seqKey', label: '序列群键' },
+  { value: 'directory', label: '所属目录' },
+  { value: 'manual', label: '手动拼接' }
+]
+
+// 成套范围（✚20 决策24，seqKey 选法专属落档——内核 StructureGrouping.Scope
+// 同形同值）：''=同目录内成套（缺省，落档不写 scope 键）；'crossDir'=跨目录
+// 成套（落档 scope:"crossDir"——与内核 StructureGroupingScopeCrossDir 同值）。
+export type WorksetGroupingScope = '' | 'crossDir'
+
+// 「成套范围」下拉二选一（✚20 图逐字：同目录内成套 · 跨目录成套）。
+export const WORKSET_SCOPE_OPTIONS: { value: WorksetGroupingScope; label: string }[] = [
+  { value: '', label: '同目录内成套' },
+  { value: 'crossDir', label: '跨目录成套' }
+]
+
+// 作品集规则结构表单（✚7/✚19/✚20 编辑态）：memberRows=成员作品区的条件行（单一
+// 成员条件组）；grouping=归集依据（mode 三选一 + seqKey 的成套范围 scope 两档〔✚20
+// 决策24——换选法保留 parts/scope 便于改回，保存只落 manual 的 parts 与 seqKey 的
+// 跨目录 scope〕）；name=集名占位词组合（空数组=留空走兜底）。
+export interface WorksetStructureForm {
+  memberRows: CondxRowForm[]
+  grouping: { mode: WorksetGroupingMode; scope: WorksetGroupingScope; parts: StructureIdentityPartForm[] }
+  name: StructureIdentityPartForm[]
+}
+
+// 档案 structure 投影的 workset 形态字段（members 各组 rows 为 v4 条件行数组、
+// grouping.mode 为三选一取值、grouping.scope 为成套范围〔旧档无此键=缺省〕、name
+// 为标识项数组）。
+export interface WorksetStructureInput {
+  members?: { rows?: unknown }[] | null
+  grouping?: { mode?: string; scope?: string; parts?: unknown } | null
+  name?: unknown
+}
+
+// 落档形态（阶段1 契约逐键；键序与内核 RuleStructure 的 json 标签一致；parts 只
+// 在 manual 选法且非空时落、scope 只在 seqKey 选法选「跨目录成套」时落〔缺省=
+// 同目录内成套，键省略——omitempty 镜像〕、name 空数组=键省略）。
+export interface WorksetStructureSave {
+  members: { rows: unknown[] }[]
+  grouping: { mode: WorksetGroupingMode; parts?: StructureIdentityPartForm[]; scope?: WorksetGroupingScope }
+  name?: StructureIdentityPartForm[]
+}
+
+// 档案 structure → 表单（装载共用）：members 多组行并入一张清单（行装载走
+// condxNormalizeRows——{键}/{作品} 旧词归一，与保存载荷构造同一归一函数）；
+// grouping.mode 非三选一取值归一为 manual（下拉缺省选法）；grouping.scope 只认
+// crossDir（✚20 决策24：旧 seqKey 档无此键=缺省「同目录内成套」显示；非法值
+// 按缺省解释——内核校验侧另拒）；parts/name 按标识逐项清洗装载。null=空表单
+//（新建态：手动拼接缺省、拼接行与集名皆空——从「+ 加一项」开始拼）。
+export function worksetStructureFormOf(structure: WorksetStructureInput | null | undefined): WorksetStructureForm {
+  const memberRows: CondxRowForm[] = []
+  const members = structure && Array.isArray(structure.members) ? structure.members : []
+  for (const m of members) {
+    if (m && Array.isArray(m.rows)) memberRows.push(...(condxNormalizeRows(cloneJSON(m.rows)) as CondxRowForm[]))
   }
-  if (target.condx.target !== 'dir') {
-    return `目录分组 · 第 ${row} 行 不是目录条件行——请在「${where}」的分组下拉改选目录行派生的分组项`
+  const rawMode = structure && structure.grouping ? structure.grouping.mode : undefined
+  const mode: WorksetGroupingMode = WORKSET_GROUPING_OPTIONS.some((g) => g.value === rawMode)
+    ? (rawMode as WorksetGroupingMode)
+    : 'manual'
+  const scope: WorksetGroupingScope =
+    structure && structure.grouping && structure.grouping.scope === 'crossDir' ? 'crossDir' : ''
+  return {
+    memberRows,
+    grouping: {
+      mode,
+      scope,
+      parts: structureIdentityPartsOf(structure && structure.grouping ? structure.grouping.parts : null)
+    },
+    name: structureIdentityPartsOf(structure && structure.name)
+  }
+}
+
+// 表单 → 阶段1 落档形态（worksetStructureToSave；键序逐键对齐内核 json 标签）：
+// 成员行非空才落组（成员条件缺少匹配模式由保存闸拦，构造层不产出空组）；manual
+// 拼接项非空才落 parts（其余选法不落档——内核口径）；seqKey 选「跨目录成套」才落
+// scope（✚20 决策24：缺省「同目录内成套」不写 scope 键——与内核往返字节等价，
+// 旧档无此键零扰动；非 seqKey 选法恒不携带——内核 scope 选法专属校验的落档面
+// 保证）；集名非空才落 name。
+export function worksetStructureToSave(form: WorksetStructureForm): WorksetStructureSave {
+  const rows = condxNormalizeRows(cloneJSON(form.memberRows || [])) as unknown[]
+  const grouping: WorksetStructureSave['grouping'] = { mode: form.grouping.mode }
+  if (form.grouping.mode === 'manual') {
+    const parts = structureIdentityPartsOf(form.grouping.parts)
+    if (parts.length) grouping.parts = parts
+  }
+  if (form.grouping.mode === 'seqKey' && form.grouping.scope === 'crossDir') {
+    grouping.scope = form.grouping.scope
+  }
+  const save: WorksetStructureSave = {
+    members: rows.length ? [{ rows }] : [],
+    grouping
+  }
+  const name = structureIdentityPartsOf(form.name)
+  if (name.length) save.name = name
+  return save
+}
+
+// 作品集结构保存闸门（纯函数；阶段9 前端第一道闸，与内核 validateWorksetStructure
+// 同序同口径镜像）：成员条件非空、成员行完整且不得带作用域附件（refScope——内核
+// validateStructureMemberRows 同口径）、归集依据三选一必选（选「序列群键」须成员
+// 条件含序列行、成套范围选「跨目录成套」而序列行模板只有 {序号} 时保存拦〔✚20
+// 决策24——structureSeqRowKeyless 与内核同源判据〕；scope 非法值/选法携带限制
+// 无前端面——表单类型与装载归一只出两档、落档函数保证非 seqKey 不携带；选「手
+// 动拼接」须拼接项非空、逐项形态合法〔二选一/非空/字面不含花括号——决策21②〕
+// 且占位词都在成员条件里声明过——候选项只列成员条件里出现过的占位词）；集名可
+// 空（留空走兜底——决策13），非空时逐项形态合法、至少含一个占位词项且占位词都
+// 在成员条件里声明过（集名只认占位词，不设手打名字——自决细化）。相邻占位项
+// 不拦（决策21③——提示归拼接行）。返回错误清单（空=通过）。
+export function worksetStructureFormErrors(form: WorksetStructureForm): string[] {
+  const errs: string[] = []
+  const rows = form.memberRows || []
+  if (!rows.length) {
+    errs.push('作品集规则缺少成员条件：先在「成员作品」区给成员作品的主文件写至少一行匹配模式')
+    return errs
+  }
+  const rowErr = condxRowsError(rows)
+  if (rowErr) errs.push(`成员条件${rowErr}`)
+  const extErr = condxFileRowInlineExtError(rows)
+  if (extErr) errs.push(`成员条件${extErr}`)
+  const refScopeErr = worksetMemberRefScopeError(rows)
+  if (refScopeErr) errs.push(refScopeErr)
+  const declared = structureTrackCaptureSet(rows)
+  // 归集依据三选一必选（决策20；编辑面下拉只出三项——缺项/非法值兜底拦）
+  const mode = form.grouping ? form.grouping.mode : ('' as WorksetGroupingMode | '')
+  if (!mode || !WORKSET_GROUPING_OPTIONS.some((g) => g.value === mode)) {
+    errs.push('作品集规则缺少归集依据（structure.grouping：seqKey=序列群键 / directory=所属目录 / manual=手动拼接 三选一）')
+    return errs
+  }
+  if (mode === 'seqKey') {
+    const haveSeq = condxFlatRows(rows).some((f) => f.condx && f.condx.target === 'seq')
+    if (!haveSeq) errs.push('归集依据选了序列群键（seqKey），成员条件里没有序列行（须含序列行才能取这一套的群键）')
+    // 成套范围「跨目录成套」而序列行模板只有 {序号} 时键恒空，保存拦（✚20 决策24
+    // ——文案照内核拒绝文案，去规则名前缀；编辑面单一成员条件组=第 1 组）
+    const scope = form.grouping ? form.grouping.scope || '' : ''
+    if (scope === 'crossDir') {
+      for (const f of condxFlatRows(rows)) {
+        if (f.condx && f.condx.target === 'seq' && structureSeqRowKeyless(f.condx)) {
+          errs.push(`第 1 个成员条件的第 ${f.row} 行序列行模板只有 {序号}（除 {序号} 外无必选取值词），选「跨目录成套」没有可用的键：请在序列行模板里保留 {序号} 以外的必选取值词，或改选缺省的「同目录内成套」`)
+        }
+      }
+    }
+  } else if (mode === 'manual') {
+    const parts = structureIdentityPartsOf(form.grouping.parts)
+    if (!parts.length) {
+      errs.push('归集依据选了手动拼接（manual），缺少拼接项（parts）：点「+ 加一项」从成员条件里的占位词拼起')
+    } else {
+      // 归集依据的占位词不豁免 {所在目录}（保留名的目录取值由「所属目录」选法
+      // 承担——决策20），声明面=成员条件行
+      structureIdentityPartFormErrors('归集依据', parts, errs)
+      for (const p of parts) {
+        if (p && p.capture && !declared.has(p.capture)) {
+          errs.push(`归集依据占位词 {${structureIdentityWordOf(p.capture)}} 未在成员条件中声明过（候选项只列成员条件里出现过的占位词）`)
+        }
+      }
+    }
+  }
+  // 集名可空（留空走兜底）；非空时逐项形态与声明面照校验、至少含一个占位词项
+  //（与内核集名段同序同文案）
+  const name = form.name || []
+  if (name.length) {
+    structureIdentityPartFormErrors('集名', name, errs)
+    const hasCapture = name.some((p) => p && p.capture)
+    if (!hasCapture) {
+      errs.push('集名组合至少含一个占位词项（集名只认占位词，不设手打名字；想留空走兜底就删掉集名组合）')
+    }
+    for (const p of name) {
+      if (p && p.capture && !declared.has(p.capture)) {
+        errs.push(`集名占位词 {${structureIdentityWordOf(p.capture)}} 未在成员条件中声明过（集名只认成员条件里的占位词；想用目录名，就在成员条件里加一行目录名并留占位词）`)
+      }
+    }
+  }
+  return errs
+}
+
+// 成员行的行级限制前端镜像（与内核 validateStructureMemberRows 同口径）：不得带
+// 作用域附件（refScope——成员条件面向成员作品的主文件，无跨规则引用语义）。
+function worksetMemberRefScopeError(rows: CondxRowForm[]): string {
+  for (const f of condxFlatRows(rows || [])) {
+    for (const a of (f.condx && f.condx.attach) || []) {
+      if (a && a.kind === 'refScope') return '成员行携带作用域附件（refScope）：成员行不得带作用域附件'
+    }
   }
   return ''
 }
 
-// 「作品集聚合」条目的目录分组绑定校验：条目所绑分组项为目录形态（directory，带
-// 产生行）时走 directoryGroupingError——与「聚合成作品」「元数据文件」两处同句式，
-// 指路词 where＝「作品集聚合第 k 条」（k＝条目在清单中的位序，与后端校验的条目
-// 编号同口径）。条目绑定目录行自动项后，该行目标被改走、行被删或行号漂移都会
-// 使引用过期（引用本身不被清除，仍以 directory 形态进入本函数）。其余形态
-//（标识分组/序列群键/未绑定）恒通过（空串），由条目闸门的其余项负责。
-export function worksetDirectoryGroupingError(
-  rows: CondxRowForm[],
-  grouping: GroupingBindingForm | undefined,
-  entryNo: number
-): string {
-  if (!grouping || grouping.mode !== 'directory') return ''
-  return directoryGroupingError(rows, grouping, `作品集聚合第 ${entryNo} 条`)
+// structureSeqRowKeyless 序列行「模板只有 {序号}」判据前端镜像（✚20 决策24① 保存
+// 闸判据——与内核 rule_profile.go structureSeqRowKeyless 同源同口径：键段=必选非
+// 序号捕获，{序号} 位次变体（seq__N）与可选词位捕获不进键、字面段跨成员恒同也不
+// 进键；键段为空即跨目录成套没有可用的键）。必选取值词判定与行内群键空键守卫
+//（condxRowError 序列分支）同一词根口径；模板非法按无键保守判 true（行编译校验
+// 另行拦截——condxRowsError）。{任意} 吞位词不产捕获不计入（refable=false）。
+function structureSeqRowKeyless(condx: CondxForm): boolean {
+  const tpl = (condx && condx.format && condx.format.tpl) || ''
+  if (condxTemplateError(tpl, 'seq')) return true
+  const chips = condxTemplateChips(tpl).chips || []
+  const hasKeyCapture = chips.some((c) => {
+    if (!c.ph || c.opt || condxHasVariantMark(c.text)) return false
+    const hit = condxVocabOf(c.text)
+    return !!hit && hit.refable && hit.group !== 'seq'
+  })
+  return !hasKeyCapture
 }
 
-// 「元数据文件」产出保存闸门（纯函数，与内核 validateMetadataFileProduction/
-// validateGroupingBinding 同口径）：内容绑定（行号界内、维度合法枚举、同一行
-// 同一维度唯一——一行内容整段可同时映射多个维度；勾选未选去向的行级拦截在
-// 元数据文件弹窗内〔剧本A 帧3 ⚠ 行〕，此处兜保存面）+ 分组绑定（形态枚举
-// 合法；标识分组=键部分的行号界内、捕获名引用存在、群键只选自序列目标行；
-// 所在目录分组不携带键部分、产生行须为目录条件行）。映射单用（hasAggregate=false，本规则无聚合
-// 产出）时分组绑定必填——否则说明内容无分组可依；并用时可省略（缺省=聚合成
-// 作品所绑分组）。mf 为 null（未加产出）恒通过。
-export function metadataFileFormErrors(
-  rows: CondxRowForm[],
-  mf: MetadataFileProductionForm | null,
-  hasAggregate: boolean
-): string[] {
+// —— 说明规则结构编辑模型（决策25 第四类·✚21/✚22）——
+// 说明文件只在这一类里写（structure.notes 唯一落档位）：编辑面只有说明文件区
+//（✚22——没有作品类型区/资源轨区/成员作品区，也没有「产出」区与「合成策略」
+// 区，决策25 收窄）。说明项表单形态复用 work 面的 StructureNoteForm（name/rows/
+// content/identity 同形同键）。落档键序与内核 RuleStructure 的 json 标签一致：
+// structure=notes；说明项=name / rows /（content）/（identity）。作品类型/轨/
+// 成员的镜像闸由本模型的结构承载（表单只有 notes 一根支柱，装不进其它形态字
+// 段——内核 validateNoteStructure 同拒兜底）；提取动作/合成策略的镜像闸在弹窗
+// 闸门清单（noteGateErrors——表单态里可能残留别的类别面留下的行）。
+
+// 说明规则结构表单（✚22 编辑态）：notes=说明文件卡列表（新建缺省一张空卡，
+// 从「+ 加条件」与「内容去向」填起）。
+export interface NoteStructureForm {
+  notes: StructureNoteForm[]
+}
+
+// 档案 structure 投影的 note 形态字段（说明项 rows 为 v4 条件行数组，装载时
+// 归一为 CondxRowForm；其余形态字段〔workType/tracks/members/grouping/name〕
+// 在合法条目上缺席——内核校验拒绝面，装载面不读）。
+export interface NoteStructureInput {
+  notes?: { name?: string; rows?: unknown; content?: string[] | null; identity?: StructureIdentityPartForm[] | null }[] | null
+}
+
+// 落档形态（决策25 契约逐键；键序与内核 RuleStructure 的 json 标签一致；content/
+// identity 空=键省略〔omitempty 镜像〕；grouping 不落）。
+export interface NoteStructureSave {
+  notes: { name: string; rows: unknown[]; content?: string[]; identity?: StructureIdentityPartForm[] }[]
+}
+
+// 档案 structure → 表单（装载共用）：说明项行装载走 condxNormalizeRows（{键}/
+// {作品} 旧词归一，与保存载荷构造同一归一函数）；空说明名单=新建态缺省一张空卡
+//（✚22 图口径「说明文件（1）」）。
+export function noteStructureFormOf(structure: NoteStructureInput | null | undefined): NoteStructureForm {
+  const notes: StructureNoteForm[] = (structure && Array.isArray(structure.notes) ? structure.notes : [])
+    .filter((n): n is NonNullable<NonNullable<NoteStructureInput['notes']>[number]> => !!n)
+    .map((n) => ({
+      name: typeof n.name === 'string' && n.name ? n.name : '说明文件',
+      rows: Array.isArray(n.rows) ? (condxNormalizeRows(cloneJSON(n.rows)) as CondxRowForm[]) : [],
+      content: Array.isArray(n.content) ? n.content.filter((d): d is string => typeof d === 'string') : [],
+      identity: structureIdentityPartsOf(n.identity)
+    }))
+  return { notes: notes.length ? notes : [{ name: '说明文件', rows: [], content: [], identity: [] }] }
+}
+
+// 表单 → 阶段1 落档形态（noteStructureToSave；键序逐键对齐内核 json 标签）：
+// 只落 notes（说明规则没有其它形态字段——表单类型承载）；说明项与 work 面同一
+// 收纳口径（无行无去向的空卡不落；标识为空=键省略）。
+export function noteStructureToSave(form: NoteStructureForm): NoteStructureSave {
+  const notes: NoteStructureSave['notes'] = []
+  for (const note of form.notes || []) {
+    if (!note || (!note.rows.length && !note.content.length)) continue
+    const entry: NoteStructureSave['notes'][number] = {
+      name: note.name || '说明文件',
+      rows: condxNormalizeRows(cloneJSON(note.rows)) as unknown[]
+    }
+    if (note.content.length) entry.content = [...note.content]
+    const identity = structureIdentityPartsOf(note.identity)
+    if (identity.length) entry.identity = identity
+    notes.push(entry)
+  }
+  return { notes }
+}
+
+// 说明结构保存闸门（纯函数；决策25 前端第一道闸，与内核 validateNoteStructure
+// 同序同口径镜像）：至少一份说明文件；说明项=名称、匹配模式完整（含模板尾内
+// 联扩展名守卫——与轨/成员行同款防静默死行）、内容去向合法；标识可空（决策
+// 18——为空不挂、恒可选，不在保存面拦截），非空时逐项形态合法（二选一/非空/
+// 字面不含花括号——决策21②）、占位词须在本项模板里声明过（{所在目录} 保留名
+// 免声明——决策19）。相邻占位项不拦（决策21③——提示归拼接行）。返回错误清单
+//（空=通过）。
+export function noteStructureFormErrors(form: NoteStructureForm): string[] {
   const errs: string[] = []
-  if (!mf) return errs
-  const total = condxFlatRows(rows).length
-  const bindings = mf.contentBindings || []
-  if (!bindings.length) {
-    errs.push('元数据文件产出缺少内容绑定（打开「元数据文件」弹窗勾选条件行并选内容去向）')
-  }
-  const dims = new Set(CONTENT_BINDING_DIMENSIONS.map((d) => d.value))
-  const seenRowDims = new Set<string>()
-  for (let i = 0; i < bindings.length; i++) {
-    const b = bindings[i]
-    if (!b) continue
-    if (b.row < 1 || b.row > total) {
-      errs.push(`内容绑定第 ${i + 1} 项行号 ${b.row} 越界（共 ${total} 行）`)
-      continue
-    }
-    const key = `${b.row}/${b.dimension}`
-    if (seenRowDims.has(key)) {
-      errs.push(`内容绑定第 ${i + 1} 项与在先项重复指派第 ${b.row} 行的同一维度（同一行同一维度唯一）`)
-      continue
-    }
-    seenRowDims.add(key)
-    if (!b.dimension || !dims.has(b.dimension)) {
-      errs.push(`内容绑定第 ${i + 1} 项维度非法: "${b.dimension}"（内容去向只出 描述/标签/标题/作者 枚举）`)
-    }
-  }
-  // 分组绑定校验（与内核 validateGroupingBinding 同口径；编辑面词汇=分组）
-  const grouping = mf.grouping
-  if (!grouping || !grouping.mode) {
-    if (!hasAggregate) {
-      errs.push('元数据文件产出缺少分组绑定（无聚合产出时须绑定分组：分组声明或目录分组）')
-    }
+  const notes = (form.notes || []).filter((n) => n && (n.rows.length || n.content.length))
+  if (!notes.length) {
+    errs.push('说明规则缺少说明文件（structure.notes）：至少有一份说明文件——先给说明文件卡写匹配模式与内容去向')
     return errs
   }
-  if (grouping.mode === 'directory') {
-    if ((grouping.identity || []).length) {
-      errs.push('分组为目录分组，不得携带键部分（目录分组以文件所在目录为分组键）')
+  for (const note of notes) {
+    const label = note.name || '说明文件'
+    if (!note.rows.length) {
+      errs.push(`说明项「${label}」缺少匹配模式`)
+    } else {
+      const rowErr = condxRowsError(note.rows)
+      if (rowErr) errs.push(`说明项「${label}」${rowErr}`)
+      const noteExtErr = condxFileRowInlineExtError(note.rows)
+      if (noteExtErr) errs.push(`说明项「${label}」${noteExtErr}`)
     }
-    const dirErr = directoryGroupingError(rows, grouping, '元数据文件')
-    if (dirErr) errs.push(dirErr)
-    return errs
-  }
-  if (grouping.mode !== 'identity') {
-    errs.push(`分组绑定非法: "${grouping.mode}"（identity=标识分组 / directory=目录分组）`)
-    return errs
-  }
-  const parts = grouping.identity || []
-  if (!parts.length) {
-    errs.push('分组为标识分组但缺少键部分（行·捕获名）')
-    return errs
-  }
-  const candidates = new Set(aggIdentityCandidates(rows).map((c) => `${c.row}/${c.group}`))
-  const anyRowCaptures = new Set(aggIdentityCandidates(rows).map((c) => c.group))
-  const rowByNo = new Map(condxFlatRows(rows).map((f) => [f.row, f.condx] as const))
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]
-    if (!part) continue
-    if (part.row < 1 || part.row > total) {
-      errs.push(`分组键第 ${i + 1} 部分行号 ${part.row} 越界（共 ${total} 行）`)
-      continue
-    }
-    if (!part.capture) {
-      errs.push(`分组键第 ${i + 1} 部分缺少捕获名`)
-      continue
-    }
-    if (part.capture === AGG_GROUP_KEY_CAPTURE) {
-      const target = rowByNo.get(part.row)
-      if (!target || target.target !== 'seq') {
-        errs.push(`分组键第 ${i + 1} 部分：序列群键只能选自序列目标行`)
+    if (!note.content.length) errs.push(`说明项「${label}」缺少内容去向`)
+    if ((note.identity || []).length) {
+      structureIdentityPartFormErrors(`说明项「${label}」的标识`, note.identity, errs)
+      const declared = structureTrackCaptureSet(note.rows)
+      for (const p of note.identity || []) {
+        if (p && p.capture && p.capture !== STRUCTURE_IDENTITY_DIRECTORY_CAPTURE && !declared.has(p.capture)) {
+          errs.push(`说明项「${label}」的标识占位词 {${structureIdentityWordOf(p.capture)}} 未在匹配模式的声明面内（占位词须在本轨模板里声明过；{所在目录} 可直接写）`)
+        }
       }
-      continue
-    }
-    if (!candidates.has(`${part.row}/${part.capture}`)) {
-      errs.push(
-        anyRowCaptures.has(part.capture)
-          ? `分组键第 ${i + 1} 部分引用的 {${aggIdentityWordOf(part.capture)}} 已不在第 ${part.row} 行声明（可改选条件行汇集候选中的同词位）`
-          : `分组键第 ${i + 1} 部分引用的 {${aggIdentityWordOf(part.capture)}} 未在任何条件行声明`
-      )
     }
   }
   return errs

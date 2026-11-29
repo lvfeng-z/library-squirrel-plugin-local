@@ -108,8 +108,9 @@ func TestRefScopeLibraryRootLadder(t *testing.T) {
 }
 
 // TestRefScopeLibraryRootValidation 库根 sentinel 的构造期校验：跨规则五则与
-// 供给方合格性全放行（无供给方规则在场也照常载入——无悬空可判）；聚合轨行
-// 禁附件不因来源=库根而放松。
+// 供给方合格性全放行（无供给方规则在场也照常载入——无悬空可判）。
+// 【已删除·聚合类别退役】原「聚合轨行禁附件不变」子测随旧聚合模型退役删除：
+// 聚合轨行已无落档形态，库根附件的目录行是元数据类别的合法存活形态。
 func TestRefScopeLibraryRootValidation(t *testing.T) {
 	t.Run("库根放行·无供给方在场", func(t *testing.T) {
 		consumer := scopeRuleJSON("consumer", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach(RefScopeLibraryRoot, 1)})}, nil)
@@ -121,22 +122,11 @@ func TestRefScopeLibraryRootValidation(t *testing.T) {
 			t.Fatalf("库根来源条目应照常载入")
 		}
 	})
-	t.Run("聚合轨行禁附件不变", func(t *testing.T) {
-		agg := aggTailExtEntry("agg-scope-root", CondxTargetDir, "{标题}",
-			[]CondxAttach{refScopeAttach(RefScopeLibraryRoot, 1)}, "title")
-		profile, errs := ParseProfile(scopeProfileJSON(t, *agg))
-		if scopeLoadedIDs(profile)["agg-scope-root"] {
-			t.Fatalf("聚合轨行携带库根附件仍应跳过")
-		}
-		if len(errs) != 1 || !strings.Contains(scopeErrText(errs), "作用域附件") {
-			t.Fatalf("聚合轨行附件应恰一条告警: %v", errs)
-		}
-	})
 }
 
 // TestRefScopeLibraryRootRoundTrip 库根附件的序列化往返：sentinel 值与层距
 // 无损落档（JSON → 载入 → 回写 → 再载入），再载入后的条目求值面照常
-//（隔 2 只中自根数起第 2 级）。
+// （隔 2 只中自根数起第 2 级）。
 func TestRefScopeLibraryRootRoundTrip(t *testing.T) {
 	consumer := scopeRuleJSON("consumer", []CondxRow{scopeDirRow("Set{集名}", []CondxAttach{refScopeAttach(RefScopeLibraryRoot, 2)})},
 		[]ExtractionAction{{Dimension: DimCollection, From: FromCapture, CaptureName: "setname", Row: 1}})
@@ -170,7 +160,7 @@ func TestRefScopeLibraryRootRoundTrip(t *testing.T) {
 }
 
 // TestRefScopeAssertPhrase 库根/规则两形态的摘要句式：库根「位于库根之下
-//（紧邻/任意深度/隔N级）」、规则「位于规则 X 之下（…）」（ID 直读形态）。
+// （紧邻/任意深度/隔N级）」、规则「位于规则 X 之下（…）」（ID 直读形态）。
 func TestRefScopeAssertPhrase(t *testing.T) {
 	cases := []struct {
 		attach DirAssert

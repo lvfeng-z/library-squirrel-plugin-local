@@ -199,7 +199,7 @@ func TestCondExprPipelineEvaluation(t *testing.T) {
 		{FileName: "single.mp3", RelPath: "album/single.mp3"},
 	}
 	rules := []RuleEntry{dirRule, captureRule, loneRule, siblingRule, groupRule}
-	decisions := RunPipeline(files, rules, nil)
+	decisions, _ := RunPipeline(files, rules, nil)
 	byRel := make(map[string]FileDecision, len(decisions))
 	for _, d := range decisions {
 		byRel[d.RelPath] = d
@@ -462,7 +462,7 @@ func TestProfileFutureVersionBestEffort(t *testing.T) {
 		t.Fatalf("可解析规则应照常载入: %+v", profile.Rules)
 	}
 	// 载入的规则照常参与求值
-	decisions := RunPipeline([]ScanFile{{FileName: "x.jpg", RelPath: "x.jpg"}}, profile.Rules, nil)
+	decisions, _ := RunPipeline([]ScanFile{{FileName: "x.jpg", RelPath: "x.jpg"}}, profile.Rules, nil)
 	if len(decisions) != 1 || len(decisions[0].Declarations) != 1 || decisions[0].Declarations[0].Value != "未来值" {
 		t.Fatalf("未来版本档案的可解析规则应照常参与求值: %+v", decisions)
 	}
@@ -472,7 +472,7 @@ func TestProfileFutureVersionBestEffort(t *testing.T) {
 // （目录源作者缺席 → 兜底常量作者并绑定角色）：完整 JSON 经 ParseProfile 构造期
 // 校验通过并入档形态参与求值（手写进阶入口的端到端锚定）。
 func TestIsolatedFileConditionStrategyJSON(t *testing.T) {
-	profileJSON := `{"schemaVersion":4,"rules":[` +
+	profileJSON := `{"schemaVersion":6,"rules":[` +
 		`{"id":"iso-dir","description":"目录层作者","source":"manual","enabled":true,` +
 		`"pattern":{"kind":"location","minDepth":0,"maxDepth":0,"ancestor":{"kind":"regex","target":"filename","expr":"^作者-.*$","captures":[]}},` +
 		`"extractions":[{"dimension":"author","from":"ancestorDir"}],"synthesis":{}},` +
@@ -488,7 +488,7 @@ func TestIsolatedFileConditionStrategyJSON(t *testing.T) {
 		{FileName: "a.jpg", DirNames: []string{"作者-甲"}, RelPath: "作者-甲/a.jpg"},
 		{FileName: "b.png", RelPath: "b.png"},
 	}
-	decisions := RunPipeline(files, profile.Rules, nil)
+	decisions, _ := RunPipeline(files, profile.Rules, nil)
 	authorOf := func(rel string) (string, string) {
 		for _, decl := range decisions {
 			if decl.RelPath != rel {
@@ -517,8 +517,7 @@ func TestIsolatedFileConditionStrategyJSON(t *testing.T) {
 func TestCondExprProfileRoundTrip(t *testing.T) {
 	num := func(v float64) *float64 { return &v }
 	profile := RuleProfile{
-		SchemaVersion:           CurrentSchemaVersion,
-		ConnectorLiteralNoticed: true,
+		SchemaVersion: CurrentSchemaVersion,
 		Rules: []RuleEntry{{
 			ID: "expr-rt", Description: "表达式往返", Source: RuleSourceManual, Enabled: true,
 			Pattern: mustRegex(t, string(TargetFileName), `^(?P<author>[^_]+)_(?P<seq>\d+)\.jpg$`, []string{"author", "seq"}),

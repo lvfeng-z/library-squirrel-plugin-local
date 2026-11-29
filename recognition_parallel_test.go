@@ -5,6 +5,7 @@
 //   - TestCrossModeIncremental 跨模式增量轮锚：串行轮1→并行轮2、并行轮1→串行
 //     轮2，轮间施混合变更集（部分目录 mtime 变更+新目录）——增量轮快照与变更
 //     后全量轮全等、群卡只增不减（「升级前产快照、升级后跑增量轮」的等价性）。
+//
 // 两锚在 -race 下复跑即竞态锚（共享态只读声明的运行期验证，方案风险1）。并行度
 // 经 evalWorkerCount（求值相并行度单一取值点）覆写注入——同一实现的两模式互证。
 // 夹具复用阶段1 助手（assertSnapshotsCongruent / assertTieFixtureShape /
@@ -17,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -40,10 +42,10 @@ func withEvalWorkers(t *testing.T, n int) {
 // 覆盖（规则群成员覆盖 author / 结构群成员覆盖 title / 网格文件多维度+标签）。
 func parallelAssigns() map[string]SessionAssignment {
 	return map[string]SessionAssignment{
-		"不存在的目录/旧文件.jpg":             {Author: "旧作者", UpdatedAtMs: 1},
-		"平局/同键_01.jpg":                 {Author: "手工作者甲", UpdatedAtMs: 2},
+		"不存在的目录/旧文件.jpg":       {Author: "旧作者", UpdatedAtMs: 1},
+		"平局/同键_01.jpg":         {Author: "手工作者甲", UpdatedAtMs: 2},
 		"结构已识别/【作者A】标题 01.jpg": {Title: "手工标题乙", UpdatedAtMs: 3},
-		"网格03/网格_001.jpg":             {Author: "网格作者", Title: "网格标题", Tags: []string{"手工标签"}, UpdatedAtMs: 4},
+		"网格03/网格_001.jpg":      {Author: "网格作者", Title: "网格标题", Tags: []string{"手工标签"}, UpdatedAtMs: 4},
 	}
 }
 
@@ -53,7 +55,8 @@ func parallelAssigns() map[string]SessionAssignment {
 //     惯例规则对每成员提取 author/title → 全员 identified；
 //   - 作用域附件门段样板：「门段样板」文件（空格形态，另成一组结构群）命中
 //     作用域附件规则对（供给方=组合目录行、消费方=紧邻其下的 {标题} 目录行
-//——refScope 门段先行求值+层距谓词核对）；
+//
+// ——refScope 门段先行求值+层距谓词核对）；
 //   - 体量网格：12 目录 × 60 文件（下划线形态规则定群）——总文件数越过分块
 //     阈值（evalFileChunkSize=128）→ 并行区2 真正多块，目录数 ≥ 工作子数 →
 //     并行区1 真正多目录（两模式锚非空转的形态保证）。
@@ -327,6 +330,11 @@ func TestCrossModeIncremental(t *testing.T) {
 			assertTieFixtureShape(t, second)
 			assertGroupCardsTotallyOrdered(t, second)
 			assertGroupCardsTotallyOrdered(t, ref)
+			// 阶段6 机械修复：mtime 增量轮的清单序=本轮条目在前、并入条目殿后
+			//（mergeCarriedStructWorks 契约），与全量参照的枚举序不同——按内容
+			// 键归一并后比对（并入条目本体与全量逐条全等）。
+			sortStructListsForCongruence(second)
+			sortStructListsForCongruence(ref)
 			assertSnapshotsCongruent(t, second, ref)
 			if len(second.Groups) <= len(first.Groups) {
 				t.Fatalf("群卡漂移：混合轮后应只增不减（首轮 %d → 轮2 %d）", len(first.Groups), len(second.Groups))
@@ -335,19 +343,37 @@ func TestCrossModeIncremental(t *testing.T) {
 	}
 }
 
+// sortStructListsForCongruence 清单内容归一：作品清单按作品键排序、作品集清单
+// 按成员键排序（阶段6 机械修复——增量轮并入条目殿后的清单序与全量参照的枚举
+// 序不同，条目本体全等的比对需要序无关）。
+func sortStructListsForCongruence(snap *RecognitionSnapshot) {
+	sort.SliceStable(snap.Works, func(i, j int) bool { return snap.Works[i].Key < snap.Works[j].Key })
+	for i := range snap.Worksets {
+		sort.Strings(snap.Worksets[i].MemberWorkKeys)
+	}
+	sort.SliceStable(snap.Worksets, func(i, j int) bool {
+		a, b := &snap.Worksets[i], &snap.Worksets[j]
+		if a.RuleID != b.RuleID {
+			return a.RuleID < b.RuleID
+		}
+		return a.IdentityValue < b.IdentityValue
+	})
+}
+
 // evalBeat 一次求值进度拍的钩子实参快照。
 type evalBeat struct{ done, total int }
 
 // TestMergedRecognitionEvalProgressBeats 求值相进度节流锚：5 万级内存合成批
-//（500 目录 × 100 无线索文件，磁盘零依赖——规则与结构对齐双不命中，求值走
+// （500 目录 × 100 无线索文件，磁盘零依赖——规则与结构对齐双不命中，求值走
 // 真实分块循环而结论形态最简）直调求值入口，对可选进度钩子断言两模式
-//（1 工作子/多工作子，经 evalWorkerCount 覆写——两模式同一实现的节流行为
+// （1 工作子/多工作子，经 evalWorkerCount 覆写——两模式同一实现的节流行为
 // 互证）：
 //   - 拍数 ≈ 总数/步长：串行模式块按序完成、无丢弃拍，拍数精确等于步长数；
 //     并行模式乱序完成块时后到的较小累计拍被丢弃，拍数不多于串行、容许少量
 //     丢弃（≥ 八成）；
 //   - 每拍 total 恒为批文件数、done 单调不减且不超过总数；
 //   - 末拍 done=总文件数（批恰为步长整数倍，末步长的跨越值即累计终值）。
+//
 // -race 下复跑即并发锚：拍调用的串行化与块完成计数的原子性由竞态检测器验证。
 func TestMergedRecognitionEvalProgressBeats(t *testing.T) {
 	const (

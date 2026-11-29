@@ -47,7 +47,9 @@ func TestMainStoreRole(t *testing.T) {
 		{sdkdto.ResourceTypeVideo, sdkdto.StoreRoleVideoMain},
 		{sdkdto.ResourceTypeAudio, sdkdto.StoreRoleAudioMain},
 		{sdkdto.ResourceTypeDocument, sdkdto.StoreRoleDocument},
-		{sdkdto.ResourceTypeUnknown, sdkdto.StoreRoleImage},
+		// unknown 已随决策7/8 退役为范围外标记：不再兜底成 image 角色，返回空串
+		//（范围外文件不生成任务，mainStoreRole 只对范围表内类型给出主角色）
+		{sdkdto.ResourceTypeUnknown, ""},
 	}
 	for _, c := range cases {
 		got := mainStoreRole(c.rt)

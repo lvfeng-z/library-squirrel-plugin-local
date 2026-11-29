@@ -1,7 +1,6 @@
-// 资源选择域：从识别全景快照推导可选作品与集结构（最小选择粒度=作品；聚合
-// 归属非空的成员按聚合作品键并成一件多成员作品，元数据源文件按内容扇出键集
-// 并入各目标作品〔扇出不并作品〕，其余每文件一件单文件作品；集=序列群、
-// 默认聚合单元），
+// 资源选择域：从识别全景快照推导可选作品与集结构（最小选择粒度=作品；作品
+// 清单为唯一来源——每件作品按主文件+各轨成员+说明文件并成一件，说明成员只供
+// 内容不进创建链；集=作品集清单的集（规则+标识值）与序列群集兜底），
 // 承载选择集的持久化校验、创建编排动作（异步化：创建前目录级 mtime 对账〔逐
 // 文件存在性核对已并入 verify 哈希循环，见 hashWorkFilesAllOrNothing〕→ 一次
 // CreateTask 走 Create 过滤产出分支 → 选择集清理，均移独立 goroutine；进度与
@@ -37,56 +36,37 @@ const (
 	workStateIgnored    = "ignored"    // 全部文件已忽略
 )
 
-// workSetKey 集（序列群）键：目录键 + NUL + 分组键（目录键为 '/' 路径不含 NUL，
-// 连接无歧义）。
+// workSetKey 序列群集（兜底形态）键：目录键 + NUL + 分组键（目录键为 '/' 路径
+// 不含 NUL，连接无歧义）。
 func workSetKey(dirRelKey, groupKey string) string {
 	return dirRelKey + "\x00" + groupKey
 }
 
-// workSetKeyOfAttribution 产出四集归属的集键：组键与集名共同标识一个集（集名
-// 非空即归属在场；同名同组键=同一集，与宿主按名 upsert 的集身份一致）。NUL
-// 前缀与 workSetKey 的「目录键+NUL+群组键」形态不相交（目录键为 '/' 路径不含
-// NUL），两类集键不会误并为同一集。
-func workSetKeyOfAttribution(setGroupKey, setName string) string {
-	return "\x00set\x00" + setGroupKey + "\x00" + setName
+// structWorksetKey 作品集清单条目的集键：规则 ID + 标识值共同标识一个集（同规
+// 则同标识值=同一集；集名可来自兜底不参与集身份）。NUL 前缀与 workSetKey 的
+// 「目录键+NUL+群组键」形态不相交（目录键为 '/' 路径不含 NUL），两类集键不会
+// 误并为同一集。
+func structWorksetKey(ws *SnapStructWorkset) string {
+	return "\x00set\x00" + ws.RuleID + "\x00" + ws.IdentityValue
 }
 
-// workSetKeyOfFile 文件行的集键：产出四集归属优先（按「组键+集名」识别一个集，
-// 集可跨目录）；无集归属时既有序列群键（目录+文件行群组键）；两者皆无=不属
-// 任何集。同一文件至多属一个集——归属为声明式事实，优先于临时群组键。
-func workSetKeyOfFile(f *SnapFile) string {
-	if f == nil {
-		return ""
-	}
-	if f.SetName != "" {
-		return workSetKeyOfAttribution(f.SetGroupKey, f.SetName)
-	}
-	if f.GroupKey != "" {
-		return workSetKey(f.DirRelKey, f.GroupKey)
-	}
-	return ""
-}
-
-// SelectableWork 可选作品：选择的最小粒度。单文件作品恒一文件；组作品=同
-// 作品键的成员并成一件（聚合作品=聚合归属〔轨道集形态〕，扇出归属作品=目标
-// 文件+元数据源成员〔映射单用〕——Files 多成员、首位=主导/目标文件，作品级
-// 结论〔集归属/呈现态/创建链元数据〕按首位文件结论取值）。Files 保留轨道集
-// 形态承载两类组作品。
+// SelectableWork 可选作品：选择的最小粒度。作品清单条目的选择域投影——单文件
+// 作品（范围表作品与仅主文件成件的规则作品）Files 恒一条；多文件作品（各轨成
+// 员+说明文件）Files 多成员、首位=主文件，作品级结论〔集归属/呈现态〕按主文件
+// 结论取值。说明成员随作品联动计入 CompanionCount（内容只供、不进创建链哈希
+// 面）。
 type SelectableWork struct {
-	// WorkID 作品键（workKeyPrefixFile + 文件相对路径；组作品=主导文件相对
-	// 路径——聚合归属键与扇出目标键同形）。
+	// WorkID 作品键（workKeyPrefixFile + 主文件相对路径——作品清单条目键同形）。
 	WorkID string `json:"workId"`
-	// DirRelKey 所属目录键（'/' 路径，库根直下为空串；组作品=主导文件目录键）。
+	// DirRelKey 所属目录键（'/' 路径，库根直下为空串；多文件作品=主文件目录键）。
 	DirRelKey string `json:"dirRelKey"`
-	// Files 作品全部成员的相对路径（单文件作品恒一条；组作品=成员清单，首位
-	//=主导文件，余按快照序；伴随说明成员随作品联动，亦在清单内）。
+	// Files 作品全部成员的相对路径（首位恒=主文件，轨成员按轨序接续，说明成员
+	// 殿后；说明成员随作品联动，亦在清单内）。
 	Files []string `json:"files"`
-	// CompanionCount 伴随说明成员数（组作品专属——聚合作品与扇出归属作品
-	// 同构；清单内含说明成员的选择域计数附注数据位——「含说明 N」「另有说明
-	// 文件 N」类文案由前端按本位与 Files 数派生，说明成员不进创建链）。
-	// 单文件作品与无说明成员的组作品零值省略。
+	// CompanionCount 说明成员数（说明文件不进创建链哈希面——「含说明 N」「另有
+	// 说明文件 N」类文案由前端按本位与 Files 数派生）。无说明成员的作品零值省略。
 	CompanionCount int `json:"companionCount,omitempty"`
-	// SetKey 所属集键（序列群成员与产出四集归属成员非空；落单文件不属任何集）。
+	// SetKey 所属集键（作品集清单的集与序列群集非空；不成集的作品空）。
 	SetKey string `json:"setKey,omitempty"`
 	// Selectable 可选=文件已识别且无待裁决（未识别与待裁决均不可选——
 	// 任务数据=识别结论的闭环保持完整）。
@@ -95,14 +75,18 @@ type SelectableWork struct {
 	State string `json:"state"`
 }
 
-// WorkSetView 集的呈现视图：序列群集（目录+文件行群组键）与产出四集归属集
-// （组键+集名）同构——成员作品键按集内序排列。
+// WorkSetView 集的呈现视图：作品集清单的集（规则+标识值，集名带「来自兜底」
+// 标记）与序列群集兜底（目录+文件行群组键）同构——成员作品键按集内序排列。
 type WorkSetView struct {
-	// SetKey 集键；DirRelKey 所在目录键（产出四跨目录集取首成员目录键）；
-	// Key 呈现键（序列群集=分组键/公共前缀，产出四集=集名）。
+	// SetKey 集键；DirRelKey 所在目录键（跨目录集取首成员目录键）；
+	// Key 呈现键（作品集清单的集=集名，序列群集=分组键/公共前缀）。
 	SetKey    string `json:"setKey"`
 	DirRelKey string `json:"dirRelKey"`
 	Key       string `json:"key"`
+	// NameFromFallback 标记集名来自兜底（组内占位词取不到或不一致，集名=该组
+	// 的作品集标识取值——解析视图据此注明「集名取自作品集标识」）。序列群集
+	// 不带本标记。
+	NameFromFallback bool `json:"nameFromFallback,omitempty"`
 	// Members 成员作品键（集内序）。
 	Members []string `json:"members"`
 }
@@ -183,27 +167,22 @@ func workVitality(fileByPath map[string]*SnapFile, ignored map[string]bool, file
 	}
 }
 
-// DeriveWorkDomain 从识别全景快照推导选择域：每个文件各自成一件单文件作品，
-// 聚合归属非空的成员按聚合作品键并成一件聚合作品（不再逐文件成件）；文件行另
-// 按集归属归集成集——产出四（作品集聚合）集归属在场时按「组键+集名」识别一个
-// 集（集可跨目录），缺席时 GroupKey 非空的文件（规则定群与结构群成员）按
-// 「目录+分组键」归集为既有序列群集——集=默认聚合单元，集内允许作品级显式
-// 拆选，集视图以作品为成员（聚合作品整体入集、整件为一成员）。元数据源文件
-// （扇出面说明成员：仅绑定行命中、组内有落点、不导入不独立成件）不各自成件，
-// 按内容扇出键集并入各目标作品（一份说明文件扇出到多作品时每件各计一次说明数）。
+// DeriveWorkDomain 从识别全景快照推导选择域：作品清单（快照 Works 分节）为
+// 唯一来源——每件作品按主文件+各轨成员+说明文件并成一件（说明成员计
+// CompanionCount，不进创建链的哈希面）；范围外文件不在作品清单内，天然不出
+// 现在选择域（不可选）。集归属改读作品集清单（快照 Worksets 分节）：成员作品
+// 按「规则+标识值」识别一个集（集可跨目录，集名与「来自兜底」标记随集视图携
+// 带）；不在任何作品集的作品，主文件带群组键的按「目录+分组键」归集为既有序
+// 列群集兜底——集归属以作品集规则为准、序列群集退居其次（方案·场景8）。
 //
-// 集内序：既有序列群集取快照 GroupSeq；产出四集按群卡身份序（buildGroupSeqIndex
-// 口径：群卡反查为主、文件行群组序兜底），无群卡身份的成员按快照序稳定殿后
-// 排列——行捕获复合/所在目录集的成员通常无群卡身份，序由宿主创建序兜底。
-//
-// 聚合作品的键=主导文件 f:{相对路径}（聚合段落定的作品键原样沿用，键前缀维持
-// 单一）；Files 首位恒为主导文件（快照序先见伴随成员时入组后对位挪前），目录键、
-// 集归属与可选性/呈现态都按主导文件结论取值——作品级结论=主导文件结论，伴随轨
-// 不单独产结论（未识别的伴随轨〔如字幕〕不拉低作品，否则纯轨道伴随恒 plain、
-// 聚合作品结构性不可选）。
+// 集内序：作品集清单的集取群卡身份序（buildGroupSeqIndex 口径：群卡反查为主、
+// 文件行群组序兜底），无群卡身份的成员按清单成员序稳定殿后；序列群集按快照
+// GroupSeq。集视图以作品为成员（多文件作品整体入集、整件为一成员）。
 //
 // ignored 为会话已忽略项（相对路径集合，呈现态用；忽略不剥夺可选性——已识别
-// 的忽略项仍可被显式选为任务）。
+// 的忽略项仍可被显式选为任务）。可选性/呈现态只看主文件（worst-of-files 的
+// 单文件口径：说明成员与伴随轨不拉低作品，否则纯轨道伴随恒 plain、多文件
+// 作品结构性不可选）。
 func DeriveWorkDomain(snap *RecognitionSnapshot, ignored map[string]bool) *WorkDomain {
 	domain := &WorkDomain{byWork: make(map[string]*SelectableWork), Works: []*SelectableWork{}, Sets: []*WorkSetView{}}
 	if snap == nil {
@@ -213,138 +192,106 @@ func DeriveWorkDomain(snap *RecognitionSnapshot, ignored map[string]bool) *WorkD
 	for i := range snap.Files {
 		fileByPath[snap.Files[i].RelPath] = &snap.Files[i]
 	}
-	// 单过扫描：有归属成员（聚合轨/说明成员）并入其归属作品（作品位=首成员
-	// 快照序），无归属文件按自身路径键寻址——归属对位主导后到并入同键组作品
-	//（对位挪前）、普通单文件建独立作品，两类作品在 Works 中保持快照序
-	//（确定序），单文件作品路径零变化；元数据源文件（扇出面）不在本扫描
-	// 成件，留待第二遍按扇出键集并入。
-	setMembers := make(map[string][]*SelectableWork)
-	// 集视图元数据：集键 → 所在目录键 / 呈现键，及「产出四集归属」标记（集内序
-	// 走群卡身份序）。旧形态集首次成员出现时按「目录+群组键」落，产出四集按
-	// 「首成员目录+集名」落。
-	setDirs := make(map[string]string)
-	setDisplay := make(map[string]string)
-	setAttribution := make(map[string]bool)
-	addSetMember := func(work *SelectableWork, f *SnapFile) {
-		setKey := workSetKeyOfFile(f)
-		if setKey == "" {
-			return
+	// 作品清单 → 选择域作品：主文件居 Files 首位（作品级结论=主文件结论——
+	// 目录键、可选性都按其取值），轨成员按轨序接续，说明成员殿后并计数
+	//（双身份成员〔既落轨又供说明〕只按轨入列一次）。
+	for i := range snap.Works {
+		w := &snap.Works[i]
+		main := fileByPath[w.MainFile]
+		if main == nil {
+			continue // 快照缺主文件记录（游标异常形态）：跳过不呈现
 		}
-		work.SetKey = setKey
-		setMembers[setKey] = append(setMembers[setKey], work)
-		if _, seen := setDirs[setKey]; seen {
-			return
-		}
-		setDirs[setKey] = f.DirRelKey
-		if f.SetName != "" {
-			setDisplay[setKey] = f.SetName
-			setAttribution[setKey] = true
-			return
-		}
-		setDisplay[setKey] = f.GroupKey
-	}
-	aggByWork := make(map[string]*SelectableWork)
-	for i := range snap.Files {
-		f := &snap.Files[i]
-		if f.AggWorkKey != "" {
-			work := aggByWork[f.AggWorkKey]
-			if work == nil {
-				work = &SelectableWork{
-					WorkID:    f.AggWorkKey,
-					DirRelKey: f.DirRelKey,
-					Files:     []string{f.RelPath},
+		files := []string{w.MainFile}
+		seen := map[string]bool{w.MainFile: true}
+		companion := 0
+		for _, t := range w.Tracks {
+			for _, rel := range t.Files {
+				if seen[rel] {
+					continue
 				}
-				if f.AggCompanion {
-					work.CompanionCount++
-				}
-				aggByWork[f.AggWorkKey] = work
-				domain.Works = append(domain.Works, work)
-				domain.byWork[work.WorkID] = work
-				continue
+				seen[rel] = true
+				files = append(files, rel)
 			}
-			work.Files = append(work.Files, f.RelPath)
-			if f.AggCompanion {
-				work.CompanionCount++
-			}
-			if f.AggWorkKey == workKeyPrefixFile+f.RelPath {
-				// 主导文件=作品键对位成员：先见伴随成员时，主导文件挪至 Files
-				// 首位并以其目录键为作品目录键（后续集归属/呈现态按 Files 首位
-				// 取值）。
-				work.DirRelKey = f.DirRelKey
-				for j := len(work.Files) - 1; j > 0; j-- {
-					work.Files[j] = work.Files[j-1]
-				}
-				work.Files[0] = f.RelPath
-			}
-			continue
 		}
-		if f.AggCompanion && len(f.FanoutWorkKeys) > 0 {
-			// 元数据源文件（扇出面、无聚合归属）：不独立成件——按扇出键集
-			// 并入各目标作品（见下方第二遍）。
-			continue
-		}
-		key := workKeyPrefixFile + f.RelPath
-		if work := aggByWork[key]; work != nil {
-			// 归属键对位主导后到（说明成员先建组）：先入清单再对位挪至 Files 首
-			// 位并以其目录键为作品目录键——与聚合主导后到同款对位逻辑。
-			work.Files = append(work.Files, f.RelPath)
-			work.DirRelKey = f.DirRelKey
-			for j := len(work.Files) - 1; j > 0; j-- {
-				work.Files[j] = work.Files[j-1]
+		for _, n := range w.Notes {
+			for _, rel := range n.Files {
+				if seen[rel] {
+					continue
+				}
+				seen[rel] = true
+				companion++
+				files = append(files, rel)
 			}
-			work.Files[0] = f.RelPath
-			continue
 		}
 		work := &SelectableWork{
-			WorkID:    key,
-			DirRelKey: f.DirRelKey,
-			Files:     []string{f.RelPath},
+			WorkID:         w.Key,
+			DirRelKey:      main.DirRelKey,
+			Files:          files,
+			CompanionCount: companion,
 		}
-		// 登记组作品索引：后到的归属成员按同键（归并目标=主导路径键）
-		// 追加进本作品（归属主导先到形态）。
-		aggByWork[key] = work
 		domain.Works = append(domain.Works, work)
 		domain.byWork[work.WorkID] = work
-		addSetMember(work, f)
 	}
-	// 第二遍：说明成员按成员关系落点（companionWorkKeysOf）并入各说明作品
-	// ——带轨道角色的成员（双身份）在内容键集的其余作品里是说明（文件自己
-	// 的归属作品键一律跳过：键集含自身作品键，不跳过会在归属作品成员表里
-	// 重复出现）；扇出面元数据源在键集内每件作品里是说明。文件行追加在末位
-	//（主导恒居 Files 首位）、说明计数随作品累计（作品级「含说明 N」/创建
-	// 「另有说明文件 N」的数据面）；一份说明文件扇出到多作品时每件各计一次
-	//（各带一份内容）。扇出键无对位作品（键源文件已被移出本快照的异常形态）
-	// 静默跳过。
-	for i := range snap.Files {
-		f := &snap.Files[i]
-		for _, key := range companionWorkKeysOf(f) {
-			if key == f.AggWorkKey {
-				continue
-			}
-			work := aggByWork[key]
+	// 作品集清单 → 集：成员作品按集键归集（集键=规则 ID+标识值；集名与「来自
+	// 兜底」标记取首成员出现时的集条目值——同一集条目内恒同值）。
+	setMembers := make(map[string][]*SelectableWork)
+	setDirs := make(map[string]string)
+	setDisplay := make(map[string]string)
+	setFallback := make(map[string]bool)
+	setFromRule := make(map[string]bool)
+	for i := range snap.Worksets {
+		ws := &snap.Worksets[i]
+		setKey := structWorksetKey(ws)
+		first := true
+		for _, wk := range ws.MemberWorkKeys {
+			work := domain.byWork[wk]
 			if work == nil {
-				continue
+				continue // 成员作品缺位（游标异常形态）：跳过该成员
 			}
-			work.Files = append(work.Files, f.RelPath)
-			work.CompanionCount++
+			work.SetKey = setKey
+			setMembers[setKey] = append(setMembers[setKey], work)
+			if first {
+				setDirs[setKey] = work.DirRelKey
+				setDisplay[setKey] = ws.Name
+				setFallback[setKey] = ws.NameFromFallback
+				first = false
+			}
 		}
+		if first {
+			continue // 成员全部缺位（异常形态）：空集不呈现
+		}
+		setFromRule[setKey] = true
 	}
+	// 序列群集兜底：不在任何作品集的作品，主文件带群组键的按「目录+分组键」
+	// 归集（集归属以作品集规则为准，序列群集退居其次）。
 	for _, work := range domain.Works {
-		// 作品级结论=主导文件（Files 首位）——单文件作品 Files 恒一条，两口径
-		// 同值；集归属按主导文件集归属整体入集，可选性/呈现态只看主导文件。主导
-		// 先到的单文件/扇出归属作品已在主循环归集（SetKey 非空防重）。
-		work.Selectable, work.State = workVitality(fileByPath, ignored, work.Files[:1])
-		if work.SetKey == "" {
-			addSetMember(work, fileByPath[work.Files[0]])
+		if work.SetKey != "" {
+			continue
+		}
+		main := fileByPath[work.Files[0]]
+		if main == nil || main.GroupKey == "" {
+			continue
+		}
+		setKey := workSetKey(main.DirRelKey, main.GroupKey)
+		work.SetKey = setKey
+		setMembers[setKey] = append(setMembers[setKey], work)
+		if _, seen := setDirs[setKey]; !seen {
+			setDirs[setKey] = main.DirRelKey
+			setDisplay[setKey] = main.GroupKey
 		}
 	}
+	// 可选性/呈现态：只看主文件（Files 首位）。
+	for _, work := range domain.Works {
+		work.Selectable, work.State = workVitality(fileByPath, ignored, work.Files[:1])
+	}
+	// 集视图：集间按集键字典序；集内序按上文口径。
 	groupSeq := buildGroupSeqIndex(snap)
 	for _, setKey := range sortedKeys(setMembers) {
 		members := setMembers[setKey]
-		if setAttribution[setKey] {
-			// 产出四集：有群卡身份的成员按群卡序（群卡反查优先、文件行群组序
-			// 兜底）；无群卡身份的成员保持快照序（稳定排序比较器只对成序成员
-			// 生效，其余按原序殿后）。
+		if setFromRule[setKey] {
+			// 作品集清单的集：有群卡身份的成员按群卡序（群卡反查优先、文件行
+			// 群组序兜底）；无群卡身份的成员保持清单成员序（稳定排序比较器只
+			// 对成序成员生效，其余按原序殿后）。
 			sort.SliceStable(members, func(i, j int) bool {
 				gi, oki := groupSeq[members[i].Files[0]]
 				gj, okj := groupSeq[members[j].Files[0]]
@@ -363,7 +310,8 @@ func DeriveWorkDomain(snap *RecognitionSnapshot, ignored map[string]bool) *WorkD
 			ids = append(ids, member.WorkID)
 		}
 		domain.Sets = append(domain.Sets, &WorkSetView{
-			SetKey: setKey, DirRelKey: setDirs[setKey], Key: setDisplay[setKey], Members: ids,
+			SetKey: setKey, DirRelKey: setDirs[setKey], Key: setDisplay[setKey],
+			NameFromFallback: setFallback[setKey], Members: ids,
 		})
 	}
 	return domain
