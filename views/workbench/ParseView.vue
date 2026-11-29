@@ -250,7 +250,8 @@
                     <!-- 结构注记标签组（两清单唯一来源·图点 ✚9-✚12、✚15；与目录树
                          行渲染器同步）：✚15 集归属标签（集名来自兜底加琥珀注明）→
                          ✚10 未成件标签（可点规则名跳规则管理=帧3 落点）→ ✚9 范围外
-                         标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 -->
+                         标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 → CF 注明
+                        （说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3） -->
                     <template v-for="tag in rowStructTags(row)" :key="tag.key">
                       <span
                         v-if="tag.kind === 'unformed'"
@@ -259,7 +260,7 @@
                         @click.stop="tag.ruleId && openRuleEdit(tag.ruleId)"
                       >{{ tag.text }}</span>
                       <span
-                        v-else-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback'"
+                        v-else-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback' || tag.kind === 'note-unmatched' || tag.kind === 'note-offmain'"
                         class="li-ws-row-incomplete"
                         :title="tag.title"
                       >{{ tag.text }}</span>
@@ -345,7 +346,7 @@
                           @click.stop="tag.ruleId && openRuleEdit(tag.ruleId)"
                         >{{ tag.text }}</span>
                         <span
-                          v-else-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback'"
+                          v-else-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback' || tag.kind === 'note-unmatched' || tag.kind === 'note-offmain'"
                           class="li-ws-row-incomplete"
                           :title="tag.title"
                         >{{ tag.text }}</span>
@@ -1001,10 +1002,11 @@ interface SnapFile {
   structClues?: { ref: string; kind: string; label: string; value: string }[]
   // 结构匹配文件行注记（快照 v5 起，json 驼峰逐字对齐 recognition.go 同名字段）：
   // 属哪几件作品（workKeys）、轨名（trackRole）、未成件原因（unformedRuleId/
-  // unformedRole/unformedReason）、是否在导入范围（inImportScope）——识别结果
-  // 展示用派生信息的唯一落档位；作品清单与作品集清单为唯一来源，旧的文件行
-  // 归属字段（聚合作品键/轨道角色/说明成员标记/内容流向键集/集归属四字段）
-  // 已删除、不保留双写（本前端同步停读）。
+  // unformedRole/unformedReason）、是否在导入范围（inImportScope）、说明规则命中
+  // 登记（noteRuleIds/noteTargets——CF 决策26/27「没有配到任何文件」注明的数据
+  // 位；旧快照无此键=空）——识别结果展示用派生信息的唯一落档位；作品清单与作品
+  // 集清单为唯一来源，旧的文件行归属字段（聚合作品键/轨道角色/说明成员标记/内容
+  // 流向键集/集归属四字段）已删除、不保留双写（本前端同步停读）。
   structNote?: SnapStructFileNote
   // 内容采集状态（阶段4 投影位，呈现态数据）：伴随说明成员行的行详情可见原因
   //——rejected=采集过但未按文本产出声明（二进制嗅探拒读或内容全空白）、
@@ -1117,7 +1119,7 @@ interface SnapStructWorkset {
   memberWorkKeys: string[]
 }
 
-// 文件行注记（属哪几件作品、轨名、未成件原因、是否在导入范围）
+// 文件行注记（属哪几件作品、轨名、未成件原因、是否在导入范围、说明规则命中登记）
 interface SnapStructFileNote {
   workKeys?: string[]
   trackRole?: string
@@ -1125,6 +1127,12 @@ interface SnapStructFileNote {
   unformedRole?: string
   unformedReason?: string
   inImportScope?: boolean
+  // 说明规则命中登记（CF 决策26/27；旧快照无此键=空）：说明文件模式命中本文件
+  // 的规则 ID 集；本集非空且 noteTargets 为 0 = 说明文件没配到任何主文件
+  //（解析视图行注明「没有配到任何文件」的数据位）
+  noteRuleIds?: string[]
+  // 本文件作为说明文件配对成功的主文件数（旧快照零值）
+  noteTargets?: number
 }
 
 interface PanoramaSnapshot {
@@ -2946,10 +2954,11 @@ const incompleteTagsOf = (rel: string): string[] => {
 
 // 行级结构注记标签（平铺/目录树两处渲染器共用的单一实现，按图点序）：
 // ✚15 集归属标签（+兜底注明）→ ✚10 未成件标签（可点规则名=跳规则管理落点）→
-// ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签
+// ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 → CF 注明（说明文件
+// 没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3）
 interface RowStructTag {
   key: string
-  kind: 'set' | 'set-fallback' | 'unformed' | 'outofscope' | 'shared' | 'incomplete'
+  kind: 'set' | 'set-fallback' | 'unformed' | 'outofscope' | 'shared' | 'incomplete' | 'note-unmatched' | 'note-offmain'
   text: string
   title: string
   ruleId?: string
@@ -2988,6 +2997,22 @@ const rowStructTags = (f: SnapFile): RowStructTag[] => {
     if (n > 1) {
       // ✚12 共用文件：被几件作品共用
       out.push({ key: 'shared', kind: 'shared', text: `属 ${n} 件作品`, title: `属 ${n} 件作品` })
+    }
+    // CF 决策26/27：说明规则命中了本文件作说明文件，但配对成功的主文件为零
+    //——照常不导入、不报错，行上注明「没有配到任何文件」
+    if ((note.noteRuleIds || []).length > 0 && !note.noteTargets) {
+      out.push({ key: 'note-unmatched', kind: 'note-unmatched', text: '没有配到任何文件', title: '说明规则把本文件认作说明文件，但没有配到任何主文件——说明文件照常不导入、不报错' })
+    }
+  }
+  // CF 决策3：内容声明落在某件作品的非主文件成员上（主文件模式命中其他轨成员
+  // 的形态）——主文件上的同类声明作终选，本文件上的只作候补，行上注明
+  if ((f.final || []).some((d) => d.source === 'content')) {
+    for (const key of (f.structNote && f.structNote.workKeys) || []) {
+      const w = structWorkByKey.value.get(key)
+      if (w && w.mainFile !== f.relPath) {
+        out.push({ key: 'note-offmain', kind: 'note-offmain', text: '声明落在非主文件上', title: '本文件带着内容声明但不是这件作品的主文件——主文件上的同类声明作终选，本文件上的只作候补' })
+        break
+      }
     }
   }
   for (const text of incompleteTagsOf(f.relPath)) {

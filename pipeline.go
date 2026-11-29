@@ -145,13 +145,16 @@ func RunPipelineWithTypes(files []ScanFile, rules []RuleEntry, lib *LibraryIndex
 // runStructureStage 结构匹配段（汇流后的独立通道，替换旧聚合段/扇出归属段/
 // 作品集聚合段）：群归属与元数据结论在分组段/提取段已定，本段只消费既有结论
 // 不改写——以本轮求值清单执行结构匹配（matchStructures，声明3 的流水线入口
-// 调用位置；库级成套归属索引由流水线结论的分组归属反查），文件行注记按位落回
-// 与输入同序的各条结论，作品清单/作品集清单随返回值交付；随后执行结构规则的
-// 提取求值一步（决策22·技术要点十第 1/4 条——结构匹配之后、内容声明合成之前
-// 的独立一步），成员文件的提取声明按位追加进各条结论的原始声明（流水线只产
-// 原始声明、无合成相位，合成由上层消费面承担）。
+// 调用位置；含说明规则配对求值——CF 决策26/27，配对在成件之前；库级成套归属
+// 索引由流水线结论的分组归属反查），文件行注记按位落回与输入同序的各条结论，
+// 作品清单/作品集清单随返回值交付；随后执行配对声明落位（appendNoteContent-
+// Decisions——主文件上的内容声明追加进原始声明）与结构规则的提取求值一步
+//（决策22·技术要点十第 1/4 条——结构匹配之后的独立一步），成员文件的声明按
+// 位追加进各条结论的原始声明（流水线只产原始声明、无合成相位，合成由上层消
+// 费面承担；追加顺序=内容声明在前、提取声明在后——与识别轮同序）。
 func runStructureStage(decisions []FileDecision, files []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex) *structureMatchResult {
 	res := matchStructures(files, files, rules, lib, types, libraryGroupKeysOfDecisions(decisions))
+	appendNoteContentDecisions(decisions, res)
 	appendStructureExtractionDecisions(decisions, files, res, rules)
 	for i := range decisions {
 		if i >= len(res.Files) {
@@ -976,24 +979,26 @@ func pickHighTrust(final []MetadataDeclaration, pending []PendingItem, dim Metad
 
 // contentBindingPlan 单条说明规则说明项内容绑定的求值预案（多文件结构性匹配
 // 独立成层方案·阶段5：内容去向住说明项 structure.notes[].content；决策25 起
-// 说明项整体迁入说明规则——内容绑定的唯一来源=说明规则，作品规则不再有
-// notes）：各说明项的匹配模式行编译为独立求值的行包装模式（与结构匹配段的
-// 说明项同一编译口径，整条求值、行级命中按行寻址）。
+// 说明项整体迁入说明规则——内容绑定的唯一来源=说明规则；CF 决策26/27 起
+// 采集判定=说明文件模式命中〔structure.notes[].source〕，正文采齐后由结构匹配
+// 段的配对求值消费取值——本预案只承载采集命中面）：各说明项的说明文件模式行编
+// 译为独立求值的行包装模式（与结构匹配段的说明项同一编译口径，整条求值、行级
+// 命中按行寻址）。
 type contentBindingPlan struct {
 	// rule 为源规则（引用传入规则序列的条目）。
 	rule *RuleEntry
-	// notes 为各说明项的预案（rows 与各说明项对位；编译失败的说明项为 nil
+	// rows 为各说明项的说明文件模式（与说明项对位；编译失败的说明项为 nil
 	// ——宁缺勿错，与结构匹配段同款防御）。
 	rows []Pattern
-	// dims 为各说明项的内容去向（与 rows 对位）。
-	dims [][]MetadataDimension
 }
 
 // contentBindingPlans 过滤携带内容绑定（说明项的内容去向，structure.notes——
-// 决策25 起只有说明规则携带）的启用规则并编译其匹配模式行。行编译失败按宁缺
-// 勿错整条说明项跳过——与结构匹配段同款防御（载入校验已拦的形态在此双保险；
-// 括号子组/行级非行照常编译——决策10 放开行结构限制，行级命中照常按行）。无
-// 内容绑定时返回空（现状行为零变化）。
+// 决策25 起只有说明规则携带）的启用规则并编译其说明文件模式行（CF 决策26/27
+// ——采集判定=说明文件模式 source 命中：source 命中的文件是说明文件候选，读
+// 正文注入求值面供配对求值取值）。行编译失败按宁缺勿错整条说明项跳过——与结
+// 构匹配段同款防御（载入校验已拦的形态在此双保险；括号子组/行级非行照常编译
+// ——决策10 放开行结构限制，行级命中照常按行）。无内容绑定时返回空（零采集
+// 零效果）。
 func contentBindingPlans(rules []RuleEntry) []*contentBindingPlan {
 	var plans []*contentBindingPlan
 	for i := range rules {
@@ -1005,19 +1010,16 @@ func contentBindingPlans(rules []RuleEntry) []*contentBindingPlan {
 		hasBinding := false
 		for n := range rule.Structure.Notes {
 			note := &rule.Structure.Notes[n]
-			if len(note.Rows) == 0 || len(note.Content) == 0 {
+			if note.Source == nil || len(note.Source.Rows) == 0 || len(note.Content) == 0 {
 				plan.rows = append(plan.rows, nil)
-				plan.dims = append(plan.dims, nil)
 				continue
 			}
-			p, err := CompileRuleConditions(note.Rows)
+			p, err := CompileRuleConditions(note.Source.Rows)
 			if err != nil {
 				plan.rows = append(plan.rows, nil)
-				plan.dims = append(plan.dims, nil)
 				continue
 			}
 			plan.rows = append(plan.rows, p)
-			plan.dims = append(plan.dims, append([]MetadataDimension(nil), note.Content...))
 			hasBinding = true
 		}
 		if !hasBinding {
@@ -1059,7 +1061,10 @@ func contentBindingInputs(conclusions []FileConclusion) []*MatchInput {
 }
 
 // anyRowHit 报告输入是否命中该预案的任一绑定行（每行独立作用域求值，与聚合
-// 段条件行同款纪律；命中只判事实，捕获不外溢）。
+// 段条件行同款纪律；命中只判事实，捕获不外溢）——采集命中集的判定基座
+//（companionContentHitSet：CF 决策26/27 起命中面=说明文件模式 source 命中，
+// 采齐正文后由结构匹配段的配对求值消费，旧「命中说明项即对它产声明」的第二相
+// 已随声明落位改道退役）。
 func (p *contentBindingPlan) anyRowHit(in *MatchInput) bool {
 	for j := range p.rows {
 		ctx := &ParseContext{DirNames: in.DirNames, Depth: len(in.DirNames)}
@@ -1070,81 +1075,20 @@ func (p *contentBindingPlan) anyRowHit(in *MatchInput) bool {
 	return false
 }
 
-// contentDeclarationsOf 按该预案的内容绑定对单文件产声明（第二相整段取值）：
-// 说明项匹配模式行命中即把注入的内容片段整段声明到该说明项的内容去向各维度
-// （一行内容可整段同时映射多个维度），来源=内容、截断事实随声明标注、归属
-// 产出规则 ID。内容为空（未采集/拒读）时调用方已先行跳过，此处不
-// 再判空；说明项未命中零产出。
-func (p *contentBindingPlan) contentDeclarationsOf(in *MatchInput) []MetadataDeclaration {
-	var out []MetadataDeclaration
-	for n := range p.rows {
-		if p.rows[n] == nil {
-			continue
-		}
-		ctx := &ParseContext{DirNames: in.DirNames, Depth: len(in.DirNames)}
-		if !p.rows[n].Evaluate(in, nil, ctx) {
-			continue
-		}
-		for _, dim := range p.dims[n] {
-			out = append(out, MetadataDeclaration{
-				Dimension: dim,
-				Value:     in.CompanionText,
-				Source:    SourceContent,
-				Truncated: in.CompanionTruncated,
-				RuleID:    p.rule.ID,
-			})
-		}
-	}
-	return out
-}
-
-// applyCompanionContentDeclarations 两相提取的第二相（采集注入完成后、识别
-// 装配消费前）：对携带内容片段的文件按内容绑定整段取值产声明，与提取段原始
-// 声明合并重合成终选与待裁决，会话赋值按维度覆盖重放（特异性知识压过内容
-// 声明，与逐文件求值期的合并语义一致）。空内容/全空白=零声明（取不到值
-// 语义，取值面判空白、声明值保留原文整段）；无绑定规则时零工作直接返回。
-// conclusions 与 files 按下标对齐（调用方保证同一求值清单）。
-func applyCompanionContentDeclarations(conclusions []FileConclusion, files []ScanFile, rules []RuleEntry, assigns map[string]SessionAssignment) {
-	plans := contentBindingPlans(rules)
-	if len(plans) == 0 {
+// appendNoteContentDecisions 配对求值声明落位的流水线接线（CF 决策26/27·技术
+// 要点二）：说明规则配对产出的内容声明（主文件上的声明——值=配对说明文件的
+// 正文）按位追加进各条结论的原始声明（decision.Declarations 尾部，产出序=规
+// 则档案序×说明项序×配对序；流水线只产原始声明，合成由上层消费面承担）。无
+// 配对产出的轮次零工作。
+func appendNoteContentDecisions(decisions []FileDecision, res *structureMatchResult) {
+	if res == nil || len(res.NoteDecls) == 0 {
 		return
 	}
-	hasContent := false
-	for i := range files {
-		if files[i].CompanionText != "" {
-			hasContent = true
-			break
-		}
-	}
-	if !hasContent {
-		return
-	}
-	inputs := contentBindingInputs(conclusions)
-	for i := range files {
-		if i >= len(inputs) {
-			break
-		}
-		inputs[i].CompanionText = files[i].CompanionText
-		inputs[i].CompanionTruncated = files[i].CompanionTruncated
-	}
-	policy := AggregateSynthesis(rules)
-	for i := range conclusions {
-		if i >= len(files) || strings.TrimSpace(files[i].CompanionText) == "" {
+	for i := range decisions {
+		decls := res.NoteDecls[decisions[i].RelPath]
+		if len(decls) == 0 {
 			continue
 		}
-		var contentDecls []MetadataDeclaration
-		for _, plan := range plans {
-			contentDecls = append(contentDecls, plan.contentDeclarationsOf(inputs[i])...)
-		}
-		if len(contentDecls) == 0 {
-			continue
-		}
-		merged := append([]MetadataDeclaration{}, conclusions[i].rawDecls...)
-		merged = append(merged, contentDecls...)
-		final, pending := Synthesize(merged, policy)
-		if assign := resolveFileAssignment(assigns, conclusions[i].RelPath); len(assign.coveredDimensions()) > 0 {
-			final, pending = applyAssignmentToConclusion(final, pending, &assign)
-		}
-		conclusions[i].Final, conclusions[i].Pending = final, pending
+		decisions[i].Declarations = append(decisions[i].Declarations, decls...)
 	}
 }

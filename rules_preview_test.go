@@ -889,11 +889,16 @@ const previewStructureDraftJSON = `{"id":"preview-struct","description":"预览�
 	`{"role":"thumbnail","rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".jpg"}]}}],"identity":[{"capture":"work"}]}]},` +
 	`"extractions":[{"dimension":"title","from":"capture","captureName":"work","card":{"trackRole":"videoMain"}}],"synthesis":{}}`
 
-// previewNoteDraftJSON 说明规则草稿（note 类别——决策25 落档键形）：说明文件
-// txt→描述、标识={作品}，无提取动作与合成策略（决策25 收窄）。
+// previewNoteDraftJSON 说明规则草稿（note 类别——CF 决策26/27 落档键形：主文
+// 件模式 target + 说明文件模式 source + 文件间关系 link）：同名 mp4 配同名 txt、
+// 描述为内容去向，无提取动作与合成策略（决策25 收窄）。
 const previewNoteDraftJSON = `{"id":"preview-note","description":"预览草稿：说明规则","source":"manual","enabled":true,` +
 	`"category":"note",` +
-	`"structure":{"notes":[{"name":"说明","rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".txt"}]}}],"content":["description"],"identity":[{"capture":"work"}]}]},` +
+	`"structure":{"notes":[{"name":"说明",` +
+	`"target":{"rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".mp4"}]}}]},` +
+	`"source":{"rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"},"attach":[{"kind":"fileExt","value":".txt"}]}}]},` +
+	`"link":{"equal":[{"target":[{"capture":"work","occur":1}],"source":[{"capture":"work","occur":1}]}]},` +
+	`"content":["description"]}]},` +
 	`"extractions":[],"synthesis":{}}`
 
 // TestPreviewStructureDraftFastPathRetiredAndHitCount 决策23 锚：结构规则草稿
@@ -943,9 +948,9 @@ func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	if preview.HitTotal != 5 {
 		t.Fatalf("求值面总数 = %d，期望 5", preview.HitTotal)
 	}
-	// 说明规则草稿（决策25）同走全量路径——但需已成立作品作挂靠目标，先入档
-	// 作品草稿再预览说明草稿（说明规则在全部作品规则之后跑）。命中数=挂靠的说
-	// 明文件（甲.txt）。
+	// 说明规则草稿（CF 决策26/27）同走全量路径——配对求值在成件之前，不依赖
+	// 已成立作品（旧决策25 的挂靠目标前置已随说明项标识退役）。命中数=配对求
+	// 值触及的文件（主文件甲.mp4 + 说明文件甲.txt——两边模式命中并集口径）。
 	if _, err := m.ApplySaveRule(draft); err != nil {
 		t.Fatalf("结构草稿入档失败: %v", err)
 	}
@@ -953,8 +958,8 @@ func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("说明草稿命中预览失败: %v", err)
 	}
-	if notePreview.HitCount != 1 {
-		t.Fatalf("说明规则草稿命中数 = %d，期望 1（挂靠的说明文件）: %+v", notePreview.HitCount, notePreview.Samples)
+	if notePreview.HitCount != 2 {
+		t.Fatalf("说明规则草稿命中数 = %d，期望 2（配对触及的主文件+说明文件）: %+v", notePreview.HitCount, notePreview.Samples)
 	}
 	// 成员文件的提取声明在预览结论终选在场（全量路径跑了结构段+提取求值一步）。
 	conclusions, entry, structs, err := m.previewRuleConclusions(root, draft)
@@ -988,7 +993,7 @@ func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	}
 
 	// 验收13 锚定：草稿入档 + 全量重识别后的命中数与预览一致（规则管理页口径
-	// ——structureRuleHitCounts；说明规则草稿同锚——决策25）。
+	// ——structureRuleHitCounts；说明规则草稿同锚——CF 决策26/27）。
 	if _, err := m.ApplySaveRule([]byte(previewNoteDraftJSON)); err != nil {
 		t.Fatalf("说明草稿入档失败: %v", err)
 	}

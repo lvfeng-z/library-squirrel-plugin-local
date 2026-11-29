@@ -1,20 +1,20 @@
-// 结构匹配纯函数（多文件结构性匹配独立成层方案·阶段2，第八版；决策25 补充批
-// 第三批）：在逐文件求值之后、以「本轮求值文件清单 + 规则档案 + 类型索引 +
-// 库级成套归属索引」为输入，按档案序对启用的作品规则逐轨求命中、各轨各算各
-// 的标识（决策17——占位词取本轨命中行里的捕获、{所在目录} 取文件的直接父目
-// 录、字面原样拼接，等值才挂）、按主文件轨的标识值并组成作品；全部作品规则
-// 跑完之后按档案序跑说明规则（决策25·技术要点十——说明项挂靠的独立一步：值
-// 等于任一已成立作品的标识值即挂，跨规则、跨作品类型），再对未被认领的文件
-// 按单文件作品范围表各自成件，然后按档案序以成员作品的主文件求作品集规则的
-// 成员条件、按所选归集依据三选法取值（决策20——序列群键/所属目录/手动拼接）
-// 归集成集；产出两张清单（作品清单、作品集清单）与逐文件的行注记。纯函数：
-// 不读盘、不进逐文件求值循环、输出与输入序确定（文件按求值清单下标、标识组
-// 按首见序、轨按规约序、说明项按规则档案序×项声明序）。
+// 结构匹配纯函数（多文件结构性匹配独立成层方案·阶段2，第八版；CF 决策26/27）：
+// 在逐文件求值之后、以「本轮求值文件清单 + 规则档案 + 类型索引 + 库级成套归属
+// 索引」为输入，先跑说明规则的配对求值（决策26——主文件模式×说明文件模式×文
+// 件间关系，产出主文件上的内容声明、值=说明文件正文；说明文件模式命中的文件
+// 记认领不导入），再按档案序对启用的作品规则逐轨求命中、各轨各算各的标识（决
+// 策17——占位词取本轨命中行里的捕获、{所在目录} 取文件的直接父目录、字面原样
+// 拼接，等值才挂）、按主文件轨的标识值并组成作品；随后对未被认领的文件按单文
+// 件作品范围表各自成件，然后按档案序以成员作品的主文件求作品集规则的成员条件、
+// 按所选归集依据三选法取值（决策20——序列群键/所属目录/手动拼接）归集成集；
+// 产出两张清单（作品清单、作品集清单）、配对求值的内容声明与逐文件的行注记。
+// 纯函数：不读盘、不进逐文件求值循环、输出与输入序确定（文件按求值清单下标、
+// 标识组按首见序、轨按规约序、配对声明按规则档案序×说明项序×配对序）。
 package main
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
@@ -60,22 +60,8 @@ type structureTrackMembers struct {
 	Files []string
 }
 
-// structureNoteMembers 作品的一份说明项的挂靠文件（决策25：说明成员来自说明
-// 规则——来源规则随成员携带，供命中计数与快照落档归属说明规则）。
-type structureNoteMembers struct {
-	// Name 为说明项名（规则声明面原样）。
-	Name string
-	// Files 为挂靠的说明文件相对路径（求值面输入序）。
-	Files []string
-	// Content 为内容去向（规则声明面原样复制，清单自含）。
-	Content []MetadataDimension
-	// RuleID 为挂靠来源说明规则的 ID（决策25）。
-	RuleID string
-}
-
-// structureWork 作品清单条目：规则、类型、主文件、各轨成员、说明文件、
-// 不完整原因，另附缩略图轨有无成员的派生标记（技术要点四：创建链据此跳过
-// 缩略图生成）。
+// structureWork 作品清单条目：规则、类型、主文件、各轨成员、不完整原因，另附
+// 缩略图轨有无成员的派生标记（技术要点四：创建链据此跳过缩略图生成）。
 type structureWork struct {
 	// Key 为作品键（"f:"+主文件相对路径，与选择域的作品键同形）。
 	Key string
@@ -87,8 +73,6 @@ type structureWork struct {
 	MainFile string
 	// Tracks 为各轨成员（轨按类型规约序；只含有成员的轨）。
 	Tracks []structureTrackMembers
-	// Notes 为说明文件（说明项按规则声明序；只含有挂靠文件的说明项）。
-	Notes []structureNoteMembers
 	// Incomplete 为不完整原因（按类型规约轨序）。
 	Incomplete []structureWorkIncomplete
 	// ThumbnailHasMembers 为缩略图轨有无成员的标记。
@@ -122,13 +106,13 @@ type structureWorkset struct {
 }
 
 // structureFileNote 文件行注记：属哪几件作品、轨名、未成件原因、是否在导入
-// 范围——与输入文件清单同序同长。
+// 范围、说明规则的命中登记——与输入文件清单同序同长。
 type structureFileNote struct {
 	// RelPath 为文件相对路径（回填自输入）。
 	RelPath string
-	// WorkKeys 为所属作品键（作品清单序；说明成员、被共用的文件各作品都记）。
+	// WorkKeys 为所属作品键（作品清单序；被共用的文件各作品都记）。
 	WorkKeys []string
-	// TrackRole 为轨名（轨道成员的角色值；说明成员为空串——主文件即主文件轨成员）。
+	// TrackRole 为轨名（轨道成员的角色值；非轨成员为空串）。
 	TrackRole string
 	// UnformedRuleID 为未成件原因指向的规则 ID（空=非规则性未成件）。
 	UnformedRuleID string
@@ -137,11 +121,19 @@ type structureFileNote struct {
 	// UnformedReason 为未成件原因文案（「未成件：缺少 〈必含轨角色〉」；空=无）。
 	UnformedReason string
 	// InImportScope 为是否在导入范围（纳入任一作品=是；既没被任何结构纳入又
-	// 不在单文件作品范围表内的文件为否）。
+	// 不在单文件作品范围表内的文件为否；说明规则说明文件模式命中的文件被认领
+	// 不导入——CF 决策26/27，也为否）。
 	InImportScope bool
+	// NoteRuleIDs 为说明规则的命中登记（CF 决策26/27）：说明文件模式命中本文
+	// 件的规则 ID 集（档案序去重）——本文件是这些规则的说明文件候选（认领不
+	// 导入）；解析视图注明「没有配到任何文件」=本集非空且 NoteTargets 为 0。
+	NoteRuleIDs []string
+	// NoteTargets 为本文件作为说明文件配对成功的主文件数（跨规则合计；配对成
+	// 败只裁剪声明产出，不裁剪命中登记）。
+	NoteTargets int
 }
 
-// structureMatchResult 结构匹配产出：两张清单与文件行注记。
+// structureMatchResult 结构匹配产出：两张清单、配对求值的内容声明与文件行注记。
 type structureMatchResult struct {
 	// Works 为作品清单（规则作品在前按档案序，单文件作品在后按输入序）。
 	Works []structureWork
@@ -149,6 +141,12 @@ type structureMatchResult struct {
 	Worksets []structureWorkset
 	// Files 为文件行注记（与输入文件清单同序同长）。
 	Files []structureFileNote
+	// NoteDecls 为说明规则配对求值产出的内容声明（CF 决策26/27——主文件相对
+	// 路径 → 声明序列，值=配对说明文件的正文整段、来源=内容；产出序=规则档案
+	// 序×说明项序×主文件输入序×说明文件输入序）。进程内求值产物：由接线面并入
+	// 主文件结论走现行合成（识别轮 applyNoteContentConclusions / 流水线
+	// appendNoteContentDecisions），不进快照投影。
+	NoteDecls map[string][]MetadataDeclaration
 	// hits 为各卡命中上下文的登记面（提取求值一步的取值基座，决策22——复用
 	// 结构匹配已算出的各卡命中上下文、不重求值；与求值输入按下标对位）。进程
 	// 内求值产物：不进快照投影（snapStructWorksOf 等转换只取清单字段）。
@@ -164,25 +162,28 @@ type structureCardHit struct {
 }
 
 // structureHitLedger 提取求值一步的登记面：规则 ID → 该规则名下成员文件的卡
-// 命中。作品规则=成员文件（主文件、轨成员、说明成员）各自命中卡的登记；作品
-// 集规则=成员作品主文件的成员条件卡命中登记。恒非 nil（matchStructures 装配
-// ——无条件命中时各映射为空）。
+// 命中。作品规则=成员文件（主文件、轨成员）各自命中卡的登记；作品集规则=成员
+// 作品主文件的成员条件卡命中登记；说明规则=配对求值触及的文件集（两边模式命中
+// 即登记——主文件模式命中 ∪ 说明文件模式命中，配对成败不裁剪，与作品规则
+// 「成员 ∪ 未成件注记行」同精神）。恒非 nil（matchStructures 装配——无条件命
+// 中时各映射为空）。
 type structureHitLedger struct {
 	// work 为作品规则登记面：规则 ID → 文件下标 → 轨角色 → 命中（轨卡）。
 	work map[string]*structureWorkHits
 	// workset 为作品集规则登记面：规则 ID → 成员作品主文件下标 → 首个命中的
 	// 成员条件卡（组序随卡携带）。
 	workset map[string]*structureWorksetHits
-	// note 为说明规则登记面（决策25）：规则 ID → 挂靠文件下标集（命中件集投
-	// 影的基座——说明规则没有提取动作，登记面只供命中计数取件集）。
+	// note 为说明规则登记面（CF 决策26/27）：规则 ID → 命中文件下标集（主文件
+	// 模式与说明文件模式命中并集；说明规则没有提取动作，登记面只供命中计数取
+	// 件集）。
 	note map[string]map[int]bool
 }
 
 // structureWorkHits 一条作品规则的成员文件卡命中登记（按输入下标）。
 type structureWorkHits struct {
 	// track 为文件下标 → 轨角色值 → 命中（主文件轨与其余轨同形；一文件一轨
-	// 角色先到先得，故每下标每角色至多一命中）。说明卡随决策25 退役：说明文
-	// 件挂在说明规则下（本登记面不再有说明项命中）。
+	// 角色先到先得，故每下标每角色至多一命中）。说明卡随决策25 退役：说明规
+	// 则的命中登记走 hits.note（CF 决策26/27），本登记面不再有说明项命中。
 	track map[int]map[string]structureCardHit
 }
 
@@ -207,7 +208,8 @@ func (l *structureHitLedger) putWork(ruleID string, track map[int]map[string]str
 	l.work[ruleID] = &structureWorkHits{track: track}
 }
 
-// putNote 登记一条说明规则的挂靠文件集（决策25；懒建映射）。
+// putNote 登记一条说明规则的命中文件集（CF 决策26/27；懒建映射、并集累计——
+// 同规则多个说明项各触及的文件并成一个件集）。
 func (l *structureHitLedger) putNote(ruleID string, files map[int]bool) {
 	if l == nil || len(files) == 0 {
 		return
@@ -215,7 +217,14 @@ func (l *structureHitLedger) putNote(ruleID string, files map[int]bool) {
 	if l.note == nil {
 		l.note = make(map[string]map[int]bool)
 	}
-	l.note[ruleID] = files
+	set := l.note[ruleID]
+	if set == nil {
+		set = make(map[int]bool, len(files))
+		l.note[ruleID] = set
+	}
+	for i := range files {
+		set[i] = true
+	}
 }
 
 // putWorkset 登记一条作品集规则的成员主文件命中（懒建映射）。
@@ -379,20 +388,6 @@ type structureMatcher struct {
 	workKeys map[string]int
 	// workMembers 为作品下标 → 角色 → 成员相对路径（收尾物化前的累积面）。
 	workMembers map[int]map[string][]string
-	// workValues 为标识并组键 → 作品下标集（决策25 说明规则的挂靠查找范围：全部
-	// 已成立作品——跨规则、跨作品类型按并组键等值挂，与轨挂靠同谓词）。单文件
-	// 作品无规则标识不入表。
-	workValues map[string][]int
-	// noteMembers 为作品下标 → 说明项来源序 → 挂靠文件相对路径（决策25 说明
-	// 规则挂靠步的累积面；说明项来源序=说明规则档案序×项声明序的赋序，收尾
-	// 物化按此序）。
-	noteMembers map[int]map[int][]string
-	// noteSources 为说明项来源序 → 声明面（名+内容去向），与 noteMembers 对位。
-	noteSources map[int]structureNoteMembers
-	// noteClaimed 为说明规则的跨规则认领面（决策25——已被在先说明规则认领的
-	// 文件不再改挂；与 m.claimed 分离：作品规则认领的轨成员仍可被说明规则挂
-	// 为说明成员〔双重身份分属两条规则〕）。
-	noteClaimed []bool
 }
 
 // matchStructures 结构匹配入口（纯函数、输出与输入序确定）。files 与 treeFiles
@@ -410,18 +405,19 @@ func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *Librar
 		res:         &structureMatchResult{Files: make([]structureFileNote, len(files))},
 		hits:        &structureHitLedger{work: make(map[string]*structureWorkHits), workset: make(map[string]*structureWorksetHits)},
 		claimed:     make([]bool, len(files)),
-		noteClaimed: make([]bool, len(files)),
 		fileIdx:     make(map[string]int, len(files)),
 		workKeys:    make(map[string]int, len(files)),
 		workMembers: make(map[int]map[string][]string),
-		workValues:  make(map[string][]int),
-		noteMembers: make(map[int]map[int][]string),
-		noteSources: make(map[int]structureNoteMembers),
 	}
 	for i := range files {
 		m.res.Files[i].RelPath = files[i].RelPath
 		m.fileIdx[files[i].RelPath] = i
 	}
+	// 说明规则的配对求值（CF 决策26/27·技术要点二——说明规则在成件之前、与
+	// 逐文件求值同性质的一步）：逐条说明规则按主文件模式×说明文件模式×文件间
+	// 关系配对，产出主文件上的内容声明（值=说明文件正文，采集相已注入
+	// CompanionText）与行注记的说明文件登记（认领不导入）。
+	m.applyNoteRules(rules)
 	for ri := range rules {
 		rule := &rules[ri]
 		if !rule.Enabled || rule.Structure == nil {
@@ -432,22 +428,6 @@ func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *Librar
 			m.applyWorkRule(rule)
 		}
 	}
-	// 说明规则挂靠步（决策25·技术要点十：说明规则在全部作品规则之后跑，独立
-	// 一步）：按档案序取启用的说明规则，逐说明项求命中与标识值，值等于任一已
-	// 成立作品的标识值即挂（跨规则、跨作品类型）；说明规则在档案序中的位置不
-	// 影响能挂到哪件作品（查找范围=全部作品，不止本规则），只影响多条说明规
-	// 则争同一文件时谁先。挂靠步先于单文件作品段——未被挂靠的说明文件不被认
-	// 领，照旧可按范围表回落单文件作品（挂靠逻辑本身不变，只换调用时机与查
-	// 找范围）；说明规则不产出作品、不参与未成件注记。
-	noteRuleCount := 0
-	for ri := range rules {
-		rule := &rules[ri]
-		if rule.Enabled && rule.Category == RuleCategoryNote && rule.Structure != nil {
-			m.applyNoteRule(rule, noteRuleCount)
-			noteRuleCount++
-		}
-	}
-	m.materializeNoteMembers()
 	m.applySingleFileScope()
 	takenSets := make(map[string]bool) // 作品集先到先得（作品键 → 已归属在先规则）
 	for ri := range rules {
@@ -472,15 +452,12 @@ func structureMatchInputOf(surface *evalSurface, file ScanFile) *MatchInput {
 	return in
 }
 
-// applyWorkRule 一条作品规则的求值（技术要点二；决策25 收口——说明项不再属
-// 于作品规则，说明文件的挂靠在全部作品规则跑完之后的独立一步，见
-// applyNoteRule）：逐轨求命中，各轨各算各的标识（决策17——占位词取本轨命中
-// 行里的捕获、{所在目录} 取文件的直接父目录、字面原样拼接）；主文件轨（规约
-// 首个必含角色）的值决定是哪件作品——命中按标识值分组，一组里每份主文件各成
-// 一件作品；其余轨各自算出的标识值落在某组主文件的标识值上即挂到那组全部作
-// 品，对不上的挂不上；主文件与挂上的文件记认领；某标识值下只有非必含轨命中
-// 的，文件记未成件；逐轨对照类型规约记不完整原因。各作品的标识值随成立记入
-// workValues（说明规则挂靠步的查找范围——全部已成立作品）。
+// applyWorkRule 一条作品规则的求值（技术要点二）：逐轨求命中，各轨各算各的
+// 标识（决策17——占位词取本轨命中行里的捕获、{所在目录} 取文件的直接父目录、
+// 字面原样拼接）；主文件轨（规约首个必含角色）的值决定是哪件作品——命中按标
+// 识值分组，一组里每份主文件各成一件作品；其余轨各自算出的标识值落在某组主文
+// 件的标识值上即挂到那组全部作品，对不上的挂不上；主文件与挂上的文件记认领；
+// 某标识值下只有非必含轨命中的，文件记未成件；逐轨对照类型规约记不完整原因。
 func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 	s := rule.Structure
 	if !m.types.has(s.WorkType) {
@@ -534,8 +511,8 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 	}
 	// 主文件轨命中按标识值分组（主文件轨的值决定是哪件作品——技术要点二）；
 	// 组按首见序、组内主文件按输入序。
-	// 按卡命中登记（决策22·提取求值一步的取值基座）：随挂靠面只登记「成件成
-	// 员」的命中（未成件文件不产声明——技术要点十第 2 条），键=文件下标。
+	// 按卡命中登记（决策22·提取求值一步的取值基座）：只登记「成件成员」的
+	// 命中（未成件文件不产声明——技术要点十第 2 条），键=文件下标。
 	hitTrack := make(map[int]map[string]structureCardHit)
 	putTrack := func(i int, role string, t int) {
 		if trackCtx[i][t] == nil {
@@ -571,10 +548,7 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 		}
 		g.mains = append(g.mains, i)
 	}
-	// 每份主文件各成一件作品；同组的其余轨的文件随后挂到这几件上。组的标识并
-	// 组键随作品成立记入 workValues（决策25 说明规则挂靠步的查找面——按并组键
-	// 等值查挂，与轨挂靠同谓词：挂靠逻辑不变、只换查找范围；呈现拼接值不作查
-	// 找键——不同拼接形态拼出同串〔如字面分隔与相邻占位项〕不等于同键）。
+	// 每份主文件各成一件作品；同组的其余轨的文件随后挂到这几件上。
 	for _, key := range groupOrder {
 		g := groups[key]
 		for _, mi := range g.mains {
@@ -593,11 +567,10 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 			m.fileAttachMain(mi, w.Key, mainRole)
 			putTrack(mi, mainRole, mainIdx)
 		}
-		m.workValues[key] = append(m.workValues[key], g.works...)
 	}
 	// 其余轨按标识值挂到同组作品（轨在声明序内先到先得——一文件一轨角色）；
-	// 组缺席的命中记入未成件候选（说明文件不进本候选——决策25 未成件注记不
-	// 涉及说明文件）。主文件轨在本规则内独占：主文件命中不再参与其余轨。
+	// 组缺席的命中记入未成件候选。主文件轨在本规则内独占：主文件命中不再参与
+	// 其余轨。
 	takenRole := make([]bool, len(m.files))
 	otherKeyFiles := make(map[string]map[int]bool)
 	var otherKeyOrder []string
@@ -639,13 +612,12 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 			putTrack(i, role, t)
 		}
 	}
-	// 命中登记入账（提取求值一步的取值基座——决策22；说明卡随决策25 退役，
-	// 说明文件的命中登记在说明规则挂靠步）。
+	// 命中登记入账（提取求值一步的取值基座——决策22；说明规则的命中面独立
+	// 登记 hits.note——CF 决策26/27）。
 	m.hits.putWork(rule.ID, hitTrack)
 	// 未成件标注：某标识值下只有非必含轨的命中、没有必含轨——没有作品，这些
-	// 文件记「未成件：缺少 〈必含轨角色〉」（已成件的文件不标）。说明文件不再
-	// 参与本注记（决策25——说明文件的命中与未挂由说明规则挂靠步处置，不落
-	// 「未成件」）。
+	// 文件记「未成件：缺少 〈必含轨角色〉」（已成件的文件不标）。说明文件不参
+	// 与本注记（CF 决策26/27——说明文件被说明规则认领不导入，不落「未成件」）。
 	for _, key := range otherKeyOrder {
 		for i := range otherKeyFiles[key] {
 			if m.claimed[i] || m.res.Files[i].UnformedReason != "" {
@@ -657,8 +629,7 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 		}
 	}
 	// 收尾：物化各作品的轨成员（规约序）、完整性（规约逐轨对照）与缩略图轨
-	// 标记。说明文件（决策25）在说明规则挂靠步之后统一物化
-	//（materializeNoteMembers）。
+	// 标记（CF 决策26/27——说明文件与作品解耦，作品清单不再有说明成员物化步）。
 	specRoles := m.types.structureSpecRoles(s.WorkType)
 	for _, key := range groupOrder {
 		for _, wi := range groups[key].works {
@@ -683,92 +654,170 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 	}
 }
 
-// applyNoteRule 一条说明规则的挂靠步（决策25·技术要点十「说明规则在全部作品
-// 规则之后跑」）：逐说明项、逐文件求命中与标识值（取值面与资源轨同一语义——
-// 占位词取本项命中行里的捕获、{所在目录} 取文件的直接父目录、字面原样拼接，
-// 决策18），值等于任一已成立作品的标识值即挂到那（几）件作品上——查找范围=
-// workValues 全表（跨规则、跨作品类型：一条说明规则可以同时挂到视频作品和图
-// 片作品；等值谓词=标识并组键相等，与轨挂靠同一口径——挂靠逻辑不变、只换查
-// 找范围）；标识为空或取不到即不挂（说明文件恒可选——决策18）；已被在先说明
-// 规则认领的文件不再改挂（noteClaimed——多条说明规则争同一文件靠前者先；作
-// 品规则认领的轨成员不受此限，双重身份分属两条规则照常）。挂上的文件记认领
-// （m.claimed——不回落单文件作品）并入作品说明成员；未挂靠不记未成件注记（说
-// 明规则不产出作品、不参与未成件）。noteSeq 为本规则说明项的来源序基位（说明
-// 规则档案序×项声明序的赋序，收尾物化按此序）。
-func (m *structureMatcher) applyNoteRule(rule *RuleEntry, noteSeqBase int) {
-	s := rule.Structure
-	noteFiles := make(map[int]bool)
-	for n := range s.Notes {
-		note := &s.Notes[n]
-		if len(note.Rows) == 0 {
+// —— 说明规则的配对求值（CF 决策26/27·技术要点一：主文件模式×说明文件模式×
+// 文件间关系；在成件之前求值、不涉及作品——matchStructures 的第一步）——
+
+// applyNoteRules 逐条说明规则的配对求值：逐说明项把主文件模式与说明文件模式
+// 各编译为整条求值的模式（轨内整条求值同款——编译失败整项不参与，宁缺勿错，
+// 与载入校验双保险），逐文件求两边命中（带捕获——关系取值的基座）；说明文件
+// 模式命中的文件记认领（不再参与作品规则与单文件成件、不导入——配对成败不影响
+// 认领，配到零个主文件的说明文件同样不导入、不报错）并在行注记登记规则 ID。
+// 对每一对（主文件命中，说明文件命中）检查文件间关系（noteLinkHolds），全部
+// 关系成立即为该主文件产出内容声明（值=说明文件的正文整段——CompanionText
+// 由采集相注入、求值器不读盘；正文空/全空白=取不到值零声明，配对事实照记）。
+// 声明与命中登记产出序确定：规则档案序×说明项序×主文件输入序×说明文件输入序；
+// 命中登记=两边模式命中文件的并集（配对成败不裁剪——与作品规则「成员 ∪ 未
+// 成件注记行」同精神，供命中计数）。主文件命中不认领：主文件是任何一个文件
+// （声明5 五种都允许），照常参与后续成件。
+func (m *structureMatcher) applyNoteRules(rules []RuleEntry) {
+	for ri := range rules {
+		rule := &rules[ri]
+		if !rule.Enabled || rule.Category != RuleCategoryNote || rule.Structure == nil {
 			continue
 		}
-		p, err := CompileRuleConditions(note.Rows)
-		if err != nil {
-			continue // 行编译失败整项不参与（宁缺勿错，与载入校验双保险）
-		}
-		seq := noteSeqBase + n
-		for i := range m.files {
-			if m.noteClaimed[i] {
+		for ni := range rule.Structure.Notes {
+			note := &rule.Structure.Notes[ni]
+			if note.Target == nil || len(note.Target.Rows) == 0 ||
+				note.Source == nil || len(note.Source.Rows) == 0 ||
+				note.Link == nil || len(note.Content) == 0 {
+				continue // 形态残缺整项不参与（保存校验拦的形态，防御双保险）
+			}
+			targetPat, err := CompileRuleConditions(note.Target.Rows)
+			if err != nil {
 				continue
 			}
-			in := structureMatchInputOf(m.surface, m.files[i])
-			ctx := &ParseContext{DirNames: m.files[i].DirNames, Depth: len(m.files[i].DirNames)}
-			if !p.Evaluate(in, m.lib, ctx) {
+			sourcePat, err := CompileRuleConditions(note.Source.Rows)
+			if err != nil {
 				continue
 			}
-			key, _, ok := structureIdentityValue(note.Identity, ctx, note.Rows, &m.files[i])
-			if !ok {
-				continue // 标识为空（可空——决策18）或取不到：不挂、不认领
+			type sideHit struct {
+				idx int
+				ctx *ParseContext
 			}
-			wiList := m.workValues[key]
-			if len(wiList) == 0 {
-				continue // 值不落在任何已成立作品上：不挂、不记未成件（决策25）
-			}
-			m.noteClaimed[i] = true
-			m.claimed[i] = true
-			noteFiles[i] = true
-			for _, wi := range wiList {
-				set := m.noteMembers[wi]
-				if set == nil {
-					set = make(map[int][]string)
-					m.noteMembers[wi] = set
+			var targets, sources []sideHit
+			touch := make(map[int]bool)
+			for i := range m.files {
+				in := structureMatchInputOf(m.surface, m.files[i])
+				tctx := &ParseContext{DirNames: m.files[i].DirNames, Depth: len(m.files[i].DirNames)}
+				if targetPat.Evaluate(in, m.lib, tctx) {
+					targets = append(targets, sideHit{idx: i, ctx: tctx})
+					touch[i] = true
 				}
-				set[seq] = append(set[seq], m.files[i].RelPath)
+				sctx := &ParseContext{DirNames: m.files[i].DirNames, Depth: len(m.files[i].DirNames)}
+				if sourcePat.Evaluate(in, m.lib, sctx) {
+					sources = append(sources, sideHit{idx: i, ctx: sctx})
+					touch[i] = true
+					// 说明文件记认领（不导入）与行注记登记（规则 ID，档案序去重）。
+					m.claimed[i] = true
+					n := &m.res.Files[i]
+					if !slices.Contains(n.NoteRuleIDs, rule.ID) {
+						n.NoteRuleIDs = append(n.NoteRuleIDs, rule.ID)
+					}
+				}
 			}
-			m.fileAttachMember(i, wiList, "")
-			m.noteSources[seq] = structureNoteMembers{Name: note.Name, Content: note.Content, RuleID: rule.ID}
+			m.hits.putNote(rule.ID, touch)
+			for _, th := range targets {
+				for _, sh := range sources {
+					if !m.noteLinkHolds(note.Link, th.ctx, note.Target.Rows, &m.files[th.idx],
+						sh.ctx, note.Source.Rows, &m.files[sh.idx]) {
+						continue
+					}
+					m.res.Files[sh.idx].NoteTargets++
+					// 正文空/全空白=取不到值零声明（声明值保留原文整段，判空取
+					// 空白口径与既有内容相一致）。
+					if strings.TrimSpace(m.files[sh.idx].CompanionText) == "" {
+						continue
+					}
+					for _, dim := range note.Content {
+						if m.res.NoteDecls == nil {
+							m.res.NoteDecls = make(map[string][]MetadataDeclaration)
+						}
+						m.res.NoteDecls[m.files[th.idx].RelPath] = append(m.res.NoteDecls[m.files[th.idx].RelPath], MetadataDeclaration{
+							Dimension: dim,
+							Value:     m.files[sh.idx].CompanionText,
+							Source:    SourceContent,
+							Truncated: m.files[sh.idx].CompanionTruncated,
+							RuleID:    rule.ID,
+							// OriginName=供值说明文件名（CF 阶段3 加法字段）——解析
+							// 视图注明「描述来自哪份说明文件」的数据位。
+							OriginName: m.files[sh.idx].FileName,
+						})
+					}
+				}
+			}
 		}
 	}
-	// 命中登记入账（命中件集投影的基座——说明规则没有提取动作，登记面只供
-	// structureRuleHitFileSets 取件集）。
-	m.hits.putNote(rule.ID, noteFiles)
 }
 
-// materializeNoteMembers 说明成员的收尾物化（决策25）：各作品的说明文件按说
-// 明项来源序（说明规则档案序×项声明序）落进作品清单条目（声明面名+内容去向
-// 随成员携带）；只有挂靠文件的说明项入列。
-func (m *structureMatcher) materializeNoteMembers() {
-	for wi := range m.res.Works {
-		set := m.noteMembers[wi]
-		if len(set) == 0 {
-			continue
+// noteLinkHolds 文件间关系的判定（CF 决策5）：equal 的每一对两边各按拼接行取
+// 值（structureNoteLinkPartValue）拼接后两串须相同，各对之间「且」；
+// sameDirectory 为真时另要求两个文件的直接父目录相同。任一对取值不可得即关系
+// 不成立（整体不可得——与标识任一项取不到即挂不上同一取向）。
+func (m *structureMatcher) noteLinkHolds(link *StructureNoteLink, tctx *ParseContext, trows []CondxRow, tfile *ScanFile,
+	sctx *ParseContext, srows []CondxRow, sfile *ScanFile) bool {
+	for i := range link.Equal {
+		pair := &link.Equal[i]
+		tv, ok := structureNoteLinkPartValue(pair.Target, tctx, trows)
+		if !ok {
+			return false
 		}
-		seqs := make([]int, 0, len(set))
-		for seq := range set {
-			seqs = append(seqs, seq)
+		sv, ok := structureNoteLinkPartValue(pair.Source, sctx, srows)
+		if !ok {
+			return false
 		}
-		sort.Ints(seqs)
-		w := &m.res.Works[wi]
-		for _, seq := range seqs {
-			files := set[seq]
-			if len(files) == 0 {
-				continue
-			}
-			src := m.noteSources[seq]
-			w.Notes = append(w.Notes, structureNoteMembers{Name: src.Name, Files: files, Content: src.Content, RuleID: src.RuleID})
+		if tv != sv {
+			return false
 		}
 	}
+	if link.SameDirectory && dirGroupKey(tfile.DirNames) != dirGroupKey(sfile.DirNames) {
+		return false
+	}
+	return true
+}
+
+// structureNoteLinkPartValue 关系一对的单边拼接行取值（CF 决策5）：占位项取本
+// 边命中行里该占位词该位次的捕获（structureNoteCapture）、字面项原样，逐项按
+// 字面拼接。任一项取不到即整行不可得；空项（构造校验拒绝的形态）防御性不可得。
+func structureNoteLinkPartValue(parts []StructureNoteLinkPart, ctx *ParseContext, rows []CondxRow) (string, bool) {
+	var sb strings.Builder
+	for j := range parts {
+		p := &parts[j]
+		switch {
+		case p.Capture != "":
+			v, ok := structureNoteCapture(ctx, rows, p.Capture, p.Occur)
+			if !ok {
+				return "", false
+			}
+			sb.WriteString(v)
+		case p.Literal != "":
+			sb.WriteString(p.Literal)
+		default:
+			return "", false
+		}
+	}
+	return sb.String(), true
+}
+
+// structureNoteCapture 命中行内的占位词位次取值：位次=位次化绑定名（condxPosName
+// ——模板切流的跨行连续编号，声明面 structureRowCaptureCounts 定界；位次 0=位1
+// 缺省），按叶行序找首个供值行，该行 #canon 规范名绑定（库内名单小标的形变归一
+// 产出）优先且单值，无规范名取该行位次原始绑定（扇出面取绑定序首个，保守单值）。
+// 全行无绑定=取值缺失，返回 false。
+func structureNoteCapture(ctx *ParseContext, rows []CondxRow, name string, occur int) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	pos := condxPosName(name, occur)
+	for _, leaf := range condxLeafRowsOf(rows) {
+		bound := rowCaptureName(leaf.no, pos)
+		if v, ok := ctx.Capture(bound + "#canon"); ok {
+			return v, true
+		}
+		if v, ok := ctx.Capture(bound); ok {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // applySingleFileScope 单文件作品段：没被任何规则认领且扩展名在单文件作品范围
@@ -1119,9 +1168,10 @@ func structureExtractionDeclarations(res *structureMatchResult, files []ScanFile
 // 口径基座，与规则管理页 structureRuleHitCounts 同口径——识别快照面的同构实
 // 现，两处共同锚定「草稿预览命中数=保存后重识别」）：作品规则=其名下各作品
 // 的成员文件（主文件+轨成员）去重件集 ∪ 未成件注记指向本规则的行；作品集规
-// 则=各集成员作品的主文件件集（成员条件以作品主文件求值）；说明规则（决策25
-// ）=其名下各说明项挂靠的说明文件去重件集。单文件作品（RuleID 空）不计。返
-// 回 规则 ID → 相对路径件集（恒非 nil 条目）。
+// 则=各集成员作品的主文件件集（成员条件以作品主文件求值）；说明规则（CF 决策
+// 26/27）=配对求值触及的文件件集（主文件模式与说明文件模式命中并集，登记面
+// hits.note）。单文件作品（RuleID 空）不计。返回 规则 ID → 相对路径件集（恒
+// 非 nil 条目）。
 func structureRuleHitFileSets(res *structureMatchResult) map[string]map[string]bool {
 	sets := make(map[string]map[string]bool)
 	add := func(ruleID, rel string) {
@@ -1148,8 +1198,8 @@ func structureRuleHitFileSets(res *structureMatchResult) map[string]map[string]b
 				add(w.RuleID, rel)
 			}
 		}
-		// 说明文件不归属作品规则（决策25——说明成员来自说明规则，其命中件集
-		// 走说明规则登记面，见下方 hits.note）。
+		// 说明文件不归属作品规则（CF 决策26/27——说明文件与作品解耦，其命中
+		// 件集走说明规则登记面，见下方 hits.note）。
 	}
 	for i := range res.Worksets {
 		ws := &res.Worksets[i]

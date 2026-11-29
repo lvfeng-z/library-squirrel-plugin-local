@@ -1,8 +1,9 @@
 // 库级序列群键反查索引（libraryGroupKeyIndex）的单元测试。阶段6 机械修复：旧
 // 「聚合段/产出四取值源」三测已随旧通道退役删除；新模型的库级兜底行为（作品集
 // 标识的序列群键保留名行内优先、库级群卡键兜底）由 structure_matching_test.go 的
-// TestStructureScenario8WorksetWithSeqGroup 与 TestStructureNoteIdentityInlineOnly
-// 承载，本文件保留索引本身的纯函数断言。
+// TestStructureScenario8WorksetWithSeqGroup 承载（决策25 的
+// TestStructureNoteIdentityInlineOnly 已随 CF 决策26/27 的说明项标识退役删除），
+// 本文件保留索引本身的纯函数断言。
 package main
 
 import (

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,10 +199,12 @@ func TestCompanionContentHitSetSupplyEmpty(t *testing.T) {
 	}
 }
 
-// TestCompanionContentHitSetSupplyStructNote 命中集供给的新模型正锚（阶段6：
-// 旧内容绑定通路的对应物）：作品规则说明项的 Content 即采集意图——说明项匹配
-// 行命中的文件进命中集（作品集规则与无内容说明项不供给）；采集注入后第二相
-// 整段取值产声明（来源=内容、截断标注随行），与会话赋值的维度覆盖重放一致。
+// TestCompanionContentHitSetSupplyStructNote 命中集供给与配对求值链（CF 决策
+// 26/27：采集判定=说明文件模式 source 命中——说明项的内容去向即采集意图；正文
+// 采齐注入后由结构匹配段的配对求值消费，声明落主文件）：说明文件模式命中的文
+// 件进命中集（无内容说明项不供给）；配对求值产出主文件上的整段声明（来源=内容、
+// 截断标注随行、规则出处随行）、说明文件记认领不导入；会话赋值按维度覆盖重放
+// 与识别轮一致。
 func TestCompanionContentHitSetSupplyStructNote(t *testing.T) {
 	workRule := RuleEntry{
 		ID: "w1", Description: "图文作品", Source: RuleSourceManual, Enabled: true,
@@ -211,45 +214,80 @@ func TestCompanionContentHitSetSupplyStructNote(t *testing.T) {
 			Tracks: []StructureTrack{{Role: sdkdto.StoreRoleDocument, Rows: []CondxRow{
 				structureFileRow(`{作品}`, CondxAttach{Kind: CondxAttachFileExt, Value: ".txt"})},
 				Identity: []StructureIdentityPart{{Capture: "work"}}}},
+		},
+	}
+	noteRule := RuleEntry{
+		ID: "n1", Description: "同名说明文件", Source: RuleSourceManual, Enabled: true,
+		Category: RuleCategoryNote,
+		Structure: &RuleStructure{
 			Notes: []StructureNote{{
-				Name:     "说明",
-				Rows:     []CondxRow{structureFileRow(`{作品}`, CondxAttach{Kind: CondxAttachFileExt, Value: ".nfo"})},
-				Content:  []MetadataDimension{DimDescription},
-				Identity: []StructureIdentityPart{{Capture: "work"}},
+				Name:   "说明",
+				Target: &StructureNotePattern{Rows: []CondxRow{structureFileRow(`{作品}`, CondxAttach{Kind: CondxAttachFileExt, Value: ".txt"})}},
+				Source: &StructureNotePattern{Rows: []CondxRow{structureFileRow(`{作品}`, CondxAttach{Kind: CondxAttachFileExt, Value: ".nfo"})}},
+				Link: &StructureNoteLink{Equal: []StructureNoteLinkPair{{
+					Target: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+					Source: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+				}}},
+				Content: []MetadataDimension{DimDescription, DimTitle},
 			}},
 		},
 	}
+	rules := []RuleEntry{workRule, noteRule}
 	files := aggScanFiles("p/a.txt", "p/a.nfo", "p/a.log")
-	conclusions := MergedRecognition(files, []RuleEntry{workRule}, nil, nil)
+	conclusions := MergedRecognition(files, rules, nil, nil)
 
-	// 命中集=说明项匹配行的命中文件（a.nfo）；无内容去向的轨行（a.log）不供给。
-	hits := companionContentHitSet([]RuleEntry{workRule}, conclusions)
+	// 命中集=说明文件模式命中的文件（a.nfo）；无内容说明项对应的轨行（a.log）
+	// 不供给。
+	hits := companionContentHitSet(rules, conclusions)
 	if !reflect.DeepEqual(hits, []string{"p/a.nfo"}) {
-		t.Fatalf("采集命中集应恰含说明项命中的说明文件: %+v", hits)
+		t.Fatalf("采集命中集应恰含说明文件模式命中的说明文件: %+v", hits)
 	}
 
-	// 采集注入 + 第二相：整段内容产描述声明（来源=内容、截断标注随行）。
+	// 采集注入 + 配对求值落位（识别轮同序）：正文整段产声明落在主文件 a.txt
+	//（来源=内容、截断标注/规则出处随行），说明文件 a.nfo 认领不导入。
 	applyCompanionContent(files, map[string]CompanionContent{
 		"p/a.nfo": {Text: "本字幕由个人制作", Truncated: true},
 	})
-	applyCompanionContentDeclarations(conclusions, files, []RuleEntry{workRule}, nil)
-	nfo := aggConclusionOf(t, conclusions, "p/a.nfo")
-	var decl *MetadataDeclaration
-	for i := range nfo.Final {
-		if nfo.Final[i].Dimension == DimDescription && nfo.Final[i].Source == SourceContent {
-			decl = &nfo.Final[i]
+	structs := runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, nil)
+	applyNoteContentConclusions(conclusions, structs, rules, nil)
+	lead := aggConclusionOf(t, conclusions, "p/a.txt")
+	if !finalHasDecl2(lead.Final, DimDescription, "本字幕由个人制作", SourceContent) ||
+		!finalHasDecl2(lead.Final, DimTitle, "本字幕由个人制作", SourceContent) {
+		t.Fatalf("配对求值应把整段正文声明到主文件的内容去向各维度: %+v", lead.Final)
+	}
+	for i := range lead.Final {
+		if lead.Final[i].Source == SourceContent && (!lead.Final[i].Truncated || lead.Final[i].RuleID != "n1") {
+			t.Fatalf("内容声明应携带截断标注与规则出处: %+v", lead.Final[i])
 		}
 	}
-	if decl == nil || decl.Value != "本字幕由个人制作" || !decl.Truncated || decl.RuleID != "w1" {
-		t.Fatalf("说明文件第二相应产整段描述声明（截断标注/规则出处随行）: %+v", nfo.Final)
+	// 说明文件 a.nfo：行注记登记说明规则、不在导入范围（认领不导入——不回落
+	// 单文件作品），且自身不携带配对产出的内容声明。
+	nfo := aggConclusionOf(t, conclusions, "p/a.nfo")
+	if !slices.Equal(nfo.StructNote.NoteRuleIDs, []string{"n1"}) || nfo.StructNote.NoteTargets != 1 {
+		t.Fatalf("说明文件行注记应登记规则与配对数: %+v", nfo.StructNote)
+	}
+	if nfo.StructNote.InImportScope || len(nfo.StructNote.WorkKeys) != 0 {
+		t.Fatalf("说明文件应认领不导入（不回落单文件作品）: %+v", nfo.StructNote)
+	}
+	if finalHasDecl2(nfo.Final, DimDescription, "本字幕由个人制作", SourceContent) {
+		t.Fatalf("声明应落主文件而非说明文件自身: %+v", nfo.Final)
 	}
 
-	// 会话赋值按维度覆盖重放：赋值作者压过内容声明（特异性知识优先）。
-	assigns := map[string]SessionAssignment{"p/a.nfo": {Author: "手工作者甲"}}
-	applyCompanionContentDeclarations(conclusions, files, []RuleEntry{workRule}, assigns)
-	nfo = aggConclusionOf(t, conclusions, "p/a.nfo")
-	if !finalHasDecl2(nfo.Final, DimAuthor, "手工作者甲", SourceAssignment) {
-		t.Fatalf("会话赋值应按维度覆盖重放: %+v", nfo.Final)
+	// 会话赋值按维度覆盖重放：赋值标题压过内容声明（特异性知识优先），描述维
+	// 内容声明不受影响。
+	assigns := map[string]SessionAssignment{"p/a.txt": {Title: "手工标题"}}
+	conclusions = MergedRecognition(files, rules, nil, assigns)
+	applyCompanionContent(files, map[string]CompanionContent{
+		"p/a.nfo": {Text: "本字幕由个人制作", Truncated: true},
+	})
+	structs = runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, nil)
+	applyNoteContentConclusions(conclusions, structs, rules, assigns)
+	lead = aggConclusionOf(t, conclusions, "p/a.txt")
+	if !finalHasDecl2(lead.Final, DimTitle, "手工标题", SourceAssignment) {
+		t.Fatalf("会话赋值应按维度覆盖重放: %+v", lead.Final)
+	}
+	if !finalHasDecl2(lead.Final, DimDescription, "本字幕由个人制作", SourceContent) {
+		t.Fatalf("未指定维度的内容声明应保留: %+v", lead.Final)
 	}
 }
 

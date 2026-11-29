@@ -81,20 +81,6 @@ func smWorkRule(id, workType string, tracks []StructureTrack) RuleEntry {
 	}
 }
 
-// smNoteRule 构造启用的说明规则（决策25 第四类——说明文件只写在说明规则里）。
-func smNoteRule(id string, notes []StructureNote) RuleEntry {
-	return RuleEntry{
-		ID: id, Description: id, Source: RuleSourceManual, Enabled: true,
-		Category:  RuleCategoryNote,
-		Structure: &RuleStructure{Notes: notes},
-	}
-}
-
-// smNote 构造一份说明项声明（名、行、内容去向、标识）。
-func smNote(name string, rows []CondxRow, identity []StructureIdentityPart) StructureNote {
-	return StructureNote{Name: name, Rows: rows, Content: []MetadataDimension{DimDescription}, Identity: identity}
-}
-
 // smWorksetRule 构造启用的作品集规则（决策20：归集依据三选一 grouping）。
 func smWorksetRule(id string, members []StructureMember, grouping *StructureGrouping, name []StructureIdentityPart) RuleEntry {
 	return RuleEntry{
@@ -104,7 +90,7 @@ func smWorksetRule(id string, members []StructureMember, grouping *StructureGrou
 	}
 }
 
-// smWorkIdentity 占位词 {作品} 的标识（各轨各说明项通用的单占位项标识）。
+// smWorkIdentity 占位词 {作品} 的标识（各轨通用的单占位项标识）。
 func smWorkIdentity() []StructureIdentityPart {
 	return []StructureIdentityPart{{Capture: "work"}}
 }
@@ -158,27 +144,25 @@ func smTrackFiles(t *testing.T, w *structureWork, role string) []string {
 	return nil
 }
 
-// 场景1 的共享夹具：视频作品规则（视频主体/字幕/缩略图）+ 说明规则（说明文
-// 件→描述），各轨与说明项标识={作品}（决策25：说明文件在独立的说明规则里，
-// 按标识值挂到任一已成立作品）。001 全套；002 只有视频（无字幕封面说明）；
-// 003 只有字幕。
+// 场景1 的共享夹具：视频作品规则（视频主体/字幕/缩略图），各轨标识={作品}。
+// CF 决策26/27 起说明规则挂靠步已随说明项标识退役删除（配对求值随阶段2 落位），
+// 夹具剥离说明规则成分；001 全套；002 只有视频（无字幕封面）；003 只有字幕。
 func smScenario1Rules() []RuleEntry {
-	note := smNote("说明文件", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())
 	tracks := []StructureTrack{
 		{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()},
 		{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}`, ".srt")}, Identity: smWorkIdentity()},
 		{Role: sdkdto.StoreRoleThumbnail, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()},
 	}
-	return []RuleEntry{smWorkRule("work-video", sdkdto.ResourceTypeVideo, tracks), smNoteRule("note-desc", []StructureNote{note})}
+	return []RuleEntry{smWorkRule("work-video", sdkdto.ResourceTypeVideo, tracks)}
 }
 
 func smScenario1Files() []ScanFile {
-	return []ScanFile{smFile("001.mp4"), smFile("001.srt"), smFile("001.jpg"), smFile("001.txt"), smFile("002.mp4"), smFile("003.srt")}
+	return []ScanFile{smFile("001.mp4"), smFile("001.srt"), smFile("001.jpg"), smFile("002.mp4"), smFile("003.srt")}
 }
 
-// TestStructureScenario1VideoSuite 场景1（视频+字幕+封面+说明）＋对账结论
-// 3.1「视频文件必须在场」「封面可选」「说明文件可选、不作资源轨」＋3.2「说明
-// 文件必须在场、封面必须在场→明确不做」＋缩略图轨有无成员的标记。
+// TestStructureScenario1VideoSuite 场景1（视频+字幕+封面）＋对账结论 3.1「视
+// 频文件必须在场」「封面可选」＋3.2「封面必须在场→明确不做」＋缩略图轨有无成
+// 员的标记（说明文件的对账点随 CF 挂靠步退役移出，阶段2 以新场景重建）。
 func TestStructureScenario1VideoSuite(t *testing.T) {
 	res := matchStructures(smScenario1Files(), smScenario1Files(), smScenario1Rules(), nil, smTypeIndex(), nil)
 	if len(res.Works) != 2 {
@@ -188,7 +172,7 @@ func TestStructureScenario1VideoSuite(t *testing.T) {
 	if w1.WorkType != sdkdto.ResourceTypeVideo || w1.RuleID != "work-video" || w1.MainFile != "001.mp4" {
 		t.Fatalf("作品1 头部字段不符: %+v", *w1)
 	}
-	// 各轨成员：主文件轨=主文件、字幕、缩略图；说明文件不占轨（3.1）。
+	// 各轨成员：主文件轨=主文件、字幕、缩略图。
 	if got := smTrackFiles(t, w1, sdkdto.StoreRoleVideoMain); !reflect.DeepEqual(got, []string{"001.mp4"}) {
 		t.Fatalf("视频主体轨成员不符: %v", got)
 	}
@@ -197,16 +181,6 @@ func TestStructureScenario1VideoSuite(t *testing.T) {
 	}
 	if got := smTrackFiles(t, w1, sdkdto.StoreRoleThumbnail); !reflect.DeepEqual(got, []string{"001.jpg"}) {
 		t.Fatalf("缩略图轨成员不符: %v", got)
-	}
-	if len(w1.Notes) != 1 || w1.Notes[0].Name != "说明文件" || !reflect.DeepEqual(w1.Notes[0].Files, []string{"001.txt"}) {
-		t.Fatalf("说明文件挂靠不符: %+v", w1.Notes)
-	}
-	for _, tr := range w1.Tracks {
-		for _, f := range tr.Files {
-			if f == "001.txt" {
-				t.Fatalf("说明文件不应出现在任何轨: %+v", w1.Tracks)
-			}
-		}
 	}
 	if len(w1.Incomplete) != 0 {
 		t.Fatalf("全套作品不应有不完整原因: %v", w1.Incomplete)
@@ -218,9 +192,6 @@ func TestStructureScenario1VideoSuite(t *testing.T) {
 	w2 := smWorkOf(t, res, "f:002.mp4")
 	if got := smTrackFiles(t, w2, sdkdto.StoreRoleVideoMain); !reflect.DeepEqual(got, []string{"002.mp4"}) {
 		t.Fatalf("作品2 主文件轨成员不符: %v", got)
-	}
-	if len(w2.Notes) != 0 {
-		t.Fatalf("作品2 无说明文件: %+v", w2.Notes)
 	}
 	if len(w2.Incomplete) != 0 {
 		t.Fatalf("封面可选：无封面的作品不应记不完整（3.1 封面可选 / 3.2 必须在场明确不做）: %v", w2.Incomplete)
@@ -240,25 +211,21 @@ func TestStructureScenario1VideoSuite(t *testing.T) {
 	if note.InImportScope {
 		t.Fatalf("003.srt 不在单文件作品范围，不应在导入范围")
 	}
-	// 说明成员的行注记：无轨名、属该作品、在导入范围。
-	n001txt := smFileNoteOf(t, res, "001.txt")
-	if n001txt.TrackRole != "" || !reflect.DeepEqual(n001txt.WorkKeys, []string{"f:001.mp4"}) || !n001txt.InImportScope {
-		t.Fatalf("001.txt 行注记不符: %+v", n001txt)
-	}
 }
 
-// TestStructureScenario2ImagePreset 场景2（单图配说明）＋对账结论 3.1「图片必须
-// 在场」「说明文件（图片）」：没有同名图片的 txt 回落为独立的文档作品。
+// TestStructureScenario2ImagePreset 场景2（单图）＋对账结论 3.1「图片必须在
+// 场」：jpg 成图片作品；CF 阶段1 过渡态（说明规则挂靠步已随标识退役删除、配
+// 对求值随阶段2 落位）txt 不被认领——a.txt/b.txt 各按范围表回落文档单文件作
+// 品、不记未成件（决策25 起未成件注记不涉及说明文件）。
 func TestStructureScenario2ImagePreset(t *testing.T) {
 	files := []ScanFile{smFile("a.jpg"), smFile("a.txt"), smFile("b.txt")}
 	rules := []RuleEntry{
 		smWorkRule("work-image", sdkdto.ResourceTypeImage,
 			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()}}),
-		smNoteRule("note-desc", []StructureNote{smNote("说明文件", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())}),
 	}
 	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
-	if len(res.Works) != 2 {
-		t.Fatalf("应成 2 件作品（a 图文作品 + b.txt 文档作品），实际 %d", len(res.Works))
+	if len(res.Works) != 3 {
+		t.Fatalf("应成 3 件作品（a.jpg 图片作品 + a.txt/b.txt 回落文档作品），实际 %d", len(res.Works))
 	}
 	w := smWorkOf(t, res, "f:a.jpg")
 	if w.WorkType != sdkdto.ResourceTypeImage {
@@ -267,56 +234,19 @@ func TestStructureScenario2ImagePreset(t *testing.T) {
 	if got := smTrackFiles(t, w, sdkdto.StoreRoleImage); !reflect.DeepEqual(got, []string{"a.jpg"}) {
 		t.Fatalf("图片轨成员不符: %v", got)
 	}
-	if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"a.txt"}) {
-		t.Fatalf("说明文件应挂到同名图片各自成的作品: %+v", w.Notes)
-	}
 	if len(w.Incomplete) != 0 {
 		t.Fatalf("图文作品不应记不完整: %v", w.Incomplete)
 	}
-	// b.txt：说明命中但无同名作品——不挂、不认领，按范围表回落为文档单文件
-	// 作品；说明文件不再参与未成件注记（决策25——b.txt 无「未成件」标注）。
-	nb := smFileNoteOf(t, res, "b.txt")
-	if nb.UnformedReason != "" {
-		t.Fatalf("说明文件不应记未成件（决策25——未成件注记不涉及说明文件）: %+v", nb)
-	}
-	wb := smWorkOf(t, res, "f:b.txt")
-	if wb.RuleID != "" || wb.WorkType != sdkdto.ResourceTypeDocument || wb.MainFile != "b.txt" {
-		t.Fatalf("b.txt 应回落为文档单文件作品: %+v", *wb)
-	}
-	if nb.TrackRole != sdkdto.StoreRoleDocument || !reflect.DeepEqual(nb.WorkKeys, []string{"f:b.txt"}) || !nb.InImportScope {
-		t.Fatalf("b.txt 行注记不符（已按单文件作品处理）: %+v", nb)
-	}
-}
-
-// TestStructureScenario3NoteSameDirectory 场景3：一份说明挂到同目录的全部作品
-// ——说明项标识={所在目录}，标识必须等值，所以图片轨的标识也要带 {所在目录}
-// （自决：把说明文件的标识写成 {所在目录} 对应今天的扇出式说明）。同目录两图
-// 各成一件（决策2：多份主文件各成一件），说明挂到该目录组内的全部作品；异目
-// 录的同名图片按各自的目录值分立、不误挂。
-func TestStructureScenario3NoteSameDirectory(t *testing.T) {
-	files := []ScanFile{smFile("图集/a.jpg"), smFile("图集/b.jpg"), smFile("图集/c.txt"), smFile("别卷/a.jpg")}
-	dirIdentity := []StructureIdentityPart{{Capture: structureIdentityDirectoryCapture}}
-	rules := []RuleEntry{
-		smWorkRule("work-image", sdkdto.ResourceTypeImage,
-			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: dirIdentity}}),
-		smNoteRule("note-dir", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{任意}`, ".txt")}, dirIdentity)}),
-	}
-	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
-	if len(res.Works) != 3 {
-		t.Fatalf("图集两图各成一件+别卷一图应共 3 件，实际 %d（%v）", len(res.Works), workKeysForTest(res))
-	}
-	for _, key := range []string{"f:图集/a.jpg", "f:图集/b.jpg"} {
-		w := smWorkOf(t, res, key)
-		if len(w.Notes) != 1 || w.Notes[0].Name != "说明" || !reflect.DeepEqual(w.Notes[0].Files, []string{"图集/c.txt"}) {
-			t.Fatalf("说明应挂到同目录的全部作品（%s）: %+v", key, w.Notes)
+	// a.txt/b.txt：按范围表回落为文档单文件作品，行注记带文档轨名、在导入范围。
+	for _, rel := range []string{"a.txt", "b.txt"} {
+		wb := smWorkOf(t, res, "f:"+rel)
+		if wb.RuleID != "" || wb.WorkType != sdkdto.ResourceTypeDocument || wb.MainFile != rel {
+			t.Fatalf("%s 应回落为文档单文件作品: %+v", rel, *wb)
 		}
-	}
-	if w := smWorkOf(t, res, "f:别卷/a.jpg"); len(w.Notes) != 0 {
-		t.Fatalf("异目录的同名图片不应挂到别卷的说明: %+v", w.Notes)
-	}
-	n := smFileNoteOf(t, res, "图集/c.txt")
-	if !reflect.DeepEqual(n.WorkKeys, []string{"f:图集/a.jpg", "f:图集/b.jpg"}) || n.TrackRole != "" || !n.InImportScope {
-		t.Fatalf("说明文件行注记不符（属 2 件作品）: %+v", n)
+		nb := smFileNoteOf(t, res, rel)
+		if nb.UnformedReason != "" || nb.TrackRole != sdkdto.StoreRoleDocument || !nb.InImportScope {
+			t.Fatalf("%s 行注记不符（已按单文件作品处理）: %+v", rel, *nb)
+		}
 	}
 }
 
@@ -462,9 +392,9 @@ func TestStructureScenario8WorksetWithSeqGroup(t *testing.T) {
 
 // TestStructureScenario9TwoContainersSharedMembers 场景9＋对账结论 3.2「视频
 // 至少一件、可多件→多份主文件各成一件」：同一作品两种封装各成一件，字幕、
-// 封面、说明文件两件共用（文件行属 N 件作品）。
+// 封面两件共用（文件行属 N 件作品）。
 func TestStructureScenario9TwoContainersSharedMembers(t *testing.T) {
-	files := []ScanFile{smFile("001.mp4"), smFile("001.mkv"), smFile("001.srt"), smFile("001.jpg"), smFile("001.txt")}
+	files := []ScanFile{smFile("001.mp4"), smFile("001.mkv"), smFile("001.srt"), smFile("001.jpg")}
 	rules := []RuleEntry{
 		smWorkRule("work-video", sdkdto.ResourceTypeVideo,
 			[]StructureTrack{
@@ -478,7 +408,6 @@ func TestStructureScenario9TwoContainersSharedMembers(t *testing.T) {
 				{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}`, ".srt")}, Identity: smWorkIdentity()},
 				{Role: sdkdto.StoreRoleThumbnail, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()},
 			}),
-		smNoteRule("note-desc", []StructureNote{smNote("说明文件", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())}),
 	}
 	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
 	if len(res.Works) != 2 {
@@ -492,15 +421,12 @@ func TestStructureScenario9TwoContainersSharedMembers(t *testing.T) {
 		if got := smTrackFiles(t, w, sdkdto.StoreRoleThumbnail); !reflect.DeepEqual(got, []string{"001.jpg"}) {
 			t.Fatalf("%s 封面成员不符: %v", key, got)
 		}
-		if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"001.txt"}) {
-			t.Fatalf("%s 说明文件应共用: %+v", key, w.Notes)
-		}
 		if len(w.Incomplete) != 0 {
 			t.Fatalf("%s 不应记不完整: %v", key, w.Incomplete)
 		}
 	}
 	// 共用的文件行属 2 件作品。
-	for _, rel := range []string{"001.srt", "001.jpg", "001.txt"} {
+	for _, rel := range []string{"001.srt", "001.jpg"} {
 		n := smFileNoteOf(t, res, rel)
 		if !reflect.DeepEqual(n.WorkKeys, []string{"f:001.mp4", "f:001.mkv"}) {
 			t.Fatalf("%s 应属 2 件作品: %v", rel, n.WorkKeys)
@@ -870,28 +796,6 @@ func TestStructureExtraGroupingConditions(t *testing.T) {
 	}
 }
 
-// TestStructureNoteEmptyIdentityNotAttached 说明文件标识为空不挂（决策18，阶段
-// 2 退出标准）：说明项恒可选——标识留空的说明项命中文件不挂靠任何作品、不认
-// 领，按范围表回落单文件作品，不影响作品成立。
-func TestStructureNoteEmptyIdentityNotAttached(t *testing.T) {
-	files := []ScanFile{smFile("a.jpg"), smFile("a.txt")}
-	rules := []RuleEntry{
-		smWorkRule("work-image", sdkdto.ResourceTypeImage,
-			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()}}),
-		smNoteRule("note-desc", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, nil)}),
-	}
-	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
-	w := smWorkOf(t, res, "f:a.jpg")
-	if len(w.Notes) != 0 {
-		t.Fatalf("标识为空的说明项不应挂靠: %+v", w.Notes)
-	}
-	// a.txt：说明命中但标识为空——不挂、不认领，按范围表回落文档单文件作品。
-	n := smFileNoteOf(t, res, "a.txt")
-	if !reflect.DeepEqual(n.WorkKeys, []string{"f:a.txt"}) || n.TrackRole != sdkdto.StoreRoleDocument {
-		t.Fatalf("标识为空的说明文件应按范围表回落单文件作品: %+v", n)
-	}
-}
-
 // TestStructureIncompleteMissingRequiredTrack 必含轨缺失记「不完整」：自定义
 // 类型第二个必含轨没有成员——作品照常成件并记「不完整：缺少」。
 func TestStructureIncompleteMissingRequiredTrack(t *testing.T) {
@@ -1064,55 +968,6 @@ func TestStructureWorksetArchiveOrderFirstCome(t *testing.T) {
 	}
 }
 
-// TestStructureNoteIdentityInlineOnly 说明项标识的行内独占（对账：旧
-// TestGroupingMetadataBindingZeroDrift 的零漂移锚）：说明项标识与资源轨标识都
-// 只读本规则命中行内的捕获与{所在目录}，不读库级群卡键——库级群卡键兜底仅
-// 授权给作品集归集依据选「序列群键」的行内缺席兜底（worksetGroupingValue）；
-// 即使库级索引含该文件，行内标识对不上的说明文件也不挂靠（回落范围表单文件
-// 作品）。
-func TestStructureNoteIdentityInlineOnly(t *testing.T) {
-	files := []ScanFile{smFile("无题/无题_01.jpg"), smFile("无题/无题_03.txt")}
-	mainSeq := structureSeqRow(`{作品}_{序号}`)
-	mainSeq.Condition.Attach = []CondxAttach{{Kind: CondxAttachSeqMemberType, Types: []string{"image"}}}
-	rules := []RuleEntry{
-		smWorkRule("work-image", sdkdto.ResourceTypeImage,
-			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{mainSeq}, Identity: smWorkIdentity()}}),
-		smNoteRule("note-desc", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())}),
-	}
-	// 库级索引确含说明文件（夹具活性：说明项通路不接库级兜底，txt 不因库级键
-	// 挂进图片作品——其行内标识「无题_03」与主文件标识「无题」不等值）。
-	groupKeys := libraryGroupKeyIndex{"无题/无题_03.txt": "无题"}
-	res := matchStructures(files, files, rules, nil, smTypeIndex(), groupKeys)
-	n := smFileNoteOf(t, res, "无题/无题_03.txt")
-	for _, k := range n.WorkKeys {
-		if k == "f:无题/无题_01.jpg" {
-			t.Fatalf("说明文件不得经库级群卡键挂进图片作品（行内独占）: %+v", n)
-		}
-	}
-	// 不挂也不记未成件（决策25——未成件注记不再涉及说明文件），不落轨。
-	if n.TrackRole == sdkdto.StoreRoleImage || n.UnformedReason != "" {
-		t.Fatalf("说明项应不挂不标（行内标识不等值，未挂不记未成件——决策25）: %+v", n)
-	}
-	// 夹具活性：同一库级索引形态下作品集规则可把两件作品归集成集（对照面——
-	// 集归属通路在场：归集依据=序列群键经成员条件序列行行内取值）。
-	wsRules := []RuleEntry{smWorksetRule("set-seq",
-		[]StructureMember{{Rows: []CondxRow{structureSeqRow(`{作品}_{序号}`)}}},
-		&StructureGrouping{Mode: StructureGroupingSeqKey},
-		smWorkIdentity())}
-	res2 := matchStructures(files, files, wsRules, nil, smTypeIndex(), groupKeys)
-	found := false
-	for i := range res2.Worksets {
-		for _, k := range res2.Worksets[i].MemberWorkKeys {
-			if k == "f:无题/无题_03.txt" {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("夹具缺损：作品集规则应把两件作品归集成集（对照面）: %+v", res2.Worksets)
-	}
-}
-
 // TestStructureTrackBooleanShapeGate 轨成员判定读布尔形态字面（对账：旧
 // TestAggregationBooleanShapeGate/TestConnectorLiteralMembership 的成员判定
 // 内核锚）：轨行支持括号子组、行级非与行间 and——主文件轨 =（{作品}.mp4）且
@@ -1171,9 +1026,7 @@ func smExtractDeclsOf(t *testing.T, decisions []FileDecision, rel string) map[st
 // TestStructureExtractionMemberValues 提取求值一步·取值面（决策22 第 2/3/4
 // 条）：提取动作按卡引用，成员文件各自从「它实际命中的那一行」的卡命中上下文
 // 取值——主文件取主文件卡、字幕成员取字幕卡；单文件作品即它自己；未成件文件
-// （003.srt 无主文件成组）不产声明；声明归属产出规则、来源=文件名解析。说明
-// 成员不产提取声明（决策25 收窄——说明规则没有提取动作，说明文件只走内容绑
-// 定通路送正文）。
+// （003.srt 无主文件成组）不产声明；声明归属产出规则、来源=文件名解析。
 func TestStructureExtractionMemberValues(t *testing.T) {
 	rules := smScenario1Rules()
 	rules[0].Extractions = []ExtractionAction{
@@ -1197,10 +1050,6 @@ func TestStructureExtractionMemberValues(t *testing.T) {
 	// 字幕成员=字幕卡取值。
 	if got := smExtractDeclsOf(t, decisions, "001.srt"); got["author=001"] != "work-video" {
 		t.Fatalf("001.srt 字幕成员应取字幕卡值 author=001: %v", got)
-	}
-	// 说明成员零提取声明（决策25 收窄）。
-	if got := smExtractDeclsOf(t, decisions, "001.txt"); len(got) != 0 {
-		t.Fatalf("说明成员不应有提取声明（决策25——说明规则没有提取动作）: %v", got)
 	}
 	// 未成件文件不产声明（003.srt 无主文件成组——技术要点十第 2 条）。
 	if got := smExtractDeclsOf(t, decisions, "003.srt"); len(got) != 0 {
@@ -1296,143 +1145,389 @@ func TestStructureExtractionDeterminismWithRules(t *testing.T) {
 	}
 }
 
-// —— 说明规则挂靠步（决策25·技术要点十）——
+// —— 说明规则的配对求值（CF 决策26/27——主文件模式×说明文件模式×文件间关系，
+// 在成件之前求值、产出主文件上的内容声明）——
 
-// TestStructureNoteRuleCrossTypeBind 决策25 补断言一：一条说明规则同时挂到视
-// 频作品与图片作品（查找范围=全部已成立作品，跨规则、跨作品类型）。
-func TestStructureNoteRuleCrossTypeBind(t *testing.T) {
-	files := []ScanFile{smFile("甲.mp4"), smFile("甲.jpg"), smFile("甲.txt")}
-	rules := []RuleEntry{
-		smWorkRule("work-video", sdkdto.ResourceTypeVideo,
-			[]StructureTrack{{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()}}),
-		smWorkRule("work-image", sdkdto.ResourceTypeImage,
-			[]StructureTrack{{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{smFileExtRow(`{作品}`, ".jpg")}, Identity: smWorkIdentity()}}),
-		smNoteRule("note-desc", []StructureNote{smNote("说明文本", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())}),
+// smNoteRule 构造启用的说明规则（CF 决策26/27 落档形：主文件模式 target＋说明
+// 文件模式 source＋文件间关系 link；content 为内容去向）。
+func smNoteRule(id string, notes []StructureNote) RuleEntry {
+	return RuleEntry{
+		ID: id, Description: id, Source: RuleSourceManual, Enabled: true,
+		Category:  RuleCategoryNote,
+		Structure: &RuleStructure{Notes: notes},
 	}
+}
+
+// smNote 构造一份说明项（target/source 各为一行条件；equal 单对 target/source
+// 拼接行、可另加 sameDirectory）。
+func smNote(name, targetTpl, targetExt, sourceTpl, sourceExt string,
+	targetParts, sourceParts []StructureNoteLinkPart, sameDir bool) StructureNote {
+	row := func(tpl, ext string) CondxRow {
+		return smFileExtRow(tpl, ext)
+	}
+	link := &StructureNoteLink{SameDirectory: sameDir}
+	if targetParts != nil {
+		link.Equal = []StructureNoteLinkPair{{Target: targetParts, Source: sourceParts}}
+	}
+	return StructureNote{
+		Name:   name,
+		Target: &StructureNotePattern{Rows: []CondxRow{row(targetTpl, targetExt)}},
+		Source: &StructureNotePattern{Rows: []CondxRow{row(sourceTpl, sourceExt)}},
+		Link:   link,
+		Content: []MetadataDimension{DimDescription},
+	}
+}
+
+// smCap 占位项（捕获＋位次）；smLit 字面项。
+func smCap(name string, occur int) StructureNoteLinkPart {
+	return StructureNoteLinkPart{Capture: name, Occur: occur}
+}
+
+func smLit(v string) StructureNoteLinkPart {
+	return StructureNoteLinkPart{Literal: v}
+}
+
+// smNoteDeclsOf 按相对路径取配对求值产出的内容声明序列。
+func smNoteDeclsOf(t *testing.T, res *structureMatchResult, rel string) []MetadataDeclaration {
+	t.Helper()
+	decls, ok := res.NoteDecls[rel]
+	if !ok || len(decls) == 0 {
+		t.Fatalf("配对求值应有 %s 上的内容声明（现有 %d 个落点）", rel, len(res.NoteDecls))
+	}
+	return decls
+}
+
+// TestCFScenario1SameNameSingleFile 场景1（同名配对·单文件作品）：a.jpg 配
+// a.txt，{名} 相等——描述进 a.jpg；a.jpg 单文件成件；a.txt 认领不导入。
+func TestCFScenario1SameNameSingleFile(t *testing.T) {
+	files := []ScanFile{smFile("a.jpg"), smFile("a.txt")}
+	files[0].CompanionText = ""
+	files[1].CompanionText = "封面说明正文"
+	rules := []RuleEntry{smNoteRule("note-pair", []StructureNote{
+		smNote("说明", `{作品}`, ".jpg", `{作品}`, ".txt",
+			[]StructureNoteLinkPart{smCap("work", 1)}, []StructureNoteLinkPart{smCap("work", 1)}, false),
+	})}
 	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
-	if len(res.Works) != 2 {
-		t.Fatalf("视频与图片各成一件作品，实际 %d（%v）", len(res.Works), workKeysForTest(res))
+	decls := smNoteDeclsOf(t, res, "a.jpg")
+	if len(decls) != 1 || decls[0].Dimension != DimDescription || decls[0].Value != "封面说明正文" ||
+		decls[0].Source != SourceContent || decls[0].RuleID != "note-pair" {
+		t.Fatalf("a.jpg 应得到说明文件正文的描述声明: %+v", decls)
 	}
-	wv := smWorkOf(t, res, "f:甲.mp4")
-	wi := smWorkOf(t, res, "f:甲.jpg")
-	if len(wv.Notes) != 1 || !reflect.DeepEqual(wv.Notes[0].Files, []string{"甲.txt"}) || wv.Notes[0].RuleID != "note-desc" {
-		t.Fatalf("说明规则应挂到视频作品: %+v", wv.Notes)
+	// a.jpg 单文件成件（范围表 image 作品）。
+	w := smWorkOf(t, res, "f:a.jpg")
+	if w.WorkType != sdkdto.ResourceTypeImage || w.MainFile != "a.jpg" {
+		t.Fatalf("a.jpg 应单文件成件: %+v", *w)
 	}
-	if len(wi.Notes) != 1 || !reflect.DeepEqual(wi.Notes[0].Files, []string{"甲.txt"}) || wi.Notes[0].RuleID != "note-desc" {
-		t.Fatalf("同一条说明规则应同时挂到图片作品: %+v", wi.Notes)
-	}
-	// 说明文件行注记：属两件作品、在导入范围。
-	n := smFileNoteOf(t, res, "甲.txt")
-	if !reflect.DeepEqual(n.WorkKeys, []string{"f:甲.mp4", "f:甲.jpg"}) || !n.InImportScope {
-		t.Fatalf("说明文件行注记不符（属 2 件作品）: %+v", n)
-	}
-}
-
-// TestStructureNoteRuleArchiveOrderIndependent 决策25 补断言二：说明规则在档
-// 案序中排作品规则前面或后面，挂靠结果相同（位置不影响能挂到哪件作品——查找
-// 范围恒为全部已成立作品）。
-func TestStructureNoteRuleArchiveOrderIndependent(t *testing.T) {
-	files := smScenario1Files()
-	noteRule := smNoteRule("note-desc", []StructureNote{smNote("说明文件", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())})
-	workRules := smScenario1Rules()[:1] // 只取作品规则（smScenario1Rules 的第 0 条）
-	before := matchStructures(files, files, append([]RuleEntry{noteRule}, workRules...), nil, smTypeIndex(), nil)
-	after := matchStructures(files, files, append(workRules, noteRule), nil, smTypeIndex(), nil)
-	if !reflect.DeepEqual(before.Works, after.Works) {
-		t.Fatalf("说明规则排作品规则前/后，作品清单（含说明挂靠）应相同:\n前 %+v\n后 %+v", before.Works, after.Works)
-	}
-	if !reflect.DeepEqual(before.Files, after.Files) {
-		t.Fatalf("说明规则排作品规则前/后，文件行注记应相同:\n前 %+v\n后 %+v", before.Files, after.Files)
-	}
-	// 夹具活性：说明确实挂上了（1 件作品各带说明）。
-	w := smWorkOf(t, after, "f:001.mp4")
-	if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"001.txt"}) {
-		t.Fatalf("夹具缺损：说明文件应挂到作品: %+v", w.Notes)
+	// a.txt 认领不导入（说明文件与作品解耦）。
+	note := smFileNoteOf(t, res, "a.txt")
+	if len(note.WorkKeys) != 0 || note.InImportScope || len(note.NoteRuleIDs) != 1 || note.NoteTargets != 1 {
+		t.Fatalf("a.txt 应认领不导入并登记配对: %+v", note)
 	}
 }
 
-// TestStructureNoteRuleFirstCome 决策25 补断言三：两条说明规则争同一文件时靠
-// 前者先（已被在先说明规则认领的文件不再改挂）。
-func TestStructureNoteRuleFirstCome(t *testing.T) {
-	files := []ScanFile{smFile("001.mp4"), smFile("001.txt")}
-	workRule := smWorkRule("work-video", sdkdto.ResourceTypeVideo,
-		[]StructureTrack{{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()}})
-	first := smNoteRule("note-first", []StructureNote{smNote("首个说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())})
-	second := smNoteRule("note-second", []StructureNote{smNote("次个说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())})
-	res := matchStructures(files, files, []RuleEntry{workRule, first, second}, nil, smTypeIndex(), nil)
-	w := smWorkOf(t, res, "f:001.mp4")
-	if len(w.Notes) != 1 || w.Notes[0].Name != "首个说明" || w.Notes[0].RuleID != "note-first" {
-		t.Fatalf("靠前的说明规则应先挂（靠后者不再改挂）: %+v", w.Notes)
-	}
-	// 档案序对调：次个说明排前——挂靠来源随之（口径=说明规则间的先到先得）。
-	res2 := matchStructures(files, files, []RuleEntry{workRule, second, first}, nil, smTypeIndex(), nil)
-	w2 := smWorkOf(t, res2, "f:001.mp4")
-	if len(w2.Notes) != 1 || w2.Notes[0].Name != "次个说明" || w2.Notes[0].RuleID != "note-second" {
-		t.Fatalf("对调后应仍靠前者先: %+v", w2.Notes)
-	}
-}
-
-// TestStructureNoteRuleKeyCompositionEquality 决策25 补断言四（等值谓词=标识并
-// 组键，与轨挂靠同口径）：作品规则标识={作者}+字面「_」+{作品号}、说明规则标识
-// =单占位词 {作品}——两者呈现拼接串同为「甲_01」但并组键不同（字面分隔项参与
-// 键），说明文件不得因呈现串撞车误挂（边界：说明想按目录挂，资源轨的标识也得
-// 恰好是 {所在目录} 一项、不能多带别的项——同一口径的另一面）。
-func TestStructureNoteRuleKeyCompositionEquality(t *testing.T) {
-	files := []ScanFile{smFile("甲_01.mp4"), smFile("甲_01.txt")}
-	workRule := smWorkRule("work-video", sdkdto.ResourceTypeVideo,
-		[]StructureTrack{{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作者}_{作品号}`, ".mp4")},
-			Identity: []StructureIdentityPart{{Capture: "author"}, {Literal: "_"}, {Capture: "workid"}}}})
-	noteRule := smNoteRule("note-txt", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{作品}`, ".txt")}, smWorkIdentity())})
-	res := matchStructures(files, files, []RuleEntry{workRule, noteRule}, nil, smTypeIndex(), nil)
-	w := smWorkOf(t, res, "f:甲_01.mp4")
-	if len(w.Notes) != 0 {
-		t.Fatalf("并组键不同的同串标识不得互挂（等值谓词=并组键）: %+v", w.Notes)
-	}
-	// 夹具活性：说明标识改为同构拼接（{作者}+_+{作品号} 的 .txt 行）即挂上。
-	noteRule2 := smNoteRule("note-txt", []StructureNote{smNote("说明", []CondxRow{smFileExtRow(`{作者}_{作品号}`, ".txt")},
-		[]StructureIdentityPart{{Capture: "author"}, {Literal: "_"}, {Capture: "workid"}})})
-	res2 := matchStructures(files, files, []RuleEntry{workRule, noteRule2}, nil, smTypeIndex(), nil)
-	w2 := smWorkOf(t, res2, "f:甲_01.mp4")
-	if len(w2.Notes) != 1 || !reflect.DeepEqual(w2.Notes[0].Files, []string{"甲_01.txt"}) {
-		t.Fatalf("同构拼接标识应等值挂上: %+v", w2.Notes)
-	}
-}
-
-// TestStructureNoteRuleDualIdentityWithTrack 双重身份分属两条规则（决策25·边
-// 界条件）：同一文件既被作品规则认作轨成员、又被说明规则认作说明文件——照常
-// 落轨并提供内容（说明规则挂靠步不受作品规则认领面限制）。
-func TestStructureNoteRuleDualIdentityWithTrack(t *testing.T) {
-	files := []ScanFile{smFile("001.mp4"), smFile("001.srt"), smFile("001.nfo")}
+// TestCFScenario2SameNameMultiFileWork 场景2（同名配对·多文件作品）：001.mp4
+// 为作品主文件——描述落在主文件上；001.txt 认领不导入、不进作品轨。
+func TestCFScenario2SameNameMultiFileWork(t *testing.T) {
+	files := []ScanFile{smFile("001.mp4"), smFile("001.srt"), smFile("001.txt")}
+	files[2].CompanionText = "第一话梗概"
 	rules := []RuleEntry{
-		smWorkRule("work-video", sdkdto.ResourceTypeVideo,
-			[]StructureTrack{
-				{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()},
-				{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}`, ".srt")}, Identity: smWorkIdentity()},
-			}),
-		smNoteRule("note-nfo", []StructureNote{
-			smNote("字幕说明", []CondxRow{smFileExtRow(`{作品}`, ".srt")}, smWorkIdentity()),
-			smNote("同名说明", []CondxRow{smFileExtRow(`{作品}`, ".nfo")}, smWorkIdentity()),
+		smScenario1Rules()[0],
+		smNoteRule("note-pair", []StructureNote{
+			smNote("说明", `{作品}`, ".mp4", `{作品}`, ".txt",
+				[]StructureNoteLinkPart{smCap("work", 1)}, []StructureNoteLinkPart{smCap("work", 1)}, false),
 		}),
 	}
 	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	decls := smNoteDeclsOf(t, res, "001.mp4")
+	if len(decls) != 1 || decls[0].Value != "第一话梗概" {
+		t.Fatalf("描述应落主文件 001.mp4: %+v", decls)
+	}
+	// 主文件与字幕轨照常成件（配对求值不认领主文件）；001.txt 不进任何轨。
 	w := smWorkOf(t, res, "f:001.mp4")
-	if got := smTrackFiles(t, w, "subtitle"); !reflect.DeepEqual(got, []string{"001.srt"}) {
-		t.Fatalf("字幕轨成员不符: %v", got)
+	if got := smTrackFiles(t, w, sdkdto.StoreRoleVideoMain); !reflect.DeepEqual(got, []string{"001.mp4"}) {
+		t.Fatalf("主文件轨成员不符: %v", got)
 	}
-	// .srt 兼任说明文件：既落轨又供内容（轨成员不被说明规则认领面拦下）；
-	// .nfo 只作说明（说明项声明序物化：字幕说明在前、同名说明在后）。
-	if len(w.Notes) != 2 || !reflect.DeepEqual(w.Notes[0].Files, []string{"001.srt"}) ||
-		w.Notes[0].Name != "字幕说明" ||
-		!reflect.DeepEqual(w.Notes[1].Files, []string{"001.nfo"}) || w.Notes[1].Name != "同名说明" {
-		t.Fatalf("轨成员与独立说明都应挂为说明成员（双重身份分属两条规则）: %+v", w.Notes)
+	note := smFileNoteOf(t, res, "001.txt")
+	if len(note.WorkKeys) != 0 || note.InImportScope || note.TrackRole != "" {
+		t.Fatalf("001.txt 认领不导入（不在导入范围、不入任何轨）: %+v", note)
 	}
-	// .srt 行注记：轨名=subtitle（主身份）、属作品；.nfo 行注记：无轨名、无未成
-	// 件注记。
-	nsrt := smFileNoteOf(t, res, "001.srt")
-	if nsrt.TrackRole != "subtitle" || !reflect.DeepEqual(nsrt.WorkKeys, []string{"f:001.mp4"}) {
-		t.Fatalf("双重身份文件行注记应带轨名与作品键: %+v", nsrt)
-	}
-	nnfo := smFileNoteOf(t, res, "001.nfo")
-	if nnfo.TrackRole != "" || nnfo.UnformedReason != "" {
-		t.Fatalf("说明文件不应落轨、不应记未成件: %+v", nnfo)
+	if len(note.NoteRuleIDs) != 1 || note.NoteTargets != 1 {
+		t.Fatalf("001.txt 行注记应登记说明规则与配对数: %+v", note)
 	}
 }
+
+// TestCFScenario3OneNoteWholeDirectory 场景3（一份说明给全目录）：关系只有
+// 「同一目录」——目录下每张图都得到这份说明的描述；跨目录的图片配不到。
+func TestCFScenario3OneNoteWholeDirectory(t *testing.T) {
+	files := []ScanFile{smFile("卷一/说明.txt"), smFile("卷一/01.jpg"), smFile("卷一/02.jpg"), smFile("卷二/03.jpg")}
+	files[0].CompanionText = "全目录总说明"
+	rules := []RuleEntry{smNoteRule("note-dir", []StructureNote{
+		smNote("说明", `{任意}`, ".jpg", `说明`, ".txt", nil, nil, true),
+	})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	for _, rel := range []string{"卷一/01.jpg", "卷一/02.jpg"} {
+		decls := smNoteDeclsOf(t, res, rel)
+		if len(decls) != 1 || decls[0].Value != "全目录总说明" {
+			t.Fatalf("%s 应得到同目录说明的描述: %+v", rel, decls)
+		}
+	}
+	if _, ok := res.NoteDecls["卷二/03.jpg"]; ok {
+		t.Fatalf("跨目录图片不应配到（同一目录关系不成立）: %+v", res.NoteDecls["卷二/03.jpg"])
+	}
+	// 说明文件自身（命中 source）认领不导入；notes 行注记登记两条配对。
+	note := smFileNoteOf(t, res, "卷一/说明.txt")
+	if note.NoteTargets != 2 || len(note.WorkKeys) != 0 || note.InImportScope {
+		t.Fatalf("说明文件应登记两条配对且不导入: %+v", note)
+	}
+}
+
+// TestCFScenario4CompositeConcatLink 场景4（同目录且两段拼接相等）：主文件
+// `{集名} 第{序号}话.mp4`（捕获 setname/seq）配说明 `{作品}.txt`（捕获 work=
+// 整段基名「甲-01」）——两边没有同名占位词，靠拼接行对上（target={集名}+字面
+// -+{序号} 与 source={work} 各自拼出同值）；「同一目录」防跨目录误配。
+func TestCFScenario4CompositeConcatLink(t *testing.T) {
+	files := []ScanFile{
+		smFile("甲卷/甲 第01话.mp4"), smFile("甲卷/甲 第02话.mp4"),
+		smFile("甲卷/甲-01.txt"), smFile("甲卷/甲-02.txt"),
+		smFile("乙卷/甲-01.txt"),
+	}
+	files[2].CompanionText = "第一话说明"
+	files[3].CompanionText = "第二话说明"
+	files[4].CompanionText = "乙卷同名说明"
+	rules := []RuleEntry{smNoteRule("note-concat", []StructureNote{
+		smNote("说明", `{集名} 第{序号}话`, ".mp4", `{作品}`, ".txt",
+			[]StructureNoteLinkPart{smCap("setname", 1), smLit("-"), smCap("seq", 1)},
+			[]StructureNoteLinkPart{smCap("work", 1)}, true),
+	})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	d1 := smNoteDeclsOf(t, res, "甲卷/甲 第01话.mp4")
+	if len(d1) != 1 || d1[0].Value != "第一话说明" {
+		t.Fatalf("拼接+同目录应配到第一话: %+v", d1)
+	}
+	d2 := smNoteDeclsOf(t, res, "甲卷/甲 第02话.mp4")
+	if len(d2) != 1 || d2[0].Value != "第二话说明" {
+		t.Fatalf("拼接+同目录应配到第二话: %+v", d2)
+	}
+	// 乙卷/甲-01.txt：拼接等值成立但「同一目录」不成立——不配（防跨目录误配）。
+	if note := smFileNoteOf(t, res, "乙卷/甲-01.txt"); note.NoteTargets != 0 {
+		t.Fatalf("跨目录同名说明不应配对（同一目录关系不成立）: %+v", note)
+	}
+}
+
+// TestCFScenario4bOccurPosition 占位项位次（CF 决策5·自决）：同一模板里同一
+// 占位词出现多次时按位次区分——target 取位2+位1 拼出的值与 source 取位1+位2
+// 相同才配对；位次寻址错位（都取同位）则配不上（模板语法要求相邻占位词之间有
+// 分隔字面，两侧各用不同分隔形）。
+func TestCFScenario4bOccurPosition(t *testing.T) {
+	files := []ScanFile{smFile("1x2.mp4"), smFile("2-1.txt")}
+	files[1].CompanionText = "位次说明"
+	rules := []RuleEntry{smNoteRule("note-occur", []StructureNote{
+		smNote("说明", `{集名}x{集名}`, ".mp4", `{集名}-{集名}`, ".txt",
+			[]StructureNoteLinkPart{smCap("setname", 2), smCap("setname", 1)},
+			[]StructureNoteLinkPart{smCap("setname", 1), smCap("setname", 2)}, false),
+	})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	// target 位1=1 位2=2，拼接行取位2+位1 拼出 "21"；source 位1=2 位2=1，拼接行
+	// 取位1+位2 拼出 "21"——相等才配对。
+	decls := smNoteDeclsOf(t, res, "1x2.mp4")
+	if len(decls) != 1 || decls[0].Value != "位次说明" {
+		t.Fatalf("位次寻址应对上（两边拼出同值 21）: %+v", decls)
+	}
+}
+
+// TestCFScenario5ManyToManyPending 场景5（一份说明配多件、一件配多份）：一份
+// 说明文件配两个主文件（多对多的「一对多」侧）；同一主文件被两条说明规则配上
+// 同一维度——两个值并存（声明落位两条），落位接线后进待裁决（声明7）。
+func TestCFScenario5ManyToManyPending(t *testing.T) {
+	files := []ScanFile{smFile("a.mp4"), smFile("a甲.txt"), smFile("a乙.txt")}
+	files[1].CompanionText = "甲说明"
+	files[2].CompanionText = "乙说明"
+	rules := []RuleEntry{
+		smNoteRule("note-1", []StructureNote{
+			smNote("说明甲", `{作品}`, ".mp4", `{作品}甲`, ".txt",
+				[]StructureNoteLinkPart{smCap("work", 1)}, []StructureNoteLinkPart{smCap("work", 1)}, false),
+		}),
+		smNoteRule("note-2", []StructureNote{
+			smNote("说明乙", `{作品}`, ".mp4", `{作品}乙`, ".txt",
+				[]StructureNoteLinkPart{smCap("work", 1)}, []StructureNoteLinkPart{smCap("work", 1)}, false),
+		}),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	decls := smNoteDeclsOf(t, res, "a.mp4")
+	if len(decls) != 2 || decls[0].Value != "甲说明" || decls[1].Value != "乙说明" ||
+		decls[0].RuleID != "note-1" || decls[1].RuleID != "note-2" {
+		t.Fatalf("同一主文件配多份说明应按规则序各得一条声明: %+v", decls)
+	}
+	// 落位接线（现行合成）：同维两值进待裁决（description 为 union 维——两值
+	// 并存于终选；进待裁决的是 highTrust 维。此断言锚「两条声明都落位」——
+	// 待裁决路径由 union/策略面承载）。
+	conclusions := MergedRecognition(files, rules, nil, nil)
+	applyNoteContentConclusions(conclusions, res, rules, nil)
+	c := aggConclusionOf(t, conclusions, "a.mp4")
+	count := 0
+	for _, d := range c.Final {
+		if d.Source == SourceContent {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Fatalf("两份说明的正文都应落主文件终选（union 并存）: %+v", c.Final)
+	}
+	// 高可信维的两份说明正文互异进待裁决（声明7）——用 title 维的说明规则补锚。
+	titleRules := []RuleEntry{
+		smNoteRule("note-t1", []StructureNote{{
+			Name:   "标题甲",
+			Target: &StructureNotePattern{Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}},
+			Source: &StructureNotePattern{Rows: []CondxRow{smFileExtRow(`{作品}甲`, ".txt")}},
+			Link: &StructureNoteLink{Equal: []StructureNoteLinkPair{{
+				Target: []StructureNoteLinkPart{smCap("work", 1)},
+				Source: []StructureNoteLinkPart{smCap("work", 1)},
+			}}},
+			Content: []MetadataDimension{DimTitle},
+		}}),
+		smNoteRule("note-t2", []StructureNote{{
+			Name:   "标题乙",
+			Target: &StructureNotePattern{Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}},
+			Source: &StructureNotePattern{Rows: []CondxRow{smFileExtRow(`{作品}乙`, ".txt")}},
+			Link: &StructureNoteLink{Equal: []StructureNoteLinkPair{{
+				Target: []StructureNoteLinkPart{smCap("work", 1)},
+				Source: []StructureNoteLinkPart{smCap("work", 1)},
+			}}},
+			Content: []MetadataDimension{DimTitle},
+		}}),
+	}
+	conclusions = MergedRecognition(files, titleRules, nil, nil)
+	resT := matchStructures(files, files, titleRules, nil, smTypeIndex(), nil)
+	applyNoteContentConclusions(conclusions, resT, titleRules, nil)
+	c = aggConclusionOf(t, conclusions, "a.mp4")
+	if len(c.Pending) != 1 || c.Pending[0].Dimension != DimTitle || len(c.Pending[0].Candidates) != 2 {
+		t.Fatalf("高可信维两份说明正文互异应进待裁决（声明7）: %+v", c.Pending)
+	}
+}
+
+// TestCFScenario6NoteTargetHitsSubtitle 场景6（主文件模式命中字幕）：target 模
+// 式只写 .srt——描述落在字幕轨成员上（作品主文件没有这份声明）；决策3 的候补
+// 语义由消费面锚（recognition_test.go 的并入冲突裁决链）。
+func TestCFScenario6NoteTargetHitsSubtitle(t *testing.T) {
+	files := []ScanFile{smFile("001.mp4"), smFile("001.srt")}
+	files[1].CompanionText = "字幕组备注"
+	rules := []RuleEntry{
+		smScenario1Rules()[0],
+		smNoteRule("note-srt", []StructureNote{
+			smNote("说明", `{作品}`, ".srt", `{作品}`, ".txt",
+				[]StructureNoteLinkPart{smCap("work", 1)}, []StructureNoteLinkPart{smCap("work", 1)}, false),
+		}),
+	}
+	// 说明文件 .txt 不在场——声明只走另一条 target=.txt 的规则不成立；这里让
+	// 001.txt 也补上（.txt 同时是字幕的说明来源）。
+	files = append(files, func() ScanFile { f := smFile("001.txt"); f.CompanionText = "字幕组备注"; return f }())
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	decls := smNoteDeclsOf(t, res, "001.srt")
+	if len(decls) != 1 || decls[0].Value != "字幕组备注" {
+		t.Fatalf("主文件模式命中的字幕应得到内容声明: %+v", decls)
+	}
+	if _, ok := res.NoteDecls["001.mp4"]; ok {
+		t.Fatal("作品主文件不应得到本规则的声明（模式只写了 .srt）")
+	}
+	// 字幕轨成员身份照常（配对求值不认领主文件命中）。
+	sub := smFileNoteOf(t, res, "001.srt")
+	if sub.TrackRole != "subtitle" || len(sub.WorkKeys) != 1 {
+		t.Fatalf("字幕应照常成轨成员: %+v", sub)
+	}
+}
+
+// TestCFScenario7NoteFileAsTarget 场景7（说明文件自己被当成主文件）：a.txt 是
+// 规则甲的说明文件、又是规则乙的主文件——两路声明都落 a.txt，照常合成；a.txt
+// 认领不导入（说明文件身份）。
+func TestCFScenario7NoteFileAsTarget(t *testing.T) {
+	files := []ScanFile{smFile("a.txt")}
+	files[0].CompanionText = "a 自身正文"
+	rules := []RuleEntry{
+		// 规则甲：a.txt 是自己的说明文件（target=source=同模式、{作品} 相等——
+		// 场景7 的自配形态：值取它自己的正文）。
+		smNoteRule("note-self", []StructureNote{
+			smNote("说明", `{作品}`, ".txt", `{作品}`, ".txt",
+				[]StructureNoteLinkPart{smCap("work", 1)}, []StructureNoteLinkPart{smCap("work", 1)}, false),
+		}),
+	}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	decls := smNoteDeclsOf(t, res, "a.txt")
+	if len(decls) != 1 || decls[0].Value != "a 自身正文" {
+		t.Fatalf("说明文件自己被当成主文件：声明落 a.txt、值取自己的正文: %+v", decls)
+	}
+	note := smFileNoteOf(t, res, "a.txt")
+	if len(note.NoteRuleIDs) != 1 || note.NoteTargets != 1 || note.InImportScope {
+		t.Fatalf("a.txt 说明文件身份照常登记且不导入: %+v", note)
+	}
+}
+
+// TestCFScenario8TargetOutOfImportScope 场景8（主文件不在导入范围）：a.log 命
+// 中主文件模式——描述落在它上面；它不成件、不导入；声明随之不产生任何效果。
+func TestCFScenario8TargetOutOfImportScope(t *testing.T) {
+	files := []ScanFile{smFile("a.log"), smFile("a.txt")}
+	files[0].CompanionText = "日志说明"
+	files[1].CompanionText = "同名说明"
+	rules := []RuleEntry{smNoteRule("note-log", []StructureNote{
+		smNote("说明", `{作品}`, ".log", `{作品}`, ".txt",
+			[]StructureNoteLinkPart{smCap("work", 1)}, []StructureNoteLinkPart{smCap("work", 1)}, false),
+	})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	decls := smNoteDeclsOf(t, res, "a.log")
+	if len(decls) != 1 || decls[0].Value != "同名说明" {
+		t.Fatalf("导入范围外的主文件也应得到配对声明（声明无效果不报错）: %+v", decls)
+	}
+	note := smFileNoteOf(t, res, "a.log")
+	if len(note.WorkKeys) != 0 || note.InImportScope || note.UnformedReason != "" {
+		t.Fatalf("a.log 不成件不导入、无未成件注记: %+v", note)
+	}
+}
+
+// TestCFScenarioLinkNegativeAndEmptyBody 配对负例与正文空（取不到值语义）：
+// equal 不等值不配；sameDirectory 跨目录不配；说明文件正文空/全空白=零声明
+//（配对事实照记）；声明序确定（两轮同输入 NoteDecls 全等）。
+func TestCFScenarioLinkNegativeAndEmptyBody(t *testing.T) {
+	files := []ScanFile{
+		smFile("d1/a.mp4"), smFile("d1/b.txt"),   // 名不等：equal 不成立
+		smFile("d1/c.mp4"), smFile("d2/c.txt"),   // 名等但跨目录：sameDirectory 不成立
+		smFile("d1/e.mp4"), smFile("d1/e.txt"),   // 正文空：零声明
+		smFile("d1/f.mp4"), smFile("d1/f.txt"),   // 正文全空白：零声明
+	}
+	files[1].CompanionText = "b 正文"
+	files[3].CompanionText = "c 正文"
+	files[6].CompanionText = "   "
+	rules := []RuleEntry{smNoteRule("note-neg", []StructureNote{
+		smNote("说明", `{作品}`, ".mp4", `{作品}`, ".txt",
+			[]StructureNoteLinkPart{smCap("work", 1)}, []StructureNoteLinkPart{smCap("work", 1)}, true),
+	})}
+	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.NoteDecls) != 0 {
+		t.Fatalf("负例形态都不应产出声明（名不等/跨目录/正文空/全空白）: %+v", res.NoteDecls)
+	}
+	for _, rel := range []string{"d1/b.txt", "d2/c.txt", "d1/e.txt", "d1/f.txt"} {
+		note := smFileNoteOf(t, res, rel)
+		if len(note.NoteRuleIDs) != 1 {
+			t.Fatalf("%s 的 source 命中应照记（配对成败不裁剪命中登记）: %+v", rel, note)
+		}
+	}
+	if note := smFileNoteOf(t, res, "d2/c.txt"); note.NoteTargets != 0 {
+		t.Fatalf("跨目录说明文件配对数应为 0: %+v", note)
+	}
+	// 确定性：两轮同输入整个产物全等（含配对声明与行注记）。
+	a := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	b := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("两轮同输入应全等（含配对求值产物）")
+	}
+}
+
+// —— 决策3 的终选/候补（作品级消费面断言——投影层把成员轨候补并入，主文件
+// 的内容声明在主导位）：场景1 至场景6 的落位锚在本文件，并入链的裁决与冲突
+// 锚在 recognition_test.go（TestAdjudicateWorkMergeConflictPickMember /
+// TestPanoramaWorkMergeProjection——主文件声明主导位、字幕成员候补位、值等价
+// 去重与冲突清单走 mergeWorkDeclarations 既有面）。
+
+// —— 说明规则挂靠步（决策25·技术要点十）——
+// 【已随 CF 决策26/27 退役删除】本节的决策25 补断言（跨类型挂靠、档案序无关、
+// 先到先得、并组键等值、双重身份）全部建立在「说明项标识查已成立作品」的旧关
+// 联方式上，随 applyNoteRule 一并退役；新语义（主文件模式×说明文件模式×文件
+// 间关系的配对求值与声明落位）的场景1 至场景8 断言由阶段2 重立。

@@ -1056,7 +1056,9 @@ type SnapStructWork struct {
 	MainFile string `json:"mainFile"`
 	// Tracks 为各轨成员（轨按类型规约序；只含有成员的轨）。
 	Tracks []SnapStructTrack `json:"tracks,omitempty"`
-	// Notes 为说明文件（说明项按规则声明序；只含有挂靠文件的说明项）。
+	// Notes 为说明文件（旧快照兼容位）：CF 决策26/27 起说明文件与作品解耦
+	// （配对求值产出主文件上的声明、说明文件不再挂到任何作品上），本字段不再
+	// 有产物面，保留承载决策25 时代旧快照的载入兼容（新识别恒空）。
 	Notes []SnapStructNoteMembers `json:"notes,omitempty"`
 	// Incomplete 为不完整原因（按类型规约轨序；kind=missing/over）。
 	Incomplete []SnapStructIncomplete `json:"incomplete,omitempty"`
@@ -1111,11 +1113,11 @@ type SnapStructWorkset struct {
 
 // SnapStructFileNote 文件行注记（结构匹配产物，快照 v5 起）：structureFileNote
 // 的快照落档形态，随 SnapFile 携带（展示用派生信息：属哪几件作品、轨名、
-// 未成件原因、是否在导入范围）；零值恒不落键（nil 指针）。
+// 未成件原因、是否在导入范围、说明规则的命中登记）；零值恒不落键（nil 指针）。
 type SnapStructFileNote struct {
-	// WorkKeys 为所属作品键（作品清单序；说明成员、被共用的文件各作品都记）。
+	// WorkKeys 为所属作品键（作品清单序；被共用的文件各作品都记）。
 	WorkKeys []string `json:"workKeys,omitempty"`
-	// TrackRole 为轨名（轨道成员的角色值；说明成员为空串）。
+	// TrackRole 为轨名（轨道成员的角色值；非轨成员为空串）。
 	TrackRole string `json:"trackRole,omitempty"`
 	// UnformedRuleID / UnformedRole / UnformedReason 为未成件原因（指向的规则
 	// ID、缺失的必含轨角色与文案；空=无）。
@@ -1124,6 +1126,12 @@ type SnapStructFileNote struct {
 	UnformedReason string `json:"unformedReason,omitempty"`
 	// InImportScope 为是否在导入范围（纳入任一作品=是）。
 	InImportScope bool `json:"inImportScope,omitempty"`
+	// NoteRuleIDs 为说明规则的命中登记（CF 决策26/27；旧快照无此键=空）：说明
+	// 文件模式命中本文件的规则 ID 集——解析视图注明「没有配到任何文件」=本集
+	// 非空且 NoteTargets 为 0。
+	NoteRuleIDs []string `json:"noteRuleIds,omitempty"`
+	// NoteTargets 为本文件作为说明文件配对成功的主文件数（旧快照零值）。
+	NoteTargets int `json:"noteTargets,omitempty"`
 }
 
 // SnapDir 目录树节点（元素1）。
@@ -1717,9 +1725,10 @@ func mergeCarriedStructWorks(snap *RecognitionSnapshot, in aggregateInput) {
 // 的成员文件（主文件+轨成员）去重件数，未成件注记指向本规则的行并入（与提取
 // 段「命中未成件照常登记」同语义）；作品集规则=其名下各集成员作品的主文件件
 // 数（成员条件以作品主文件求值——与旧聚合通道按主文件计同口径）；说明规则
-// （决策25）=其名下各说明项挂靠的说明文件去重件数（来源规则随作品说明成员落
-// 档——SnapStructNoteMembers.RuleID）。三通道（提取/定群/结构）按规则构造互
-// 斥，同一规则不会重复计数。
+// （CF 决策26/27）=配对求值触及的文件去重件数——带该规则内容声明的主文件（终
+// 选内容声明归属该规则）∪ 行注记说明规则登记的说明文件（NoteRuleIDs），与识
+// 别面 structureRuleHitFileSets 的登记口径同构（两边模式命中即登记，配对成败
+// 不裁剪）。三通道（提取/定群/结构）按规则构造互斥，同一规则不会重复计数。
 func structureRuleHitCounts(snap *RecognitionSnapshot) map[string]int {
 	sets := make(map[string]map[string]bool)
 	add := func(ruleID, rel string) {
@@ -1746,13 +1755,8 @@ func structureRuleHitCounts(snap *RecognitionSnapshot) map[string]int {
 				add(w.RuleID, rel)
 			}
 		}
-		// 说明文件不归属作品规则（决策25）：挂靠来源为说明规则，按
-		// SnapStructNoteMembers.RuleID 归账（见下方 note 归集）。
-		for _, n := range w.Notes {
-			for _, rel := range n.Files {
-				add(n.RuleID, rel)
-			}
-		}
+		// 说明文件不归属作品规则（CF 决策26/27——说明文件与作品解耦）：说明
+		// 规则的命中走文件面的内容声明与行注记登记（见下方 note 归集）。
 	}
 	for i := range snap.Worksets {
 		ws := &snap.Worksets[i]
@@ -1761,9 +1765,17 @@ func structureRuleHitCounts(snap *RecognitionSnapshot) map[string]int {
 		}
 	}
 	for i := range snap.Files {
-		note := snap.Files[i].StructNote
-		if note != nil {
-			add(note.UnformedRuleID, snap.Files[i].RelPath)
+		f := &snap.Files[i]
+		for _, decl := range f.Final {
+			if decl.Source == string(SourceContent) {
+				add(decl.RuleID, f.RelPath) // 主文件：带该说明规则的内容声明
+			}
+		}
+		if note := f.StructNote; note != nil {
+			for _, ruleID := range note.NoteRuleIDs {
+				add(ruleID, f.RelPath) // 说明文件：行注记的说明规则登记
+			}
+			add(note.UnformedRuleID, f.RelPath)
 		}
 	}
 	out := make(map[string]int, len(sets))
@@ -1814,21 +1826,24 @@ func snapFileOf(c *FileConclusion, lib *LibraryIndex, assignIdx *assignmentDirIn
 	return file
 }
 
-// snapDeclOf 声明 → 紧凑形态。
+// snapDeclOf 声明 → 紧凑形态（OriginName=供值说明文件名随声明保真——CF 阶段3
+// 加法字段，解析视图「描述来自哪份说明文件」标注的数据位；旧快照零值兼容）。
 func snapDeclOf(decl MetadataDeclaration) SnapDecl {
 	return SnapDecl{
 		Dimension: string(decl.Dimension), Value: decl.Value, Source: string(decl.Source),
 		RoleName: decl.RoleName, RuleID: decl.RuleID, AlsoRuleIDs: decl.AlsoRuleIDs,
-		Truncated: decl.Truncated,
+		Truncated: decl.Truncated, OriginName: decl.OriginName,
 	}
 }
 
 // declOfSnap 紧凑形态 → 声明（创建链把载荷携带的作品级并入声明并回执行期
-// 重算结论时的反向转换，字段一一对应）。
+// 重算结论时的反向转换，字段一一对应；OriginName 随行——载荷复原声明保持
+// 「描述来自哪份说明文件」的呈现事实）。
 func declOfSnap(d SnapDecl) MetadataDeclaration {
 	return MetadataDeclaration{
 		Dimension: MetadataDimension(d.Dimension), Value: d.Value, Source: SourceKind(d.Source),
 		RoleName: d.RoleName, RuleID: d.RuleID, AlsoRuleIDs: d.AlsoRuleIDs, Truncated: d.Truncated,
+		OriginName: d.OriginName,
 	}
 }
 
@@ -2818,57 +2833,42 @@ func previewSnapCandidates(cands []SnapCandidate) []SnapCandidate {
 	return cands
 }
 
-// —— 聚合作品级声明并入（主导文件结论 ∪ 成员伴随说明内容声明）——
+// —— 作品级声明并入（主导文件结论 ∪ 成员轨候补内容声明）——
 //
 // 并入发生在消费面（全景投影与创建链），不进逐文件求值循环：识别快照保持
-// 逐文件结论原样（说明成员与被绑定的轨道成员各自携带内容声明），作品级视图
-// 在投影/创建时点按聚合作品键现算。
+// 逐文件结论原样（主文件与成员轨文件各自携带自己的声明），作品级视图在投影/
+// 创建时点按作品键现算。CF 决策26/27 起说明文件与作品解耦（配对求值产出主文
+// 件上的声明——主文件自己的内容声明已在其终选主导位），成员轨文件上的内容声
+// 明按决策3 只作候补（投影/载荷时点并入，见 contentDeclsByWork）。
 
-// snapCompanionContentRejected / snapCompanionContentUncollected 伴随说明成员
-// 行内容采集状态的投影词汇（contentState 数据位，文案本体是前端呈现事）。
-const (
-	snapCompanionContentRejected    = "rejected"
-	snapCompanionContentUncollected = "uncollected"
-)
+// snapCompanionContentUncollected 伴随说明文件行内容采集状态的投影词汇
+//（contentState 数据位，文案本体是前端呈现事）。
+const snapCompanionContentUncollected = "uncollected"
 
-// companionWorkKeysOf 文件按成员关系的说明成员落点键集（「说明」判定的单一
-// 实现，读文件行注记的作品清单派生信息）：说明成员（无轨角色的所属键成员）在
-// 其所属作品里是说明——被共用的文件各作品都记键（一份说明挂多件作品时每件
-// 各计一次）；轨道成员（轨角色非空）在本作品里是导入轨、非说明（双身份成员
-// 照常导入为轨并提供内容，沿用今天的双重身份——说明项只叠加内容产出）。已知
-// 边界：双身份成员在其它作品里的说明位不再标注（行注记的单轨角色无法区分落
-// 点作品，投影提示位按主身份口径）。返回空=文件不是任何作品的说明成员（导入
-// 成员或独立作品）。
-func companionWorkKeysOf(f *SnapFile) []string {
-	if f.StructNote == nil || f.StructNote.TrackRole != "" {
-		return nil
-	}
-	return f.StructNote.WorkKeys
-}
-
-// workContentDeclsByWork 按作品键归集说明成员的内容声明（投影层一次
-// 遍历的共用基座）：取各说明成员终选中来源=内容的声明、附来源成员文件名（详情
-// 来源标注的数据位），成员按作品清单序；主文件自身的内容声明已在其终选中，
-// 不经此通道（并入侧只补其他成员）。无内容声明时返回 nil（投影层零改写——
-// 无说明成员的作品与单文件作品零变化）。
+// workContentDeclsByWork 按作品键归集成员轨的候补内容声明（投影层一次遍历的
+// 共用基座；CF 决策3·技术要点三——主文件自己的内容声明在主导位〔已在其终选，
+// 不经此通道〕、成员文件上的作为候补）：取各轨成员终选中来源=内容的声明、附
+// 来源成员文件名（详情来源标注的数据位），成员按作品清单序（轨按规约序物化、
+// 轨内文件按输入序）；主文件轨成员=主文件自身，跳过。无内容声明时返回 nil
+//（投影层零改写——无候补声明的作品零变化）。
 func workContentDeclsByWork(snap *RecognitionSnapshot) map[string][]SnapDecl {
 	return contentDeclsByWork(snap, false)
 }
 
-// workPayloadContentDeclsByWork 按作品键归集创建载荷的内容声明（任务自
-// 包含固化用）：各作品全部说明成员（含双身份成员——执行期单文件重算不重读
-// 内容，主文件自身的内容声明须经载荷复原）终选中来源=内容的声明，按作品清单
-// 序收齐、附来源成员文件名。无内容声明时返回 nil（无说明成员的作品零载荷，
-// 旧载荷零值兼容）。创建链一次建齐按作品键取用。
+// workPayloadContentDeclsByWork 按作品键归集创建载荷的内容声明（任务自包含
+// 固化用；CF 决策26/27）：主文件自己的内容声明在前（执行期单文件重算不重读
+// 内容，配对求值产出的主导位声明须经载荷复原）+ 各轨成员的候补声明按成员序
+// 在后，各附来源文件名。无内容声明时返回 nil（旧载荷零值兼容）。创建链一次
+// 建齐按作品键取用。
 func workPayloadContentDeclsByWork(snap *RecognitionSnapshot) map[string][]SnapDecl {
 	return contentDeclsByWork(snap, true)
 }
 
-// contentDeclsByWork 内容声明归集的唯一实现（作品清单承载流向——说明成员的
-// 内容流向其挂靠作品）：includeLead 控制投影与载荷两口径——投影并入=主文件
-// 自身的内容声明不双收（其终选已在主导位呈现，双身份成员兼说明时）；创建
-// 载荷=全成员收齐（主文件兼说明成员时其内容声明须经载荷复原）。说明成员被
-// 共用的（一份说明挂多件作品）每键各收一份（各带一份内容）。
+// contentDeclsByWork 内容声明归集的唯一实现（CF 决策3·技术要点三）：作品成员
+// 文件上来源=内容的终选声明按成员序收齐；includeLead 控制投影与载荷两口径——
+// 投影并入=只收成员轨的候补声明（主文件自己的内容声明已在其终选主导位，不双
+// 收）；创建载荷=主文件自己的内容声明在前（执行期重算的复原面）+成员轨候补按
+// 成员序在后。声明附来源成员文件名。
 func contentDeclsByWork(snap *RecognitionSnapshot, includeLead bool) map[string][]SnapDecl {
 	if snap == nil {
 		return nil
@@ -2878,29 +2878,33 @@ func contentDeclsByWork(snap *RecognitionSnapshot, includeLead bool) map[string]
 		fileByPath[snap.Files[i].RelPath] = &snap.Files[i]
 	}
 	var out map[string][]SnapDecl
+	addDecls := func(w *SnapStructWork, f *SnapFile) {
+		for _, decl := range f.Final {
+			if decl.Source != string(SourceContent) {
+				continue
+			}
+			if out == nil {
+				out = make(map[string][]SnapDecl)
+			}
+			d := decl
+			d.OriginName = f.FileName
+			out[w.Key] = append(out[w.Key], d)
+		}
+	}
 	for wi := range snap.Works {
 		w := &snap.Works[wi]
-		for _, n := range w.Notes {
-			for _, rel := range n.Files {
-				f := fileByPath[rel]
-				if f == nil {
-					continue // 说明成员缺位（游标异常形态）：跳过
+		if includeLead {
+			if f := fileByPath[w.MainFile]; f != nil {
+				addDecls(w, f) // 主文件自己的内容声明（载荷复原面）
+			}
+		}
+		for _, t := range w.Tracks {
+			for _, rel := range t.Files {
+				if rel == w.MainFile {
+					continue // 主文件轨成员=主文件自身（主导位声明不经归集）
 				}
-				if !includeLead && rel == w.MainFile {
-					// 投影口径下主文件自身的内容声明不双收（其终选已在主导位
-					// 呈现——主文件兼说明成员的双身份形态）；载荷口径照收。
-					continue
-				}
-				for _, decl := range f.Final {
-					if decl.Source != string(SourceContent) {
-						continue
-					}
-					if out == nil {
-						out = make(map[string][]SnapDecl)
-					}
-					d := decl
-					d.OriginName = f.FileName
-					out[w.Key] = append(out[w.Key], d)
+				if f := fileByPath[rel]; f != nil {
+					addDecls(w, f)
 				}
 			}
 		}
@@ -3026,17 +3030,14 @@ func leadDimAssigned(leadFinal []SnapDecl, leadIdx []int) bool {
 }
 
 // projectWorkMergedFile 单文件投影的作品级并入改写（投影层专用，不动持久
-// 快照）：作品主文件把其他说明成员的内容声明并入终选视图——主导判定按文件行
+// 快照）：作品主文件把成员轨候补的内容声明并入终选视图——主导判定按文件行
 // 注记（主文件的作品键=「f:+自身相对路径」，在所属作品键集内即主导位；单文件
-// 作品与说明成员不满足）。无冲突
-// 维度补位合成；冲突维度移出终选呈现（既有待裁决呈现口径：维度进待裁决即不
-// 双呈值）并落待裁决维度标记，冲突明细由 overview 分节的待裁决清单携带。说明
-// 成员行另附内容采集状态位（行详情可见原因）。非主导文件仅补状态位，其余
-// 原样返回（普通单文件无指向声明零并入）。
+// 作品不满足）。无冲突维度补位合成；冲突维度移出终选呈现（既有待裁决呈现口
+// 径：维度进待裁决即不双呈值）并落待裁决维度标记，冲突明细由 overview 分节的
+// 待裁决清单携带。说明文件行另附内容采集状态位（行详情可见原因）。非主导文件
+// 仅补状态位，其余原样返回（普通单文件无指向声明零并入）。
 func projectWorkMergedFile(f SnapFile, contentDecls map[string][]SnapDecl) SnapFile {
-	if len(companionWorkKeysOf(&f)) > 0 {
-		f.ContentState = companionContentStateOf(f)
-	}
+	f.ContentState = companionContentStateOf(f)
 	leadKey := workKeyPrefixFile + f.RelPath
 	if f.StructNote == nil || !slices.Contains(f.StructNote.WorkKeys, leadKey) {
 		return f // 非主文件：作品级并入只发生在主文件位
@@ -3071,17 +3072,17 @@ func projectWorkMergedFile(f SnapFile, contentDecls map[string][]SnapDecl) SnapF
 	return f
 }
 
-// companionContentStateOf 伴随说明成员行的内容采集状态：终选含内容来源声明=
-// 内容已产（状态位空缺）；有内容游标而无内容声明=采集过但未按文本产出
-// （二进制嗅探拒读或内容全空白）；无游标=未采集。
+// companionContentStateOf 伴随说明文件行的内容采集状态（CF 决策26/27——判定
+// 改读行注记的说明规则登记，说明文件不再挂作品、内容声明落在主文件上）：行注
+// 记无说明规则=非说明文件（状态位空缺）；有内容游标=采集发生过（正文产出与否
+// 由主文件声明面呈现，说明文件行不再细分拒读态）；无游标=未采集。
 func companionContentStateOf(f SnapFile) string {
-	for _, decl := range f.Final {
-		if decl.Source == string(SourceContent) {
-			return ""
-		}
+	note := f.StructNote
+	if note == nil || len(note.NoteRuleIDs) == 0 {
+		return ""
 	}
 	if f.ContentSize != 0 || f.ContentModTime != 0 {
-		return snapCompanionContentRejected
+		return ""
 	}
 	return snapCompanionContentUncollected
 }
@@ -4004,28 +4005,29 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	treeScan := buildScanFiles(enumRes.AllFiles)
 	var harvest evalHarvest
 	conclusions := mergedRecognition(evalScan, treeScan, enabledRules, lib, sess.Assignments, nil, &harvest, publishEvalProgress)
-	// 结构匹配段（汇流后的独立通道）：群归属与元数据结论已定，结构匹配只消费
-	// 既有结论不改写——以本轮求值清单执行结构匹配，文件行注记落回各条结论，
-	// 两清单（作品/作品集）交快照装配。
-	structs := runStructureMatchingOnConclusions(conclusions, evalScan, treeScan, enabledRules, lib, aggTypes)
-	// 提取求值一步（决策22·技术要点十第 1 条：结构匹配之后、内容声明合成之前
-	// 的独立一步）——对成员文件（作品集规则取成员作品的主文件）按所引用卡的
-	// 命中上下文取值产声明，并入原始声明重走现行合成与赋值覆盖；内容相的重合
-	// 成以 rawDecls 为底，本步声明随之带入。
-	applyStructureExtractionConclusions(conclusions, evalScan, structs, enabledRules, sess.Assignments)
-
-	// 伴随说明文件内容采集（条件命中登记之后、声明产出之前）：按命中集一次
-	// 采齐内容片段并注入求值输入面——纯求值只消费注入的数据字段，读盘集中
-	// 在此步（任务流扫描不经本通路）。采集同步铸文件级游标入快照，供下轮
-	// 增量比对。
+	// 伴随说明文件内容采集（CF 决策26/27·技术要点二把采集提到结构匹配之前：
+	// 说明规则配对求值在成件之前、声明值=说明文件正文——正文须先注入求值面，
+	// 求值器不读盘）：按命中集（说明文件模式 source 命中）一次采齐内容片段并
+	// 注入求值输入面——纯求值只消费注入的数据字段，读盘集中在此步（任务流扫
+	// 描不经本通路）。采集同步铸文件级游标入快照，供下轮增量比对。
 	companionSamples, contentCursors := collectCompanionContentSet(
 		companionContentHitSet(enabledRules, conclusions), enumRes.AllFiles)
 	applyCompanionContent(evalScan, companionSamples)
 	applyCompanionContent(treeScan, companionSamples)
-	// 第二相（整段取值产声明）：内容注入完成后对绑定行命中的文件按内容绑定
-	// 产声明并入结论（合成重放，赋值覆盖重放）——纯求值只消费注入的数据
-	// 字段，与第一相命中集共用同一求值基座。
-	applyCompanionContentDeclarations(conclusions, evalScan, enabledRules, sess.Assignments)
+	// 结构匹配段（汇流后的独立通道，含说明规则配对求值——配对在成件之前）：
+	// 群归属与元数据结论已定，结构匹配只消费既有结论不改写——以本轮求值清单
+	// 执行结构匹配，文件行注记落回各条结论，两清单（作品/作品集）交快照装配；
+	// 配对产出的内容声明随产物 NoteDecls 携带。
+	structs := runStructureMatchingOnConclusions(conclusions, evalScan, treeScan, enabledRules, lib, aggTypes)
+	// 配对声明落位（决策26/27 内容声明合成——主文件上的声明走现行合成与赋值
+	// 覆盖，先于提取声明；提取求值一步的重合成以 rawDecls 为底，本步声明随之
+	// 带入）。旧「说明文件自己产声明、按作品挂靠流向」的第二相随声明落位整体
+	// 退役（CF 决策2——决策25 的关联方式作废）。
+	applyNoteContentConclusions(conclusions, structs, enabledRules, sess.Assignments)
+	// 提取求值一步（决策22·技术要点十第 1 条：结构匹配之后、独立求值）——对
+	// 成员文件（作品集规则取成员作品的主文件）按所引用卡的命中上下文取值产声
+	// 明，并入原始声明重走现行合成与赋值覆盖。
+	applyStructureExtractionConclusions(conclusions, evalScan, structs, enabledRules, sess.Assignments)
 	m.publishRecognitionEvent(&workbenchFrontendEvent{
 		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
 		Done: len(conclusions), Total: len(evalFiles),
@@ -4105,14 +4107,47 @@ func runStructureMatchingOnConclusions(conclusions []FileConclusion, files, tree
 	return res
 }
 
+// applyNoteContentConclusions 配对求值声明落位的识别轮接线（CF 决策26/27·技
+// 术要点二「逐文件求值 → 说明规则配对 → 内容声明合成 → 结构匹配成件」链的合
+// 成步）：说明规则配对产出的内容声明（主文件上的声明——值=配对说明文件的正文，
+// 来源=内容）并入该文件原始声明（rawDecls 尾部追加，产出序=规则档案序×说明项
+// 序×配对序），重走现行合成（Synthesize）与会话赋值按维度覆盖——主文件同维多
+// 份说明的正文进待裁决（声明7）、会话赋值覆盖照旧，与元数据规则的声明同表合成
+//（识别结果节：与元数据规则的声明放在同一个文件的声明列表里，走现行合成），
+// 不另立一套。conclusions 与产物行注记按下标对齐（调用方保证同一求值清单）；
+// 无配对产出的轮次零工作。调用时点=结构匹配之后、提取求值一步之前——配对求
+// 值在成件之前（与逐文件求值同序），声明落位顺序=元数据规则声明 → 内容声明 →
+// 结构提取声明。
+func applyNoteContentConclusions(conclusions []FileConclusion, res *structureMatchResult, rules []RuleEntry, assigns map[string]SessionAssignment) {
+	if res == nil || len(res.NoteDecls) == 0 {
+		return
+	}
+	policy := AggregateSynthesis(rules)
+	for i := range conclusions {
+		decls := res.NoteDecls[conclusions[i].RelPath]
+		if len(decls) == 0 {
+			continue
+		}
+		merged := make([]MetadataDeclaration, 0, len(conclusions[i].rawDecls)+len(decls))
+		merged = append(merged, conclusions[i].rawDecls...)
+		merged = append(merged, decls...)
+		conclusions[i].rawDecls = merged
+		final, pending := Synthesize(merged, policy)
+		if assign := resolveFileAssignment(assigns, conclusions[i].RelPath); len(assign.coveredDimensions()) > 0 {
+			final, pending = applyAssignmentToConclusion(final, pending, &assign)
+		}
+		conclusions[i].Final, conclusions[i].Pending = final, pending
+	}
+}
+
 // applyStructureExtractionConclusions 提取求值一步的识别轮接线（决策22·技术要
 // 点十第 1/4/6 条）：对结构匹配登记面里的成员文件按所引用卡的命中上下文取值
 // 产声明，并入该文件原始声明（rawDecls 尾部追加，产出序=规则档案序×动作序），
 // 重走现行合成（Synthesize）与会话赋值按维度覆盖——同维度不同值进待裁决、会
 // 话赋值覆盖照旧，结构规则不另立一套。conclusions 与 files 按下标对齐（调用
-// 方保证同一求值清单）；无提取产出的轮次零工作。调用时点=结构匹配之后、内容
-// 声明合成（applyCompanionContentDeclarations）之前——内容相的重合成以
-// rawDecls 为底，本步追加的声明随之带入。
+// 方保证同一求值清单）；无提取产出的轮次零工作。调用时点=结构匹配之后（在配
+// 对声明落位 applyNoteContentConclusions 之后——决策22 的提取元数据独立于内
+// 容声明落位，两者以 rawDecls 为底同链带入）。
 func applyStructureExtractionConclusions(conclusions []FileConclusion, files []ScanFile, res *structureMatchResult, rules []RuleEntry, assigns map[string]SessionAssignment) {
 	byRel := structureExtractionDeclarations(res, files, rules)
 	if len(byRel) == 0 {
@@ -4173,12 +4208,8 @@ func snapStructWorksOf(res *structureMatchResult) []SnapStructWork {
 				snap.Tracks = append(snap.Tracks, SnapStructTrack{Role: t.Role, Files: t.Files})
 			}
 		}
-		if len(w.Notes) > 0 {
-			snap.Notes = make([]SnapStructNoteMembers, 0, len(w.Notes))
-			for _, n := range w.Notes {
-				snap.Notes = append(snap.Notes, SnapStructNoteMembers{Name: n.Name, Files: n.Files, Content: n.Content, RuleID: n.RuleID})
-			}
-		}
+		// 说明文件不归属作品（CF 决策26/27——说明文件与作品解耦，配对求值产出
+		// 主文件上的声明）：Notes 不再有产物面；字段保留承载旧快照的载入兼容。
 		if len(w.Incomplete) > 0 {
 			snap.Incomplete = make([]SnapStructIncomplete, 0, len(w.Incomplete))
 			for _, ic := range w.Incomplete {
@@ -4209,13 +4240,15 @@ func snapStructWorksetsOf(res *structureMatchResult) []SnapStructWorkset {
 // 不落键）；nil 输入安全。
 func snapStructFileNoteOf(n structureFileNote) *SnapStructFileNote {
 	if n.RelPath == "" && len(n.WorkKeys) == 0 && n.TrackRole == "" &&
-		n.UnformedRuleID == "" && n.UnformedRole == "" && n.UnformedReason == "" && !n.InImportScope {
+		n.UnformedRuleID == "" && n.UnformedRole == "" && n.UnformedReason == "" &&
+		!n.InImportScope && len(n.NoteRuleIDs) == 0 && n.NoteTargets == 0 {
 		return nil
 	}
 	return &SnapStructFileNote{
 		WorkKeys: n.WorkKeys, TrackRole: n.TrackRole,
 		UnformedRuleID: n.UnformedRuleID, UnformedRole: n.UnformedRole, UnformedReason: n.UnformedReason,
 		InImportScope: n.InImportScope,
+		NoteRuleIDs:   n.NoteRuleIDs, NoteTargets: n.NoteTargets,
 	}
 }
 

@@ -140,10 +140,11 @@ const (
 	// 标识归集、集名取占位词组合（structure 声明）。
 	RuleCategoryWorkset RuleCategory = "workset"
 	// RuleCategoryNote 表示说明规则（多文件结构性匹配独立成层方案·决策25，
-	// 第四类）：说明文件只在这一类里写（structure.notes 唯一落档位）——识别
-	// 时在全部作品规则之后按档案序跑，说明文件按标识值相等挂到任一已成立的
-	// 作品上（跨规则、跨作品类型）；不产出作品、不参与未成件注记，也没有提
-	// 取动作与合成策略（决策25 收窄）。
+	// 第四类；CF 决策26/27——说明文件规则改为文件间关系）：说明文件只在这一
+	// 类里写（structure.notes 唯一落档位）——每项=主文件模式＋说明文件模式＋
+	// 文件间关系，产出是主文件上的声明（值=配对说明文件的正文），不涉及作品、
+	// 在成件之前求值（配对求值面随 CF 阶段2 落位）；不产出作品、不参与未成件
+	// 注记，也没有提取动作与合成策略（决策25 收窄）。
 	RuleCategoryNote RuleCategory = "note"
 )
 
@@ -165,6 +166,11 @@ type MetadataDeclaration struct {
 	// Truncated 标记声明值取自超采集上限被截断的伴随说明内容片段（来源=内容
 	// 的声明专属）：内容不完整的事实随声明携带，供来源呈现标注。
 	Truncated bool `json:"truncated,omitempty"`
+	// OriginName 为供值说明文件名（CF 决策26/27·阶段3 授权的最小加法字段——快照
+	// v5 不升版、旧快照空值兼容）：说明规则配对求值产出的内容声明专属，值=配对
+	// 说明文件的文件名——主文件详情「（来源：说明文件 ×）」标注「描述来自哪份说
+	// 明文件」的数据位；其余通路零值不落键。
+	OriginName string `json:"originName,omitempty"`
 }
 
 // DeclPredicate 声明谓词：某来源载体在某含义维度上的声明是否在场
@@ -497,14 +503,17 @@ type SynthesisPolicy struct {
 // 决策17 至决策21：元数据规则不得带结构；作品规则的作品类型在册、规约下界
 // ≥1 的每一轨都有匹配模式（类型面归 AnchorStructureRules 锚定出口）、参与的
 // 每一轨都有标识（占位词须在本轨模板里声明过，{所在目录} 保留名免声明——
-// 决策17/决策19）、字面项非空且不含花括号（决策21）；说明项的内容去向合法
-// （说明项标识可空——决策18：为空不挂、恒可选）；作品集规则的成员条件非空、
-// 归集依据三选一必选（决策20：选「序列群键」须成员条件含序列行；选「手动拼
-// 接」须非空且占位词都在成员条件里声明过）、集名组合里的占位词须在成员条件
-// 里声明过（可空——留空走兜底）；成员的行沿用行级限制（不得带作用域附件）。
+// 决策17/决策19）、字面项非空且不含花括号（决策21）；说明项的主文件/说明文
+// 件两侧模式非空、内容去向合法、文件间关系非空且各对拼接行的占位词须在本边
+// 模式里声明过、位次不越界（CF 决策26/27——说明项标识整体退役）；作品集规
+// 则的成员条件非空、归集依据三选一必选（决策20：选「序列群键」须成员条件含
+// 序列行；选「手动拼接」须非空且占位词都在成员条件里声明过）、集名组合里的
+// 占位词须在成员条件里声明过（可空——留空走兜底）；成员的行沿用行级限制
+// （不得带作用域附件）。
 
-// StructureIdentityPart 结构标识组合的一个部分（资源轨标识 / 说明项标识 /
-// 归集依据拼接项 / 集名的组成项）：占位词与字面项二选一、各自非空，项序自由
+// StructureIdentityPart 结构标识组合的一个部分（资源轨标识 / 归集依据拼接项 /
+// 集名的组成项；说明规则文件间关系的拼接行项复用本形态逐项校验——CF 决策5）：
+// 占位词与字面项二选一、各自非空，项序自由
 // （决策21①——不必交替）。
 type StructureIdentityPart struct {
 	// Capture 为占位词对应的捕获组名（词表英文组名，如 作者→author、序号→seq）；
@@ -574,20 +583,67 @@ type StructureTrack struct {
 	Identity []StructureIdentityPart `json:"identity,omitempty"`
 }
 
-// StructureNote 说明文件声明（决策25：说明项整体迁入说明规则——本类型是说明
-// 规则 structure.notes 的条目形态）：不占轨，可加多份，填匹配模式、内容去向
-// 与本项的标识（决策18：与资源轨的标识并列，各算各的，标识必须与某件作品的
-// 值相等才挂上）。
+// StructureNotePattern 说明规则单边的匹配模式组（CF 决策26：说明规则=主文件
+// 模式＋说明文件模式＋文件间关系——target=主文件〔说明内容要落到的文件〕、
+// source=说明文件〔正文来源〕；落档形 structure.notes[].target / .source 各为
+// {rows: […]}，条件行写法与资源轨的匹配模式相同、轨内整条求值）。
+type StructureNotePattern struct {
+	// Rows 为该边的匹配模式行（条件行，写法不变）。
+	Rows []CondxRow `json:"rows,omitempty"`
+}
+
+// StructureNoteLinkPart 文件间关系拼接行的一个部分（CF 决策5：每一对关系两边
+// 各是一条拼接行）：占位项（Capture＋位次 Occur，指本边模式里的哪个占位词）与
+// 字面项（Literal）二选一。占位项位次沿用条件行相等值校验的 occur 口径（从 1
+// 起，位1 可缺省写 0）；字面项写出即非空且不含花括号（决策21② 同款）。
+type StructureNoteLinkPart struct {
+	// Capture 为占位词对应的捕获组名（词表英文组名）；须在本边模式里声明过，
+	// 位次超出该占位词在本边模式里的出现次数即保存拦截。
+	Capture string `json:"capture,omitempty"`
+	// Occur 为位次（同一模板里同一占位词出现多次时区分第几处，从 1 起；只出
+	// 现一次的占位词位次填 1，缺省 0=位1）。出现次数按本边模式全部行合计的声
+	// 明面口径定界（求值取命中行内的绑定，见阶段2）。
+	Occur int `json:"occur,omitempty"`
+	// Literal 为字面项：按原文拼进本侧取值（如 "第"）。
+	Literal string `json:"literal,omitempty"`
+}
+
+// StructureNoteLinkPair 文件间关系的一对：两边各按拼接行逐项取值、按字面拼接
+// 后两串须相等。
+type StructureNoteLinkPair struct {
+	// Target 为主文件侧拼接行（占位项取主文件模式命中行里该占位词该位次的捕获）。
+	Target []StructureNoteLinkPart `json:"target,omitempty"`
+	// Source 为说明文件侧拼接行（占位项取说明文件模式命中行里该占位词该位次的捕获）。
+	Source []StructureNoteLinkPart `json:"source,omitempty"`
+}
+
+// StructureNoteLink 文件间关系的落档形（structure.notes[].link）：equal 为若
+// 干对「拼接行 = 拼接行」，全部成立（各对之间「且」）；sameDirectory 为真时
+// 另要求两个文件的直接父目录相同。
+type StructureNoteLink struct {
+	// Equal 为拼接相等的各对。
+	Equal []StructureNoteLinkPair `json:"equal,omitempty"`
+	// SameDirectory 为「同一目录」：配对两文件的直接父目录相同。
+	SameDirectory bool `json:"sameDirectory,omitempty"`
+}
+
+// StructureNote 说明规则条目（CF 决策26/27——说明文件规则改为文件间关系，取
+// 代决策25 的「说明项标识挂已成立作品」）：说明规则 structure.notes 的条目形
+// 态=主文件模式＋说明文件模式＋文件间关系；产出是主文件上的声明，值＝配对说
+// 明文件的正文，不涉及作品、在成件之前求值（配对求值面随 CF 阶段2 落位）。
+// 说明项的 identity 字段随 CF 整体退役（决策25 的标识语义不再存在）。
 type StructureNote struct {
 	// Name 为说明项名（编辑面与解析视图呈现用）。
 	Name string `json:"name"`
-	// Rows 为该说明项的匹配模式行（条件行，写法不变）。
-	Rows []CondxRow `json:"rows,omitempty"`
+	// Target 为主文件模式：说明内容要落到哪个文件上（必填，缺少即保存拦截）。
+	Target *StructureNotePattern `json:"target,omitempty"`
+	// Source 为说明文件模式：正文从哪个文件读（必填，缺少即保存拦截）。
+	Source *StructureNotePattern `json:"source,omitempty"`
+	// Link 为文件间关系（必填——equal 非空或 sameDirectory 为真，否则保存拦
+	// 截：没有关系的两条模式会把库里所有说明文件配到所有主文件上）。
+	Link *StructureNoteLink `json:"link,omitempty"`
 	// Content 为内容去向（含义维度列表；同一维度至多一项）。
 	Content []MetadataDimension `json:"content,omitempty"`
-	// Identity 为本说明项的标识（写法同轨标识；可为空——为空不挂、恒可选，
-	// 没匹配上不影响作品，求值面按挂不上处置）。
-	Identity []StructureIdentityPart `json:"identity,omitempty"`
 }
 
 // StructureMember 作品集规则的成员条件组：以成员作品的主文件求条件。
@@ -618,15 +674,16 @@ type StructureCardRef struct {
 // 作品规则填 WorkType / Tracks，作品集规则填 Members / Grouping / Name，说明
 // 规则只填 Notes（决策25）——对方的形态字段在场即构造校验拒绝。规则级标识
 // 已退役（第八版·决策17 至决策20）：作品规则的标识挂在每个资源轨上，作品集
-// 规则的归集依据为 structure.grouping；说明项的标识随决策25 整体迁入说明规则
-// （StructureNote.Identity 写法不变）。
+// 规则的归集依据为 structure.grouping；说明规则改写主文件模式＋说明文件模式
+// ＋文件间关系（CF 决策26/27），说明项标识随 CF 整体退役。
 type RuleStructure struct {
 	// WorkType 为作品类型（资源类型值；work 形态必填，在册性按类型规约锚定）。
 	WorkType string `json:"workType,omitempty"`
 	// Tracks 为资源轨声明（work 形态；每轨自带标识）。
 	Tracks []StructureTrack `json:"tracks,omitempty"`
 	// Notes 为说明文件声明（note 形态专属——决策25：说明文件只写在说明规则
-	// 里，作品规则携带即拒并指路；每项自带标识、可空）。
+	// 里，作品规则携带即拒并指路；每项=主文件模式＋说明文件模式＋文件间关系，
+	// CF 决策26/27）。
 	Notes []StructureNote `json:"notes,omitempty"`
 	// Members 为成员条件组（workset 形态）。
 	Members []StructureMember `json:"members,omitempty"`
@@ -710,6 +767,24 @@ func structureRowCaptures(rows []CondxRow) map[string]bool {
 		}
 		for _, en := range caps {
 			out[en] = true
+		}
+	}
+	return out
+}
+
+// structureRowCaptureCounts 条件行列表声明面内各占位词的出现次数（位次化组名
+// 剥 __N 后缀按词根计）：说明规则文件间关系拼接行占位项的位次校验按本边模式
+// 里的出现次数定界（CF 决策5——位次超出出现次数保存拦截）。模板非法的行不计
+// （由行编译校验另行拦截）。
+func structureRowCaptureCounts(rows []CondxRow) map[string]int {
+	out := map[string]int{}
+	for _, leaf := range condxLeafRowsOf(rows) {
+		caps, _, err := condxCapturesOf(leaf.row.Condition)
+		if err != nil {
+			continue // 模板非法由行编译校验另行拦截
+		}
+		for _, en := range caps {
+			out[condxRepeatEnOfCapture(en)]++
 		}
 	}
 	return out
@@ -892,11 +967,12 @@ func validateWorkStructure(ruleID string, s *RuleStructure) error {
 	return nil
 }
 
-// validateNoteStructure 说明规则的结构校验（决策25——说明文件的唯一落档位）：
-// 只填 notes 且至少一份，带作品类型、资源轨或成员条件（work/workset 形态字段）
-// 即拒；说明项的校验自作品规则原样迁入——名称、匹配模式、内容去向合法（同一
-// 维度至多一项），标识可空（决策18——为空不挂、恒可选，不在保存面拦截），非空
-// 时形态（二选一/非空/字面不含花括号）与占位词声明面（本项模板）照校验。
+// validateNoteStructure 说明规则的结构校验（CF 决策26/27——说明规则=主文件模
+// 式＋说明文件模式＋文件间关系，取代决策25 的说明项标识挂靠；说明项标识整体
+// 退役）：只填 notes 且至少一份，带作品类型、资源轨或成员条件（work/workset
+// 形态字段）即拒；说明项的校验——名称、主文件/说明文件两侧模式非空且合法、
+// 文件间关系非空且各对拼接行合法（validateNoteLink）、内容去向合法（同一维度
+// 至多一项）。
 func validateNoteStructure(ruleID string, s *RuleStructure) error {
 	if s.WorkType != "" || len(s.Tracks) > 0 || len(s.Members) > 0 || s.Grouping != nil || len(s.Name) > 0 {
 		return fmt.Errorf("规则 %q 的结构声明携带作品/作品集形态字段（workType / tracks / members / grouping / name）：说明规则只填 notes（说明文件写在说明规则里，不认作品、不认成员）", ruleID)
@@ -909,11 +985,20 @@ func validateNoteStructure(ruleID string, s *RuleStructure) error {
 		if note.Name == "" {
 			return fmt.Errorf("规则 %q 的说明项缺少名称（name）", ruleID)
 		}
-		if len(note.Rows) == 0 {
-			return fmt.Errorf("规则 %q 的说明项 %q 缺少匹配模式", ruleID, note.Name)
+		if note.Target == nil || len(note.Target.Rows) == 0 {
+			return fmt.Errorf("规则 %q 的说明项 %q 缺少主文件模式（target.rows）：主文件=说明内容要落到的文件（旧形态的说明项匹配模式 rows 已随 CF 退役，按主文件模式 target 与说明文件模式 source 重写）", ruleID, note.Name)
 		}
-		if _, err := CompileRuleConditions(note.Rows); err != nil {
-			return fmt.Errorf("规则 %q 的说明项 %q 匹配模式非法: %w", ruleID, note.Name, err)
+		if _, err := CompileRuleConditions(note.Target.Rows); err != nil {
+			return fmt.Errorf("规则 %q 的说明项 %q 主文件模式非法: %w", ruleID, note.Name, err)
+		}
+		if note.Source == nil || len(note.Source.Rows) == 0 {
+			return fmt.Errorf("规则 %q 的说明项 %q 缺少说明文件模式（source.rows）：说明文件=正文来源（旧形态的说明项匹配模式 rows 已随 CF 退役，按主文件模式 target 与说明文件模式 source 重写）", ruleID, note.Name)
+		}
+		if _, err := CompileRuleConditions(note.Source.Rows); err != nil {
+			return fmt.Errorf("规则 %q 的说明项 %q 说明文件模式非法: %w", ruleID, note.Name, err)
+		}
+		if err := validateNoteLink(ruleID, note.Name, note.Link, note.Target.Rows, note.Source.Rows); err != nil {
+			return err
 		}
 		if len(note.Content) == 0 {
 			return fmt.Errorf("规则 %q 的说明项 %q 缺少内容去向（content）", ruleID, note.Name)
@@ -928,14 +1013,62 @@ func validateNoteStructure(ruleID string, s *RuleStructure) error {
 			}
 			seenDims[dim] = true
 		}
-		if len(note.Identity) > 0 {
-			label := fmt.Sprintf("说明项 %q 的标识", note.Name)
-			if err := validateStructureIdentityParts(ruleID, label, note.Identity); err != nil {
-				return err
-			}
-			if err := validateStructureIdentityCaptures(ruleID, label, note.Identity, structureRowCaptures(note.Rows)); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+// validateNoteLink 文件间关系的校验（CF 决策5）：关系非空（equal 非空或
+// sameDirectory 为真，否则保存拦截——没有关系的两条模式会把库里所有说明文件
+// 配到所有主文件上）；每一对两边各是一条拼接行，逐项形态走
+// validateStructureIdentityParts（二选一/非空/字面不含花括号——决策21 同款），
+// 占位项须在本边模式里声明过且位次不越界（文案与条件行相等值校验同款）。
+func validateNoteLink(ruleID, noteName string, link *StructureNoteLink, targetRows, sourceRows []CondxRow) error {
+	if link == nil || (len(link.Equal) == 0 && !link.SameDirectory) {
+		return fmt.Errorf("规则 %q 的说明项 %q 缺少文件间关系（link）：关系为空会把库里所有说明文件配到所有主文件上——至少写一对拼接相等（equal），或勾「同一目录」（sameDirectory）", ruleID, noteName)
+	}
+	targetCaps := structureRowCaptureCounts(targetRows)
+	sourceCaps := structureRowCaptureCounts(sourceRows)
+	for i := range link.Equal {
+		pair := &link.Equal[i]
+		label := fmt.Sprintf("说明项 %q 的关系第 %d 对", noteName, i+1)
+		if err := validateNoteLinkSide(ruleID, label, "主文件", "target", pair.Target, targetCaps); err != nil {
+			return err
+		}
+		if err := validateNoteLinkSide(ruleID, label, "说明文件", "source", pair.Source, sourceCaps); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateNoteLinkSide 关系一对的单边拼接行校验：非空；逐项形态（二选一/非空/
+// 字面不含花括号——决策21 同款，经 validateStructureIdentityParts 复用校验）；
+// 占位项声明面（须在本边模式里声明过）与位次（不越界、负位次拒）。
+func validateNoteLinkSide(ruleID, label, side, key string, parts []StructureNoteLinkPart, caps map[string]int) error {
+	if len(parts) == 0 {
+		return fmt.Errorf("规则 %q 的%s缺少%s侧拼接行（%s）：每一对两边各是一条拼接行，项为占位项或字面项", ruleID, label, side, key)
+	}
+	form := make([]StructureIdentityPart, len(parts))
+	for j := range parts {
+		form[j] = StructureIdentityPart{Capture: parts[j].Capture, Literal: parts[j].Literal}
+	}
+	if err := validateStructureIdentityParts(ruleID, fmt.Sprintf("%s%s侧拼接行", label, side), form); err != nil {
+		return err
+	}
+	for j := range parts {
+		p := &parts[j]
+		if p.Capture == "" {
+			continue // 字面项无声明面
+		}
+		if p.Occur < 0 {
+			return fmt.Errorf("规则 %q 的%s%s侧拼接行第 %d 项占位词 {%s} 的位次 %d 无效（位次从 1 起）", ruleID, label, side, j+1, p.Capture, p.Occur)
+		}
+		n := caps[p.Capture]
+		if n == 0 {
+			return fmt.Errorf("规则 %q 的%s%s侧拼接行引用的占位词 {%s} 不在%s模式的声明面内（占位词须在本边模式里声明过）", ruleID, label, side, p.Capture, side)
+		}
+		if p.Occur > n {
+			return fmt.Errorf("规则 %q 的%s%s侧拼接行引用的占位词 {%s} 的位次 %d 超出该占位词在%s模式里的出现次数 %d", ruleID, label, side, p.Capture, p.Occur, side, n)
 		}
 	}
 	return nil
@@ -2872,7 +3005,7 @@ const (
 	presetWorkImageID           = "preset-work-image"
 	presetWorkImageDesc         = "单图组成 image 作品（预置）"
 	presetNoteCompanionTextID   = "preset-note-companion-text"
-	presetNoteCompanionTextDesc = "说明文本挂到同名作品（预置）"
+	presetNoteCompanionTextDesc = "说明文本配同名单图：正文落为图片的描述（预置）"
 )
 
 // PresetRules 预置种子规则（三条，无特权机制——就是普通规则；多文件结构性
@@ -2886,12 +3019,13 @@ const (
 //     都捕获同名占位词——决策17：每轨有自己的标识）。
 //   - 种子二「单图组成 image 作品」：作品规则——图片轨（image）jpg/png/webp
 //     各扩展一行；说明文件随决策25 迁出（种子三承载）。
-//   - 种子三「说明文本挂到同名作品」：说明规则（决策25 第四类）——说明项
-//     txt 匹配行两条且带点行在前（{作品} 捕获与同名作品配对：001.jpg+001.txt、
-//     001.jpg+001.zh.txt 皆配对；不带点行在前时 001.zh.txt 会被它先命中并取
-//     成 001.zh，配不上同名作品），内容去向=描述、标识={作品}（决策18：说明
-//     项有自己的标识，与作品资源轨的值等值才挂——跨规则、跨作品类型，视频旁
-//     的同名 .txt 同样挂上）——说明文件不导入、只随作品供内容。
+//   - 种子三「说明文本配同名单图」：说明规则（CF 决策26/27 新形态——主文件模
+//     式＋说明文件模式＋文件间关系）：主文件模式=图片行（{作品} 捕获，与图片
+//     作品规则同扩展名面）；说明文件模式=txt 匹配行两条且带点行在前（{作品}
+//     捕获与同名单图配对：001.jpg+001.txt、001.jpg+001.zh.txt 皆配对；不带点
+//     行在前时 001.zh.txt 会被它先命中并取成 001.zh，配不上同名图片）；关系=
+//     {名} 相等（一对拼接行：两边各取 {作品} 位1）——说明正文落为同名单图的
+//     描述声明（配对求值与声明落位随 CF 阶段2 接线）。
 //
 // 首次档案初始化写入（来源=预置），此后与用户条目同权——规则管理面可见、可
 // 启停、可编辑、可复制；「恢复预置」入口兜底（见 RestorePresetRules）。
@@ -2902,9 +3036,10 @@ func PresetRules() []RuleEntry {
 	videoRows := presetFileRows("{作品}", videoExts)
 	subtitleRows := presetFileRows("{作品}.{任意}", subtitleExts)
 	imageRows := presetFileRows("{作品}", imageExts)
-	// 说明项的 txt 匹配行：带点行在前（理由见上）。两批行拼接后非首行统一
-	// 显式落 or（缺陷修复 2026-11-27：append 的第二批首行不落连接词即非法
-	// 形态，预置种子载入即跳过——presetFileRows 只对自己批次内的非首行落 or）。
+	// 说明文件模式的 txt 匹配行：带点行在前（理由见种子三）。两批行拼接后非
+	// 首行统一显式落 or（缺陷修复 2026-11-27：append 的第二批首行不落连接词
+	// 即非法形态，预置种子载入即跳过——presetFileRows 只对自己批次内的非首行
+	// 落 or）。
 	noteRows := append(presetFileRows("{作品}.{任意}", []string{".txt"}),
 		presetFileRows("{作品}", []string{".txt"})...)
 	for i := 1; i < len(noteRows); i++ {
@@ -2948,10 +3083,14 @@ func PresetRules() []RuleEntry {
 			Structure: &RuleStructure{
 				Notes: []StructureNote{
 					{
-						Name:     "说明文本",
-						Rows:     noteRows,
-						Content:  []MetadataDimension{DimDescription},
-						Identity: workIdentity,
+						Name:   "说明文本",
+						Target: &StructureNotePattern{Rows: imageRows},
+						Source: &StructureNotePattern{Rows: noteRows},
+						Link: &StructureNoteLink{Equal: []StructureNoteLinkPair{{
+							Target: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+							Source: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+						}}},
+						Content: []MetadataDimension{DimDescription},
 					},
 				},
 			},

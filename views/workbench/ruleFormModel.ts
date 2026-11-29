@@ -1986,16 +1986,6 @@ export interface StructureTrackForm {
   identity: StructureIdentityPartForm[]
 }
 
-// 说明文件（表单形态；决策25 起为说明规则〔noteStructureFormOf〕与 work 面
-// ✚22 共用的说明项卡形态）：identity=本项标识（决策18——与资源轨标识并列、
-// 各算各的，与某件作品的值相等才挂上；可空：为空不挂、恒可选，不在保存面拦截）。
-export interface StructureNoteForm {
-  name: string
-  rows: CondxRowForm[]
-  content: string[]
-  identity: StructureIdentityPartForm[]
-}
-
 // 作品规则结构表单（✚2~✚3 编辑态；决策25——说明文件区迁出作品面，表单只有
 // 类型与轨）。
 export interface WorkStructureForm {
@@ -2409,103 +2399,304 @@ function structureSeqRowKeyless(condx: CondxForm): boolean {
   return !hasKeyCapture
 }
 
-// —— 说明规则结构编辑模型（决策25 第四类·✚21/✚22）——
-// 说明文件只在这一类里写（structure.notes 唯一落档位）：编辑面只有说明文件区
-//（✚22——没有作品类型区/资源轨区/成员作品区，也没有「产出」区与「合成策略」
-// 区，决策25 收窄）。说明项表单形态复用 work 面的 StructureNoteForm（name/rows/
-// content/identity 同形同键）。落档键序与内核 RuleStructure 的 json 标签一致：
-// structure=notes；说明项=name / rows /（content）/（identity）。作品类型/轨/
-// 成员的镜像闸由本模型的结构承载（表单只有 notes 一根支柱，装不进其它形态字
-// 段——内核 validateNoteStructure 同拒兜底）；提取动作/合成策略的镜像闸在弹窗
+// —— 说明规则结构编辑模型（CF 决策26/27·文件间关系，✚21/✚24，照已审图
+// structure-match-target-note 实施）——说明规则=主文件模式＋说明文件模式＋文件间
+// 关系（structure.notes 唯一落档位）：编辑面只有说明文件区，卡内三段=主文件/说明
+// 文件/对上条件（没有作品类型区/资源轨区/成员作品区，也没有「产出」区与「合成策
+// 略」区；说明项标识随 CF 整体退役——决策26，卡上不再有标识拼接行）。落档键序与
+// 内核 RuleStructure 的 json 标签一致：structure=notes；说明项=name / target{rows} /
+// source{rows} / link{equal[{target,source}]、（sameDirectory）}/（content）。作品
+// 类型/轨/成员的镜像闸由本模型的结构承载（表单只有 notes 一根支柱，装不进其它形
+// 态字段——内核 validateNoteStructure 同拒兜底）；提取动作/合成策略的镜像闸在弹窗
 // 闸门清单（noteGateErrors——表单态里可能残留别的类别面留下的行）。
 
-// 说明规则结构表单（✚22 编辑态）：notes=说明文件卡列表（新建缺省一张空卡，
-// 从「+ 加条件」与「内容去向」填起）。
+// 文件间关系拼接行的一个部分（表单形态；capture/literal 二选一，与内核
+// StructureNoteLinkPart 同形同键）：占位项带位次 occur——同一模板里同一占位词出现
+// 多次时区分第几处，从 1 起、位1 缺省不落（omitempty 镜像）。
+export interface NoteLinkPartForm {
+  capture?: string
+  occur?: number
+  literal?: string
+}
+
+// 文件间关系的一对（表单形态；决策5）：两边各一条拼接行，两边拼出的值相等即对上；
+// 各对之间「且」。
+export interface NoteLinkPairForm {
+  target: NoteLinkPartForm[]
+  source: NoteLinkPartForm[]
+}
+
+// 说明规则的一张说明文件卡（表单形态）：name 为卡名（落档呈现与解析视图用，编辑
+// 面不显示）；targetRows/sourceRows 各为一边的匹配模式行（写法与资源轨相同）；
+// link=对上条件（pairs=拼接相等的各对；sameDirectory=「同一目录」可选项）；
+// content=内容去向。
+export interface NoteCardForm {
+  name: string
+  targetRows: CondxRowForm[]
+  sourceRows: CondxRowForm[]
+  link: { pairs: NoteLinkPairForm[]; sameDirectory: boolean }
+  content: string[]
+}
+
+// 说明规则结构表单（✚24 编辑态）：notes=说明文件卡列表（新建缺省一张空卡——两边
+// 模式从「+ 加条件」填起、对上条件预置一对空拼接行从「+ 加一项」拼起）。
 export interface NoteStructureForm {
-  notes: StructureNoteForm[]
+  notes: NoteCardForm[]
 }
 
-// 档案 structure 投影的 note 形态字段（说明项 rows 为 v4 条件行数组，装载时
-// 归一为 CondxRowForm；其余形态字段〔workType/tracks/members/grouping/name〕
-// 在合法条目上缺席——内核校验拒绝面，装载面不读）。
+// 档案 structure 投影的 note 形态字段（target/source 各为 {rows}、link 为落档形
+// ——装载时归一；其余形态字段〔workType/tracks/members/grouping/name〕在合法条
+// 目上缺席——内核校验拒绝面，装载面不读）。
 export interface NoteStructureInput {
-  notes?: { name?: string; rows?: unknown; content?: string[] | null; identity?: StructureIdentityPartForm[] | null }[] | null
+  notes?: {
+    name?: string
+    target?: { rows?: unknown } | null
+    source?: { rows?: unknown } | null
+    link?: { equal?: unknown; sameDirectory?: boolean } | null
+    content?: string[] | null
+  }[] | null
 }
 
-// 落档形态（决策25 契约逐键；键序与内核 RuleStructure 的 json 标签一致；content/
-// identity 空=键省略〔omitempty 镜像〕；grouping 不落）。
+// 落档形态（CF 阶段1 契约逐键；键序与内核 RuleStructure 的 json 标签一致；target/
+// source/link/content 空=键省略〔omitempty 镜像〕；link.equal 两边占位项位1 不落
+// occur；两边皆空的空对不落——脚手架不进档案）。
 export interface NoteStructureSave {
-  notes: { name: string; rows: unknown[]; content?: string[]; identity?: StructureIdentityPartForm[] }[]
+  notes: {
+    name: string
+    target?: { rows: unknown[] }
+    source?: { rows: unknown[] }
+    link?: { equal?: { target?: NoteLinkPartForm[]; source?: NoteLinkPartForm[] }[]; sameDirectory?: boolean }
+    content?: string[]
+  }[]
 }
 
-// 档案 structure → 表单（装载共用）：说明项行装载走 condxNormalizeRows（{键}/
-// {作品} 旧词归一，与保存载荷构造同一归一函数）；空说明名单=新建态缺省一张空卡
-//（✚22 图口径「说明文件（1）」）。
+// 关系拼接行逐项清洗（装载共用；与 structureIdentityPartsOf 同口径）：剔除非法
+// 项、二选一归一（capture 在场优先取捕获）；位次非大于 1 的正数归位1（缺省）。
+function noteLinkPartsOf(parts: unknown): NoteLinkPartForm[] {
+  return ((Array.isArray(parts) ? parts : []) as (NoteLinkPartForm | null | undefined)[])
+    .filter((p): p is NoteLinkPartForm => !!p && (typeof p.capture === 'string' || typeof p.literal === 'string'))
+    .map((p) =>
+      p.capture
+        ? { capture: p.capture, occur: typeof p.occur === 'number' && p.occur > 1 ? p.occur : undefined }
+        : { literal: p.literal || '' }
+    )
+}
+
+// 关系装载共用（equal 多对逐对归一、两边皆空的空对剔除——脚手架不进表单；
+// sameDirectory 只认真值）。
+function noteLinkFormOf(link: { equal?: unknown; sameDirectory?: boolean } | null | undefined): {
+  pairs: NoteLinkPairForm[]
+  sameDirectory: boolean
+} {
+  const equal = link && Array.isArray(link.equal) ? (link.equal as { target?: unknown; source?: unknown }[]) : []
+  const pairs: NoteLinkPairForm[] = []
+  for (const raw of equal) {
+    if (!raw) continue
+    const target = noteLinkPartsOf(raw.target)
+    const source = noteLinkPartsOf(raw.source)
+    if (!target.length && !source.length) continue
+    pairs.push({ target, source })
+  }
+  return { pairs, sameDirectory: !!(link && link.sameDirectory) }
+}
+
+// 档案 structure → 表单（装载共用）：两边行装载走 condxNormalizeRows（{键}/{作品}
+// 旧词归一，与保存载荷构造同一归一函数）；空说明名单=新建态缺省一张空卡（✚24 图
+// 口径「说明文件（1）」——对上条件预置一对空拼接行）。
 export function noteStructureFormOf(structure: NoteStructureInput | null | undefined): NoteStructureForm {
-  const notes: StructureNoteForm[] = (structure && Array.isArray(structure.notes) ? structure.notes : [])
+  const notes: NoteCardForm[] = (structure && Array.isArray(structure.notes) ? structure.notes : [])
     .filter((n): n is NonNullable<NonNullable<NoteStructureInput['notes']>[number]> => !!n)
     .map((n) => ({
       name: typeof n.name === 'string' && n.name ? n.name : '说明文件',
-      rows: Array.isArray(n.rows) ? (condxNormalizeRows(cloneJSON(n.rows)) as CondxRowForm[]) : [],
-      content: Array.isArray(n.content) ? n.content.filter((d): d is string => typeof d === 'string') : [],
-      identity: structureIdentityPartsOf(n.identity)
+      targetRows: n.target && Array.isArray(n.target.rows) ? (condxNormalizeRows(cloneJSON(n.target.rows)) as CondxRowForm[]) : [],
+      sourceRows: n.source && Array.isArray(n.source.rows) ? (condxNormalizeRows(cloneJSON(n.source.rows)) as CondxRowForm[]) : [],
+      link: noteLinkFormOf(n.link),
+      content: Array.isArray(n.content) ? n.content.filter((d): d is string => typeof d === 'string') : []
     }))
-  return { notes: notes.length ? notes : [{ name: '说明文件', rows: [], content: [], identity: [] }] }
+  return {
+    notes: notes.length
+      ? notes
+      : [
+          {
+            name: '说明文件',
+            targetRows: [],
+            sourceRows: [],
+            link: { pairs: [{ target: [], source: [] }], sameDirectory: false },
+            content: []
+          }
+        ]
+  }
 }
 
-// 表单 → 阶段1 落档形态（noteStructureToSave；键序逐键对齐内核 json 标签）：
-// 只落 notes（说明规则没有其它形态字段——表单类型承载）；说明项与 work 面同一
-// 收纳口径（无行无去向的空卡不落；标识为空=键省略）。
+// 关系逐项 → 落档形（capture/literal 二选一归一；位1 不落 occur——omitempty 镜像）。
+function noteLinkPartSaveOf(part: NoteLinkPartForm): NoteLinkPartForm {
+  if (part.capture) {
+    return part.occur && part.occur > 1 ? { capture: part.capture, occur: part.occur } : { capture: part.capture }
+  }
+  return { literal: part.literal || '' }
+}
+
+// 表单 → CF 阶段1 落档形态（noteStructureToSave；键序逐键对齐内核 json 标签）：
+// 只落 notes（说明规则没有其它形态字段——表单类型承载）；两边皆无行、无关系也无
+// 去向的空卡不落；两边皆空的空对不落（脚手架）；关系为空（无非空对且未勾「同一
+// 目录」）不落 link 键——保存闸已拦，此处兜底保持「缺键即校验拒绝」的落档面。
 export function noteStructureToSave(form: NoteStructureForm): NoteStructureSave {
   const notes: NoteStructureSave['notes'] = []
   for (const note of form.notes || []) {
-    if (!note || (!note.rows.length && !note.content.length)) continue
-    const entry: NoteStructureSave['notes'][number] = {
-      name: note.name || '说明文件',
-      rows: condxNormalizeRows(cloneJSON(note.rows)) as unknown[]
+    if (!note) continue
+    const pairs = ((note.link && note.link.pairs) || [])
+      .map((pair) => ({
+        target: ((pair && pair.target) || []).map(noteLinkPartSaveOf),
+        source: ((pair && pair.source) || []).map(noteLinkPartSaveOf)
+      }))
+      .filter((p) => p.target.length > 0 || p.source.length > 0)
+    const sameDirectory = !!(note.link && note.link.sameDirectory)
+    const hasRows = note.targetRows.length > 0 || note.sourceRows.length > 0
+    if (!hasRows && !pairs.length && !sameDirectory && !note.content.length) continue
+    const entry: NoteStructureSave['notes'][number] = { name: note.name || '说明文件' }
+    if (note.targetRows.length) entry.target = { rows: condxNormalizeRows(cloneJSON(note.targetRows)) as unknown[] }
+    if (note.sourceRows.length) entry.source = { rows: condxNormalizeRows(cloneJSON(note.sourceRows)) as unknown[] }
+    if (pairs.length) {
+      const link: NoteStructureSave['notes'][number]['link'] = { equal: pairs }
+      if (sameDirectory) link.sameDirectory = true
+      entry.link = link
+    } else if (sameDirectory) {
+      entry.link = { sameDirectory: true }
     }
     if (note.content.length) entry.content = [...note.content]
-    const identity = structureIdentityPartsOf(note.identity)
-    if (identity.length) entry.identity = identity
     notes.push(entry)
   }
   return { notes }
 }
 
-// 说明结构保存闸门（纯函数；决策25 前端第一道闸，与内核 validateNoteStructure
-// 同序同口径镜像）：至少一份说明文件；说明项=名称、匹配模式完整（含模板尾内
-// 联扩展名守卫——与轨/成员行同款防静默死行）、内容去向合法；标识可空（决策
-// 18——为空不挂、恒可选，不在保存面拦截），非空时逐项形态合法（二选一/非空/
-// 字面不含花括号——决策21②）、占位词须在本项模板里声明过（{所在目录} 保留名
-// 免声明——决策19）。相邻占位项不拦（决策21③——提示归拼接行）。返回错误清单
-//（空=通过）。
+// 本边模式声明面内各占位词的出现次数（前端镜像内核 structureRowCaptureCounts：
+// 位次化组名剥 __N 后缀按词根计、逐叶行合计——重复段与可选词位计入，与标识占位
+// 项同一声明面口径；模板非法的行不拦在此，由行编译校验另行拦截）。关系拼接行占
+// 位项的位次校验按本边模式里的出现次数定界（CF 决策5）。
+export function structureRowCaptureCountsOf(rows: CondxRowForm[]): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const f of condxFlatRows(rows || [])) {
+    for (const p of condxRowAllPlaceholders(f.condx)) out.set(p.base, (out.get(p.base) || 0) + 1)
+  }
+  return out
+}
+
+// 关系是否已写（至少一对非空拼接行或勾「同一目录」；两边皆空的空对=脚手架不算）。
+function noteLinkHasRelation(link: NoteCardForm['link'] | undefined): boolean {
+  return !!(
+    link &&
+    (link.sameDirectory || (link.pairs || []).some((p) => !!p && ((p.target || []).length > 0 || (p.source || []).length > 0)))
+  )
+}
+
+// 关系一对的单边拼接行镜像闸（内核 validateNoteLinkSide 同序同文案）：空侧拦截；
+// 逐项形态走 structureIdentityPartFormErrors 同款（二选一/非空/字面不含花括号——
+// 决策21②）；占位项须在本边模式里声明过、位次不越界（{所在目录} 无保留名豁免
+// ——关系占位项只认本边模式声明面，与内核 validateNoteLinkSide 同口径）。
+function noteLinkSideErrors(
+  label: string,
+  pairNo: number,
+  side: string,
+  key: string,
+  parts: NoteLinkPartForm[],
+  caps: Map<string, number>,
+  errs: string[]
+): void {
+  const sideLabel = `说明项「${label}」的关系第 ${pairNo} 对${side}侧拼接行`
+  if (!parts.length) {
+    errs.push(`${sideLabel}为空（${key}）：每一对两边各是一条拼接行，项为占位项或字面项`)
+    return
+  }
+  structureIdentityPartFormErrors(sideLabel, parts, errs)
+  parts.forEach((p, j) => {
+    if (!p || !p.capture) return
+    if (p.occur !== undefined && p.occur < 0) {
+      errs.push(`${sideLabel}第 ${j + 1} 项占位词 {${structureIdentityWordOf(p.capture)}} 的位次 ${p.occur} 无效（位次从 1 起）`)
+      return
+    }
+    const n = caps.get(p.capture) || 0
+    const occur = p.occur || 1
+    if (n === 0) {
+      errs.push(`${sideLabel}第 ${j + 1} 项占位词 {${structureIdentityWordOf(p.capture)}} 不在${side}模式的声明面内（占位词须在本边模式里声明过）`)
+    } else if (occur > n) {
+      errs.push(`${sideLabel}第 ${j + 1} 项占位词 {${structureIdentityWordOf(p.capture)}} 的位次 ${occur} 超出该占位词在${side}模式里的出现次数 ${n}`)
+    }
+  })
+}
+
+// 关系的镜像闸（内核 validateNoteLink 同序同文案）：关系非空（equal 至少一对非空
+// 拼接行或 sameDirectory 为真，否则保存拦截——没有关系的两条模式会把库里所有说
+// 明文件配到所有主文件上）；逐对两侧各按单边镜像闸校验。
+function noteLinkFormErrors(
+  label: string,
+  link: NoteCardForm['link'] | undefined,
+  targetRows: CondxRowForm[],
+  sourceRows: CondxRowForm[],
+  errs: string[]
+): void {
+  if (!noteLinkHasRelation(link)) {
+    errs.push(`说明项「${label}」缺少文件间关系（link）：关系为空会把库里所有说明文件配到所有主文件上——至少写一对拼接相等（equal），或勾「同一目录」（sameDirectory）`)
+    return
+  }
+  const targetCaps = structureRowCaptureCountsOf(targetRows)
+  const sourceCaps = structureRowCaptureCountsOf(sourceRows)
+  ;((link && link.pairs) || []).forEach((pair, pi) => {
+    if (!pair) return
+    const target = pair.target || []
+    const source = pair.source || []
+    if (!target.length && !source.length) return // 空对=脚手架，不落档不校验
+    noteLinkSideErrors(label, pi + 1, '主文件', 'target', target, targetCaps, errs)
+    noteLinkSideErrors(label, pi + 1, '说明文件', 'source', source, sourceCaps, errs)
+  })
+}
+
+// 说明结构保存闸门（纯函数；CF 阶段3 前端第一道闸，与内核 validateNoteStructure/
+// validateNoteLink/validateNoteLinkSide 同序同口径镜像）：至少一份说明文件；每卡
+// 主文件/说明文件两侧模式非空且合法（含模板尾内联扩展名守卫——与轨/成员行同款防
+// 静默死行）；文件间关系非空且每对两边拼接行合法（空侧/逐项形态/声明面/位次——
+// 文案与内核同款）；内容去向非空（合法性由下拉承载）。相邻占位项不拦（决策21③
+// ——提示归拼接行）；一边有占位项而另一边只有字面项的恒等对不拦（方案边界条件
+// ——编辑面给提示）。返回错误清单（空=通过）。
 export function noteStructureFormErrors(form: NoteStructureForm): string[] {
   const errs: string[] = []
-  const notes = (form.notes || []).filter((n) => n && (n.rows.length || n.content.length))
-  if (!notes.length) {
-    errs.push('说明规则缺少说明文件（structure.notes）：至少有一份说明文件——先给说明文件卡写匹配模式与内容去向')
+  const cards = (form.notes || [])
+    .map((n, i) => ({ n, i }))
+    .filter(({ n }) => !!n && (n.targetRows.length > 0 || n.sourceRows.length > 0 || n.content.length > 0 || noteLinkHasRelation(n.link)))
+  if (!cards.length) {
+    errs.push('说明规则缺少说明文件（structure.notes）：至少有一份说明文件——先给说明文件卡写主文件模式、说明文件模式与对上条件')
     return errs
   }
-  for (const note of notes) {
-    const label = note.name || '说明文件'
-    if (!note.rows.length) {
-      errs.push(`说明项「${label}」缺少匹配模式`)
+  const multiple = (form.notes || []).length > 1
+  for (const { n: note, i } of cards) {
+    const label = multiple ? `说明文件第 ${i + 1} 张` : '说明文件'
+    if (!note.targetRows.length) {
+      errs.push(`说明项「${label}」缺少主文件模式（target.rows）：主文件=说明内容要落到的文件`)
     } else {
-      const rowErr = condxRowsError(note.rows)
-      if (rowErr) errs.push(`说明项「${label}」${rowErr}`)
-      const noteExtErr = condxFileRowInlineExtError(note.rows)
-      if (noteExtErr) errs.push(`说明项「${label}」${noteExtErr}`)
+      const rowErr = condxRowsError(note.targetRows)
+      if (rowErr) errs.push(`说明项「${label}」主文件模式${rowErr}`)
+      const extErr = condxFileRowInlineExtError(note.targetRows)
+      if (extErr) errs.push(`说明项「${label}」主文件模式${extErr}`)
     }
+    if (!note.sourceRows.length) {
+      errs.push(`说明项「${label}」缺少说明文件模式（source.rows）：说明文件=正文来源`)
+    } else {
+      const rowErr = condxRowsError(note.sourceRows)
+      if (rowErr) errs.push(`说明项「${label}」说明文件模式${rowErr}`)
+      const extErr = condxFileRowInlineExtError(note.sourceRows)
+      if (extErr) errs.push(`说明项「${label}」说明文件模式${extErr}`)
+    }
+    noteLinkFormErrors(label, note.link, note.targetRows, note.sourceRows, errs)
     if (!note.content.length) errs.push(`说明项「${label}」缺少内容去向`)
-    if ((note.identity || []).length) {
-      structureIdentityPartFormErrors(`说明项「${label}」的标识`, note.identity, errs)
-      const declared = structureTrackCaptureSet(note.rows)
-      for (const p of note.identity || []) {
-        if (p && p.capture && p.capture !== STRUCTURE_IDENTITY_DIRECTORY_CAPTURE && !declared.has(p.capture)) {
-          errs.push(`说明项「${label}」的标识占位词 {${structureIdentityWordOf(p.capture)}} 未在匹配模式的声明面内（占位词须在本轨模板里声明过；{所在目录} 可直接写）`)
-        }
-      }
-    }
   }
   return errs
+}
+
+// 关系一对「只有一边用占位词」的编辑面提示（方案边界条件：一边有占位项而另一边
+// 只有字面项=「主文件的这一段恒等于这个字面」，保存不拦、编辑面给一句提示）。
+export function noteLinkPairLiteralOnlyHint(pair: NoteLinkPairForm | null | undefined): string {
+  if (!pair) return ''
+  const tHas = (pair.target || []).some((p) => !!p && !!p.capture)
+  const sHas = (pair.source || []).some((p) => !!p && !!p.capture)
+  if (tHas === sHas) return ''
+  return '这一对只有一边用了占位词：含义是纯字面一边拼出的固定字符必须与另一边拼出的那一段相等'
 }

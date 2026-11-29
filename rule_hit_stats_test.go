@@ -95,10 +95,12 @@ func TestRuleStatsCountGroupingRuleMembers(t *testing.T) {
 // live-test 缺陷3 收口）：work / workset / note 条目不进提取段/MatchedRuleIDs
 // 也不定群，命中计数改读两张清单与行注记——作品规则=其名下作品的成员文件去
 // 重件数 ∪ 未成件注记指向本规则的行；作品集规则=各集成员作品的主文件件数；说
-// 明规则（决策25）=名下说明项挂靠的说明文件件数（来源随作品说明成员落档）。夹
-// 具：甲话四件套（主/字幕/封面/说明，标识值同「甲」——说明文件经独立的说明规
-// 则挂靠）+ 乙字幕落单（标识值无主文件成组→未成件，计入作品规则）→ 作品规则
-// 4 件、说明规则 1 件；目录成集规则收甲话一件 → 1 件（成员作品主文件）。
+// 明规则（CF 决策26/27）=配对求值触及的文件件数（主文件模式与说明文件模式命中
+// 并集——带该规则内容声明的主文件 + 行注记说明规则登记的说明文件）。夹具：甲
+// 话四件套（主/字幕/封面，标识值同「甲」成一件作品）+ 说明规则同名配对（甲.mp4
+// 得甲.txt 的内容声明、甲.txt 认领不导入）+ 乙字幕落单（标识值无主文件成组→
+// 未成件，计入作品规则）→ 作品规则 4 件（三成员+未成件行）、说明规则 2 件（主
+// 文件+说明文件）；目录成集规则收甲话一件 → 1 件（成员作品主文件）。
 func TestRuleStatsCountStructureRuleMembers(t *testing.T) {
 	root := t.TempDir()
 	// 夹具落在子目录（库根直下文件的所属目录链为空、归集依据取值为空串不归
@@ -135,8 +137,14 @@ func TestRuleStatsCountStructureRuleMembers(t *testing.T) {
 		Category: RuleCategoryNote,
 		Structure: &RuleStructure{
 			Notes: []StructureNote{{
-				Name: "说明", Rows: []CondxRow{extRow(`{作品}`, ".txt")}, Content: []MetadataDimension{DimDescription},
-				Identity: []StructureIdentityPart{{Capture: "work"}},
+				Name:   "说明",
+				Target: &StructureNotePattern{Rows: []CondxRow{extRow(`{作品}`, ".mp4")}},
+				Source: &StructureNotePattern{Rows: []CondxRow{extRow(`{作品}`, ".txt")}},
+				Link: &StructureNoteLink{Equal: []StructureNoteLinkPair{{
+					Target: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+					Source: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+				}}},
+				Content: []MetadataDimension{DimDescription},
 			}},
 		},
 	}
@@ -170,7 +178,8 @@ func TestRuleStatsCountStructureRuleMembers(t *testing.T) {
 		t.Fatal("识别完成后快照不在场")
 	}
 
-	// 前置事实：甲话成一件（四成员齐）、乙.srt 未成件注记指向作品规则。
+	// 前置事实：甲话成一件（主/字幕/封面三成员——甲.txt 是说明文件，不进轨）；
+	// 乙.srt 未成件注记指向作品规则。
 	if len(snap.Works) != 1 {
 		t.Fatalf("应成 1 件作品，实际 %d: %+v", len(snap.Works), snap.Works)
 	}
@@ -193,10 +202,11 @@ func TestRuleStatsCountStructureRuleMembers(t *testing.T) {
 		t.Fatalf("目录成集规则应收甲话一件: %+v", snap.Worksets)
 	}
 
-	// 命中统计：作品规则=4（主/字幕/封面成员+未成件行）、说明规则=1（说明文
-	// 件，来源随作品说明成员落档——决策25）、作品集规则=1（成员作品主文件）；
-	// 修复前两值恒 0（结构规则不进 MatchedRuleIDs/规则群卡）。
-	want := map[string]int{"st-hit-work": 4, "st-hit-note": 1, "st-hit-ws": 1}
+	// 命中统计：作品规则=4（主/字幕/封面成员+未成件行）、说明规则=2（配对触及
+	// 的主文件甲.mp4〔带内容声明〕+说明文件甲.txt〔行注记登记〕——CF 决策26/27
+	// 两边模式命中并集口径）、作品集规则=1（成员作品主文件）；修复前两值恒 0
+	//（结构规则不进 MatchedRuleIDs/规则群卡）。
+	want := map[string]int{"st-hit-work": 4, "st-hit-note": 2, "st-hit-ws": 1}
 	for _, stat := range snap.RuleStats {
 		if expect, ok := want[stat.ID]; ok {
 			if stat.HitCount != expect {

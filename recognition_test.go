@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -3884,20 +3885,6 @@ func aggWorkRule(id, workType string, tracks []StructureTrack) RuleEntry {
 	}
 }
 
-// aggNoteRule 构造启用的说明规则（决策25 第四类——说明文件只写在说明规则里）。
-func aggNoteRule(id string, notes []StructureNote) RuleEntry {
-	return RuleEntry{
-		ID: id, Description: id, Source: RuleSourceManual, Enabled: true,
-		Category:  RuleCategoryNote,
-		Structure: &RuleStructure{Notes: notes},
-	}
-}
-
-// aggNote 构造一份说明项声明（名、行、内容去向、标识）。
-func aggNote(name string, rows []CondxRow, identity []StructureIdentityPart) StructureNote {
-	return StructureNote{Name: name, Rows: rows, Content: []MetadataDimension{DimDescription}, Identity: identity}
-}
-
 // aggWorksetRule 构造启用的作品集规则（决策20——归集依据三选一 grouping）。
 func aggWorksetRule(id string, members []StructureMember, grouping *StructureGrouping, name []StructureIdentityPart) RuleEntry {
 	return RuleEntry{
@@ -4188,16 +4175,19 @@ func TestStructureTypeDanglingAnchor(t *testing.T) {
 	}
 
 	// 求值跳过：悬空停用后 EffectiveRules 出局——悬空条目的轨不再产出注记与
-	// 作品；范围表内的 jpg/txt 照常各自成单文件作品（旧通道零轨面形态的对应）。
+	// 作品。范围表内的 jpg 照常回落单文件作品；a.txt 是预置说明规则（无作品类
+	// 型，不悬空锚定、保持启用）的说明文件——认领不导入，不回落文档作品。
 	files := aggScanFiles("w/a.txt", "w/a.jpg")
 	decisions, res := RunPipelineWithTypes(files, EffectiveRules(noIndex), nil, nil)
-	if len(res.Works) != 2 {
-		t.Fatalf("悬空停用后仅范围表单文件作品成件: %+v", res.Works)
+	if len(res.Works) != 1 {
+		t.Fatalf("悬空停用后仅范围表内的 jpg 成单文件作品（a.txt 被启用的说明规则认领不导入）: %+v", res.Works)
 	}
-	for _, rel := range []string{"w/a.txt", "w/a.jpg"} {
-		if got := aggDecisionOf(t, decisions, rel); len(got.StructNote.WorkKeys) != 1 || got.StructNote.WorkKeys[0] != "f:"+rel {
-			t.Fatalf("悬空停用后文件行注记应只指向范围表作品: %s → %+v", rel, got.StructNote)
-		}
+	if got := aggDecisionOf(t, decisions, "w/a.jpg"); len(got.StructNote.WorkKeys) != 1 || got.StructNote.WorkKeys[0] != "f:w/a.jpg" {
+		t.Fatalf("悬空停用后 jpg 行注记应指向范围表作品: %+v", got.StructNote)
+	}
+	if got := aggDecisionOf(t, decisions, "w/a.txt"); len(got.StructNote.WorkKeys) != 0 || got.StructNote.InImportScope ||
+		!slices.Equal(got.StructNote.NoteRuleIDs, []string{presetNoteCompanionTextID}) {
+		t.Fatalf("a.txt 应为说明规则认领的说明文件（不导入）: %+v", got.StructNote)
 	}
 }
 
@@ -4384,71 +4374,11 @@ func TestSnapshotGroupMembersNaturalOrder(t *testing.T) {
 	}
 }
 
-// TestStructureEvalCompanionRowGrouping 混合规则（作品规则+说明规则）并组锚
-// （旧混合规则并组锚的新模型对应物；决策25——说明项在独立的说明规则里）：说
-// 明项命中的文件按自身行内取值挂到同标识的作品（归进作品、无轨、不计轨成员、
-// 内容去向随说明项声明）；无同标识作品的说明文件不入任何作品、不记未成件（决
-// 策25——未成件注记不涉及说明文件），按范围表回落独立作品；说明文件不占任何
-// 轨（解析视图「说明」行的数据面）。
-func TestStructureEvalCompanionRowGrouping(t *testing.T) {
-	files := aggScanFiles("d/ep01.mp4", "d/ep01.zh.srt", "d/ep01.nfo", "s/only.nfo")
-	rule := aggWorkRule("work-mixed", sdkdto.ResourceTypeVideo,
-		[]StructureTrack{
-			{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{aggFileExtRow(`{作品}`, ".mp4")}, Identity: []StructureIdentityPart{{Capture: "work"}}},
-			{Role: contract.StoreTypeSubtitle, Rows: []CondxRow{aggFileExtRow(`{作品}.{任意}`, ".srt")}, Identity: []StructureIdentityPart{{Capture: "work"}}},
-		})
-	noteRule := aggNoteRule("note-nfo", []StructureNote{
-		aggNote("说明文件", []CondxRow{aggFileExtRow(`{作品}`, ".nfo")}, []StructureIdentityPart{{Capture: "work"}}),
-	})
-	conclusions := MergedRecognition(files, []RuleEntry{rule, noteRule}, nil, nil)
-	res := runStructureMatchingOnConclusions(conclusions, files, files, []RuleEntry{rule, noteRule}, nil, testAggTypeIndex())
-
-	video := aggConclusionOf(t, conclusions, "d/ep01.nfo")
-	if len(video.StructNote.WorkKeys) != 1 || video.StructNote.WorkKeys[0] != "f:d/ep01.mp4" ||
-		video.StructNote.TrackRole != "" || video.StructNote.UnformedReason != "" {
-		t.Fatalf("说明行成员应经标识挂靠并入作品（无轨+属作品）: %+v", video.StructNote)
-	}
-	w := aggStructWorksOf(res)["f:d/ep01.mp4"]
-	if len(w.Notes) != 1 || w.Notes[0].Name != "说明文件" || !reflect.DeepEqual(w.Notes[0].Files, []string{"d/ep01.nfo"}) ||
-		!reflect.DeepEqual(w.Notes[0].Content, []MetadataDimension{DimDescription}) || w.Notes[0].RuleID != "note-nfo" {
-		t.Fatalf("说明文件应挂进作品且内容去向随声明: %+v", w.Notes)
-	}
-	lone := aggConclusionOf(t, conclusions, "s/only.nfo")
-	if lone.StructNote.UnformedRuleID != "" || lone.StructNote.UnformedReason != "" {
-		t.Fatalf("无同标识作品的说明文件不应记未成件（决策25）: %+v", lone.StructNote)
-	}
-}
-
-// TestStructureEvalTrackNoteDualIdentity 轨兼说明项的双重身份锚（旧轨行绑定不
-// 动导入身份锚的新模型对应物；决策25——双重身份分属两条规则）：同一文件同时
-// 被作品规则认作轨成员、被说明规则认作说明文件时照常导入为轨并提供内容——轨
-// 角色照常落（随作品导入为资源）、行注记轨名与作品键齐备，说明规则挂靠步不受
-// 作品规则认领面限制（说明成员资格与轨成员资格并存）。
-func TestStructureEvalTrackNoteDualIdentity(t *testing.T) {
-	files := aggScanFiles("n/a.txt", "n/a.jpg")
-	rule := aggWorkRule("work-dual", sdkdto.ResourceTypeArticle,
-		[]StructureTrack{
-			{Role: sdkdto.StoreRoleDocument, Rows: []CondxRow{aggFileExtRow(`{作品}`, ".txt")}, Identity: []StructureIdentityPart{{Capture: "work"}}},
-			{Role: sdkdto.StoreRoleImage, Rows: []CondxRow{aggFileExtRow(`{作品}`, ".jpg")}, Identity: []StructureIdentityPart{{Capture: "work"}}},
-		})
-	noteRule := aggNoteRule("note-text", []StructureNote{
-		aggNote("正文说明", []CondxRow{aggFileExtRow(`{作品}`, ".txt")}, []StructureIdentityPart{{Capture: "work"}}),
-	})
-	conclusions := MergedRecognition(files, []RuleEntry{rule, noteRule}, nil, nil)
-	res := runStructureMatchingOnConclusions(conclusions, files, files, []RuleEntry{rule, noteRule}, nil, testAggTypeIndex())
-
-	txt := aggConclusionOf(t, conclusions, "n/a.txt")
-	if txt.StructNote.TrackRole != sdkdto.StoreRoleDocument || !reflect.DeepEqual(txt.StructNote.WorkKeys, []string{"f:n/a.txt"}) {
-		t.Fatalf("被说明项命中的轨行应照常落轨导入（双重身份）: %+v", txt.StructNote)
-	}
-	w := aggStructWorksOf(res)["f:n/a.txt"]
-	if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"n/a.txt"}) {
-		t.Fatalf("同一文件应同时成为说明成员: %+v", w.Notes)
-	}
-	if got := smTrackFiles2(w, sdkdto.StoreRoleImage); !reflect.DeepEqual(got, []string{"n/a.jpg"}) {
-		t.Fatalf("图片轨成员不符: %v", got)
-	}
-}
+// 【已随 CF 决策26/27 退役删除】TestStructureEvalCompanionRowGrouping（说明项
+// 按自身行内取值挂同标识作品的混合规则并组锚）与 TestStructureEvalTrackNote
+// DualIdentity（轨兼说明项的双重身份锚）——两者都建立在「说明项标识查已成立
+// 作品」的旧关联方式上，随 applyNoteRule 一并退役；新语义（说明文件的正文按
+// 文件间关系落为主文件上的内容声明）的场景断言由阶段2 重立。
 
 // TestStructureSnapshotNoteMark 说明成员的快照行注记锚（旧说明成员快照标记锚的
 // 新模型对应物）：说明成员的注记=作品键在场+轨名空；轨道成员注记带轨名；零值
@@ -4490,94 +4420,70 @@ func TestStructureSnapshotNoteMark(t *testing.T) {
 	}
 }
 
-// TestStructureEvalPresetImageCompanionSeed 预置种子「单图」+「说明文本挂同名
-// 作品」的求值收口锚（决策25——旧预置「单图+说明文本」拆两条的收口锚；方案场
-// 景2）：同名对由预置说明规则配成「图片作品＋描述」——txt 是说明成员（挂进同
-// 名图片作品、无轨、在导入范围内），jpg 维持作品主文件；没有同名作品的 txt 不
-// 并入任何作品、也不记未成件（决策25——未成件注记不涉及说明文件），回落为文
-// 档单文件作品；说明项按标识挂（txt 自身行内取 {作品} 捕获——带点行先命中
-// 001.zh.txt 取 001 的带锚形态见预置行序）。
+// TestStructureEvalPresetImageCompanionSeed 预置种子「单图」+「说明文本配同
+// 名单图」的求值收口锚（CF 决策26/27 正式锚——配对求值与声明落位已接线）：
+// 预置三条经求值管线，同名说明文本的正文落到 jpg（图片作品主文件）的描述；
+// cover.txt 配对成功、notes.txt 配对零成——两份都是说明文件（source 模式命中）
+// 认领不导入、不回落文档作品、不记未成件。
 func TestStructureEvalPresetImageCompanionSeed(t *testing.T) {
 	files := aggScanFiles("img/cover.jpg", "img/cover.txt", "img/notes.txt")
 	files[1].CompanionText = "简述：封面说明"
 	rules := PresetRules()
 	conclusions := MergedRecognition(files, rules, nil, nil)
 	res := runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, testAggTypeIndex())
+	applyNoteContentConclusions(conclusions, res, rules, nil)
 
-	// 同名对：txt=说明成员（属同名图片作品、无轨），jpg=作品主文件。
-	coverTxt := aggConclusionOf(t, conclusions, "img/cover.txt")
-	if !reflect.DeepEqual(coverTxt.StructNote.WorkKeys, []string{"f:img/cover.jpg"}) ||
-		coverTxt.StructNote.TrackRole != "" || coverTxt.StructNote.UnformedReason != "" {
-		t.Fatalf("同名 txt 应挂进同名图片作品（说明成员）: %+v", coverTxt.StructNote)
-	}
-	w := aggStructWorksOf(res)["f:img/cover.jpg"]
-	if w == nil || w.RuleID != presetWorkImageID || w.WorkType != sdkdto.ResourceTypeImage {
+	// jpg=预置图片作品的主文件，同名说明文本的正文落为它的描述（主导位终选）。
+	cover := aggStructWorksOf(res)["f:img/cover.jpg"]
+	if cover == nil || cover.RuleID != presetWorkImageID || cover.WorkType != sdkdto.ResourceTypeImage {
 		t.Fatalf("同名 jpg 应为预置作品的图片作品: %+v", res.Works)
 	}
-	if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"img/cover.txt"}) ||
-		!reflect.DeepEqual(w.Notes[0].Content, []MetadataDimension{DimDescription}) ||
-		w.Notes[0].RuleID != presetNoteCompanionTextID {
-		t.Fatalf("说明成员应挂进作品且内容去向=描述（来源=预置说明规则）: %+v", w.Notes)
+	coverConclusion := aggConclusionOf(t, conclusions, "img/cover.jpg")
+	if !finalHasDecl2(coverConclusion.Final, DimDescription, "简述：封面说明", SourceContent) {
+		t.Fatalf("说明文本正文应落为 jpg 的描述声明: %+v", coverConclusion.Final)
 	}
-	// 无同名作品的 txt：不记未成件（决策25——未成件注记不再涉及说明文件），
-	// 回落为文档单文件作品。
-	lone := aggConclusionOf(t, conclusions, "img/notes.txt")
-	if lone.StructNote.UnformedRuleID != "" || lone.StructNote.UnformedReason != "" {
-		t.Fatalf("说明文件不应记未成件（决策25）: %+v", lone.StructNote)
-	}
-	if wb := aggStructWorksOf(res)["f:img/notes.txt"]; wb == nil || wb.RuleID != "" || wb.WorkType != sdkdto.ResourceTypeDocument {
-		t.Fatalf("无同名作品的 txt 应回落为文档单文件作品: %+v", res.Works)
-	}
-
-	// 「图片作品＋描述」：txt 的内容经第二相产声明后，作品级并入在全景投影落
-	// 描述（内容流向的消费面锚——快照投影层断言）。
-	applyCompanionContentDeclarations(conclusions, files, rules, nil)
-	assignIdx := newAssignmentDirIndex(nil, nil)
-	snap := &RecognitionSnapshot{SchemaVersion: recognitionSnapshotSchemaVersion}
-	for i := range conclusions {
-		snap.Files = append(snap.Files, snapFileOf(&conclusions[i], nil, assignIdx))
-	}
-	snap.Works = snapStructWorksOf(res)
-	merged, conflicts := mergeWorkDeclarations("img/cover.jpg", "cover.jpg", nil, workContentDeclsByWork(snap)["f:img/cover.jpg"])
-	if len(conflicts) != 0 || len(merged) != 1 || merged[0].Dimension != string(DimDescription) ||
-		merged[0].Value != "简述：封面说明" || merged[0].OriginName != "cover.txt" {
-		t.Fatalf("同名图片作品应得到 txt 的描述声明: %+v", merged)
+	// cover.txt 配对成功（NoteTargets=1）、notes.txt 配对零成（NoteTargets=0，
+	// 解析视图注明「没有配到任何文件」的数据位）——两份都是说明文件：行注记
+	// 登记说明规则、认领不导入（不回落文档作品）、不记未成件。
+	for _, tc := range []struct {
+		rel    string
+		target int
+	}{{"img/cover.txt", 1}, {"img/notes.txt", 0}} {
+		lone := aggConclusionOf(t, conclusions, tc.rel)
+		if lone.StructNote.UnformedRuleID != "" || lone.StructNote.UnformedReason != "" {
+			t.Fatalf("%s 不应记未成件（未成件注记不涉及说明文件）: %+v", tc.rel, lone.StructNote)
+		}
+		if !slices.Equal(lone.StructNote.NoteRuleIDs, []string{presetNoteCompanionTextID}) ||
+			lone.StructNote.NoteTargets != tc.target {
+			t.Fatalf("%s 行注记应登记说明规则与配对数 %d: %+v", tc.rel, tc.target, lone.StructNote)
+		}
+		if lone.StructNote.InImportScope || len(lone.StructNote.WorkKeys) != 0 {
+			t.Fatalf("%s 应认领不导入（不回落文档单文件作品）: %+v", tc.rel, lone.StructNote)
+		}
+		if wb := aggStructWorksOf(res)["f:"+tc.rel]; wb != nil {
+			t.Fatalf("%s 不应再回落为单文件作品: %+v", tc.rel, res.Works)
+		}
 	}
 }
 
-// TestStructureEvalSameDirectoryFanout 挂到同目录的全部作品锚（旧扇出挂法
-// sameDirectory 的第八版对应物——挂法下拉退役，扇出经 {所在目录} 等值表达，
-// 自决：把说明文件的标识写成 {所在目录} 对应今天的扇出式说明，资源轨的标识也
-// 要带 {所在目录}）：同目录两件视频各成一件（决策2 多份主文件各成一件），异名
-// 说明文件按目录值挂到组内全部作品供内容；字幕按目录值挂到组内全部作品（等值
-// 挂靠以组为单位——组内每件作品都记该成员）；说明成员的行注记属两件作品。
+// TestStructureEvalSameDirectoryFanout 轨成员按 {所在目录} 等值挂到组内全部作
+// 品的锚（说明规则的目录扇出在 CF 决策26/27 下改由关系「同一目录」承载——配
+// 对求值随阶段2 接线；本锚保留轨侧语义）：同目录两件视频各成一件（决策2 多份
+// 主文件各成一件），字幕按目录值挂到组内全部作品（等值挂靠以组为单位——组内
+// 每件作品都记该成员）。
 func TestStructureEvalSameDirectoryFanout(t *testing.T) {
-	files := aggScanFiles("甲卷/a.mp4", "甲卷/a.zh.srt", "甲卷/b.mp4", "甲卷/说明.nfo")
+	files := aggScanFiles("甲卷/a.mp4", "甲卷/a.zh.srt", "甲卷/b.mp4")
 	dirIdentity := []StructureIdentityPart{{Capture: structureIdentityDirectoryCapture}}
 	rule := aggWorkRule("work-dir-fanout", sdkdto.ResourceTypeVideo,
 		[]StructureTrack{
 			{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{aggFileExtRow(`{作品}`, ".mp4")}, Identity: dirIdentity},
 			{Role: contract.StoreTypeSubtitle, Rows: []CondxRow{aggFileExtRow(`{作品}.{任意}`, ".srt")}, Identity: dirIdentity},
 		})
-	noteRule := aggNoteRule("note-nfo", []StructureNote{
-		aggNote("说明文件", []CondxRow{aggFileExtRow(`{任意}`, ".nfo")}, dirIdentity),
-	})
-	conclusions := MergedRecognition(files, []RuleEntry{rule, noteRule}, nil, nil)
-	res := runStructureMatchingOnConclusions(conclusions, files, files, []RuleEntry{rule, noteRule}, nil, testAggTypeIndex())
+	conclusions := MergedRecognition(files, []RuleEntry{rule}, nil, nil)
+	res := runStructureMatchingOnConclusions(conclusions, files, files, []RuleEntry{rule}, nil, testAggTypeIndex())
 
 	if len(res.Works) != 2 {
 		t.Fatalf("同目录两件视频作品，实际 %d", len(res.Works))
-	}
-	for _, key := range []string{"f:甲卷/a.mp4", "f:甲卷/b.mp4"} {
-		w := aggStructWorksOf(res)[key]
-		if len(w.Notes) != 1 || !reflect.DeepEqual(w.Notes[0].Files, []string{"甲卷/说明.nfo"}) {
-			t.Fatalf("说明文件应挂到同目录的全部作品（%s）: %+v", key, w.Notes)
-		}
-	}
-	note := aggConclusionOf(t, conclusions, "甲卷/说明.nfo")
-	if !reflect.DeepEqual(note.StructNote.WorkKeys, []string{"f:甲卷/a.mp4", "f:甲卷/b.mp4"}) ||
-		note.StructNote.TrackRole != "" || note.StructNote.InImportScope != true {
-		t.Fatalf("说明成员的行注记应属两件作品: %+v", note.StructNote)
 	}
 	sub := aggConclusionOf(t, conclusions, "甲卷/a.zh.srt")
 	if sub.StructNote.TrackRole != contract.StoreTypeSubtitle || len(sub.StructNote.WorkKeys) != 2 {
@@ -4993,65 +4899,81 @@ func TestPrevContentDeclarationsRecovery(t *testing.T) {
 	}
 }
 
-// workMergeConflictRules 跨文件并入冲突的规则对（阶段6 机械修复为作品规则新形
-// 态；决策25 起说明成员走独立的说明规则）：同名 jpg+txt 组成 image 作品（txt 为
-// 说明成员、内容→作者）+ 主导文件常量作者规则（推导侧取值）。
+// workMergeConflictRules 跨文件并入冲突的规则组（CF 决策26/27·决策3 语义重造
+// ——主文件主导位、成员轨候补位）：同名 mp4+srt 组成 video 作品；两条说明规则
+// 各把一份说明文本的正文配到主导（mp4）与候补（srt）上，内容去向=作者；主导文
+// 件另有常量作者规则（推导侧取值）。
 func workMergeConflictRules(t *testing.T) []RuleEntry {
 	t.Helper()
-	return []RuleEntry{
-		{
-			ID: "merge-agg", Description: "测试：单图（说明成员另走说明规则）",
-			Source: RuleSourceManual, Enabled: true,
-			Category: RuleCategoryWork,
-			Structure: &RuleStructure{
-				WorkType: sdkdto.ResourceTypeImage,
-				Tracks: []StructureTrack{{
-					Role: sdkdto.StoreRoleImage,
-					Rows: []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
-						Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".jpg"}}}}},
-					Identity: []StructureIdentityPart{{Capture: "work"}},
-				}},
-			},
-		},
-		{
-			ID: "merge-note", Description: "测试：同名 txt 说明（内容→作者）",
-			Source: RuleSourceManual, Enabled: true,
+	extRow := func(tpl, ext string) CondxRow {
+		return structureFileRow(tpl, CondxAttach{Kind: CondxAttachFileExt, Value: ext})
+	}
+	noteRule := func(id string, targetExt, sourceTpl string) RuleEntry {
+		return RuleEntry{
+			ID: id, Description: "测试：说明文本配 " + targetExt, Source: RuleSourceManual, Enabled: true,
 			Category: RuleCategoryNote,
 			Structure: &RuleStructure{
 				Notes: []StructureNote{{
-					Name: "说明",
-					Rows: []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{作品}"),
-						Attach: []CondxAttach{{Kind: CondxAttachFileExt, Value: ".txt"}}}}},
-					Content:  []MetadataDimension{DimAuthor},
-					Identity: []StructureIdentityPart{{Capture: "work"}},
+					Name:   "说明",
+					Target: &StructureNotePattern{Rows: []CondxRow{extRow(`{作品}`, targetExt)}},
+					Source: &StructureNotePattern{Rows: []CondxRow{extRow(sourceTpl, ".txt")}},
+					Link: &StructureNoteLink{Equal: []StructureNoteLinkPair{{
+						Target: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+						Source: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+					}}},
+					Content: []MetadataDimension{DimAuthor},
 				}},
 			},
+		}
+	}
+	return []RuleEntry{
+		{
+			ID: "merge-agg", Description: "测试：视频作品（主+字幕）",
+			Source: RuleSourceManual, Enabled: true,
+			Category: RuleCategoryWork,
+			Structure: &RuleStructure{
+				WorkType: sdkdto.ResourceTypeVideo,
+				Tracks: []StructureTrack{
+					{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{extRow(`{作品}`, ".mp4")},
+						Identity: []StructureIdentityPart{{Capture: "work"}}},
+					{Role: contract.StoreTypeSubtitle, Rows: []CondxRow{extRow(`{作品}`, ".srt")},
+						Identity: []StructureIdentityPart{{Capture: "work"}}},
+				},
+			},
 		},
+		// 两份说明文本同名异后缀段（基名 cover.lead / cover.cand——模板去扩展名
+		// 匹配基名，{作品} 段仍取 cover 与主/字幕轨同名等值）。
+		noteRule("merge-note-lead", ".mp4", `{作品}.lead`),
+		noteRule("merge-note-cand", ".srt", `{作品}.cand`),
 		{
 			ID: "merge-lead-author", Description: "测试：主导文件常量作者",
 			Source: RuleSourceManual, Enabled: true,
-			Pattern:     mustRegexPattern(t, `^cover\.jpg$`, nil),
+			Pattern:     mustRegexPattern(t, `^cover\.mp4$`, nil),
 			Extractions: []ExtractionAction{{Dimension: DimAuthor, From: FromConstant, Constant: "Isel"}},
 		},
 	}
 }
 
-// imageTypeSpec 单图类型的注册表投影（会话级聚合规则的类型锚定供给）。
-func imageTypeSpec() *sdkdto.ResourceTypeSpec {
+// videoTypeSpec 视频类型的注册表投影（主文件必含单例+字幕轨）。
+func videoTypeSpec() *sdkdto.ResourceTypeSpec {
 	return &sdkdto.ResourceTypeSpec{
-		ResourceType: sdkdto.ResourceTypeImage,
-		Roles:        []*sdkdto.StoreRoleSpec{{StoreType: sdkdto.StoreRoleImage, Min: 1, Max: 1}},
+		ResourceType: sdkdto.ResourceTypeVideo,
+		Roles: []*sdkdto.StoreRoleSpec{
+			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: contract.StoreTypeSubtitle},
+		},
 	}
 }
 
-// newWorkMergeConflictSession 跨文件并入冲突会话环境：同名 jpg+txt 聚合成组
-// （txt 行绑定→作者、说明成员）+ 主导常量作者——主导推导值与说明内容值互异，
-// 冲突只在全景投影呈现；返回完成首轮全量识别的管理器与库根。
+// newWorkMergeConflictSession 跨文件并入冲突会话环境（CF 决策3 语义）：主导
+// mp4 的作者维=常量 Isel ∪ 内容 いせる（说明规则 merge-note-lead 配 cover.lead.txt），
+// 候补字幕 srt 的作者维=内容 第三值（说明规则 merge-note-cand 配 cover.cand.txt）
+// ——主导与候补互异，冲突只在全景投影呈现；返回完成首轮全量识别的管理器与库根。
 func newWorkMergeConflictSession(t *testing.T) (*SessionManager, string) {
 	t.Helper()
 	root := t.TempDir()
 	store := newFakeSessionStore()
-	ctx := &workbenchTestCtx{store: store, resourceTypes: []*sdkdto.ResourceTypeSpec{imageTypeSpec()}}
+	ctx := &workbenchTestCtx{store: store, resourceTypes: []*sdkdto.ResourceTypeSpec{videoTypeSpec()}}
 	m := NewSessionManagerWithStore(ctx, nil, store)
 	if err := SaveProfile(store, &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: workMergeConflictRules(t)}); err != nil {
 		t.Fatalf("写入规则档案失败: %v", err)
@@ -5059,8 +4981,10 @@ func newWorkMergeConflictSession(t *testing.T) (*SessionManager, string) {
 	if _, err := m.CreateSession(root); err != nil {
 		t.Fatalf("建立会话失败: %v", err)
 	}
-	writeTestFile(t, root+"/cover.jpg", "img")
-	writeTestFile(t, root+"/cover.txt", "いせる")
+	writeTestFile(t, root+"/cover.mp4", "video")
+	writeTestFile(t, root+"/cover.srt", "sub")
+	writeTestFile(t, root+"/cover.lead.txt", "いせる")
+	writeTestFile(t, root+"/cover.cand.txt", "第三值")
 	if err := m.runFullRecognition(root); err != nil {
 		t.Fatalf("全量识别失败: %v", err)
 	}
@@ -5068,10 +4992,10 @@ func newWorkMergeConflictSession(t *testing.T) (*SessionManager, string) {
 }
 
 // TestAdjudicateWorkMergeConflictPickMember 聚合作品级并入冲突的裁决链（点选
-// 成员侧候选值）：冲突只在全景投影呈现（持久快照待裁决清单不含），裁决按
+// 成员侧候补声明值）：冲突只在全景投影呈现（持久快照待裁决清单不含），裁决按
 // 投影层同址寻址不被拒；点选写入会话赋值，赋值增量重算轮后终选更新为所选
-// 值、投影冲突消散、说明成员的内容声明经上轮快照复原保持在场；清除赋值后
-// 主导侧回推导值、互异冲突随投影复现。
+// 值、投影冲突消散、成员轨的候补内容声明保持在场；清除赋值后主导侧回推导值、
+// 互异冲突随投影复现。
 func TestAdjudicateWorkMergeConflictPickMember(t *testing.T) {
 	m, root := newWorkMergeConflictSession(t)
 
@@ -5079,37 +5003,35 @@ func TestAdjudicateWorkMergeConflictPickMember(t *testing.T) {
 	if len(snap.Pending) != 0 {
 		t.Fatalf("文件级待裁决应为空（并入冲突只在投影层）: %+v", snap.Pending)
 	}
-	lead := snapshotFileOf(snap, "cover.jpg")
-	member := snapshotFileOf(snap, "cover.txt")
+	lead := snapshotFileOf(snap, "cover.mp4")
 	if lead == nil || !finalHasDecl(lead, DimAuthor, "Isel", SourceConstant) {
 		t.Fatalf("主导文件应含常量作者声明: %+v", lead)
 	}
-	memberIsNote := false
-	if member != nil && member.StructNote != nil && member.StructNote.TrackRole == "" {
-		for _, k := range member.StructNote.WorkKeys {
-			if k == "f:cover.jpg" {
-				memberIsNote = true
-			}
-		}
+	// 决策3 终选/候补正位：主导 mp4 的内容声明（いせる）在其终选主导位；字幕
+	// srt 的候补声明（第三值）留在成员文件上，不入主导终选。
+	if !finalHasDecl(lead, DimAuthor, "いせる", SourceContent) {
+		t.Fatalf("主导文件应含配对求值的内容作者声明（主导位终选）: %+v", lead)
 	}
-	if member == nil || !memberIsNote || !finalHasDecl(member, DimAuthor, "いせる", SourceContent) {
-		t.Fatalf("说明成员应属 cover 作品并含内容来源作者声明: %+v %+v", member.StructNote, member)
+	member := snapshotFileOf(snap, "cover.srt")
+	if member == nil || !finalHasDecl(member, DimAuthor, "第三值", SourceContent) ||
+		member.StructNote == nil || member.StructNote.TrackRole != contract.StoreTypeSubtitle {
+		t.Fatalf("字幕成员应携带候补内容作者声明: %+v %+v", member, member.StructNote)
 	}
 	overview := panoramaOverviewViewOf(snap)
 	var item *SnapPending
 	for i := range overview.Pending {
-		if overview.Pending[i].RelPath == "cover.jpg" && overview.Pending[i].Dimension == string(DimAuthor) {
+		if overview.Pending[i].RelPath == "cover.mp4" && overview.Pending[i].Dimension == string(DimAuthor) {
 			item = &overview.Pending[i]
 		}
 	}
-	if item == nil || len(item.Candidates) != 2 ||
-		item.Candidates[0].Value != "Isel" || item.Candidates[1].Value != "いせる" {
-		t.Fatalf("投影层应含主导作者并入冲突（两值两来源）: %+v", item)
+	if item == nil || len(item.Candidates) != 3 ||
+		item.Candidates[0].Value != "Isel" || item.Candidates[1].Value != "いせる" || item.Candidates[2].Value != "第三值" {
+		t.Fatalf("投影层应含主导作者并入冲突（主导两值在前、候补殿后）: %+v", item)
 	}
 
 	before := assignIncrementalTaken.Load()
-	_, view, started, err := m.ApplyAdjudication(root, "cover.jpg", DimAuthor, adjudicationInput{
-		Mode: adjudicateModePick, PickIndex: 1,
+	_, view, started, err := m.ApplyAdjudication(root, "cover.mp4", DimAuthor, adjudicationInput{
+		Mode: adjudicateModePick, PickIndex: 2,
 	})
 	if err != nil {
 		t.Fatalf("投影层并入冲突的裁决不应被拒: %v", err)
@@ -5117,35 +5039,35 @@ func TestAdjudicateWorkMergeConflictPickMember(t *testing.T) {
 	if !started {
 		t.Fatalf("裁决后应排定识别刷新")
 	}
-	if view == nil || view.Author != "いせる" {
-		t.Fatalf("裁决回执应为赋值呈现（author=いせる）: %+v", view)
+	if view == nil || view.Author != "第三值" {
+		t.Fatalf("裁决回执应为赋值呈现（author=第三值）: %+v", view)
 	}
 	sess := waitIncrementalRoundLanded(t, m, root)
 	if got := assignIncrementalTaken.Load(); got < before+1 {
 		t.Fatalf("裁决触发的刷新轮应走赋值增量: %d → %d", before, got)
 	}
-	lead = snapshotFileOf(sess.Snapshot, "cover.jpg")
-	if !finalHasDecl(lead, DimAuthor, "いせる", SourceAssignment) || len(lead.PendingDims) != 0 {
+	lead = snapshotFileOf(sess.Snapshot, "cover.mp4")
+	if !finalHasDecl(lead, DimAuthor, "第三值", SourceAssignment) || len(lead.PendingDims) != 0 {
 		t.Fatalf("增量轮后主导终选应为裁决值且无待裁决维: %+v", lead)
 	}
-	member = snapshotFileOf(sess.Snapshot, "cover.txt")
-	if !finalHasDecl(member, DimAuthor, "いせる", SourceContent) {
-		t.Fatalf("增量轮后说明成员的内容声明应在场（上轮快照复原）: %+v", member)
+	member = snapshotFileOf(sess.Snapshot, "cover.srt")
+	if !finalHasDecl(member, DimAuthor, "第三值", SourceContent) {
+		t.Fatalf("增量轮后成员的候补内容声明应在场（上轮快照复原）: %+v", member)
 	}
 	for _, p := range panoramaOverviewViewOf(sess.Snapshot).Pending {
-		if p.RelPath == "cover.jpg" && p.Dimension == string(DimAuthor) {
+		if p.RelPath == "cover.mp4" && p.Dimension == string(DimAuthor) {
 			t.Fatalf("取值一致后投影冲突应消散: %+v", p)
 		}
 	}
 
 	// 清除赋值：主导侧回推导值，互异冲突随投影复现（可再改）
-	if _, _, err := m.ApplyAssignment(root, "cover.jpg", SessionAssignment{}); err != nil {
+	if _, _, err := m.ApplyAssignment(root, "cover.mp4", SessionAssignment{}); err != nil {
 		t.Fatalf("清除赋值失败: %v", err)
 	}
 	sess = waitIncrementalRoundLanded(t, m, root)
 	found := false
 	for _, p := range panoramaOverviewViewOf(sess.Snapshot).Pending {
-		if p.RelPath == "cover.jpg" && p.Dimension == string(DimAuthor) {
+		if p.RelPath == "cover.mp4" && p.Dimension == string(DimAuthor) {
 			found = true
 		}
 	}
@@ -5156,30 +5078,31 @@ func TestAdjudicateWorkMergeConflictPickMember(t *testing.T) {
 
 // TestAdjudicateWorkMergeConflictPickLeadValue 点选主导侧候选值（两键等权）：
 // 裁决写入会话赋值后主导该维为赋值声明（用户显式定值），并入不再重挂待裁决
-// ——终选与投影主导行保持所选值；说明成员内容声明照常在场。
+// ——终选与投影主导行保持所选值；成员轨的候补内容声明照常在场。
 func TestAdjudicateWorkMergeConflictPickLeadValue(t *testing.T) {
 	m, root := newWorkMergeConflictSession(t)
 
-	if _, _, _, err := m.ApplyAdjudication(root, "cover.jpg", DimAuthor, adjudicationInput{
+	if _, _, _, err := m.ApplyAdjudication(root, "cover.mp4", DimAuthor, adjudicationInput{
 		Mode: adjudicateModePick, PickIndex: 0,
 	}); err != nil {
 		t.Fatalf("点选主导侧候选值不应被拒: %v", err)
 	}
 	sess := waitIncrementalRoundLanded(t, m, root)
-	lead := snapshotFileOf(sess.Snapshot, "cover.jpg")
+	lead := snapshotFileOf(sess.Snapshot, "cover.mp4")
 	if !finalHasDecl(lead, DimAuthor, "Isel", SourceAssignment) || len(lead.PendingDims) != 0 {
 		t.Fatalf("主导终选应为所选裁决值: %+v", lead)
 	}
-	if member := snapshotFileOf(sess.Snapshot, "cover.txt"); !finalHasDecl(member, DimAuthor, "いせる", SourceContent) {
-		t.Fatalf("说明成员内容声明应在场: %+v", member)
+	if member := snapshotFileOf(sess.Snapshot, "cover.srt"); member == nil ||
+		!finalHasDecl(member, DimAuthor, "第三值", SourceContent) {
+		t.Fatalf("成员候补内容声明应在场: %+v", member)
 	}
 	for _, p := range panoramaOverviewViewOf(sess.Snapshot).Pending {
-		if p.RelPath == "cover.jpg" && p.Dimension == string(DimAuthor) {
+		if p.RelPath == "cover.mp4" && p.Dimension == string(DimAuthor) {
 			t.Fatalf("显式定值维度的并入冲突不应重挂: %+v", p)
 		}
 	}
 	view := panoramaViewOf(sess.Snapshot)
-	vlead := snapshotFileOf(&view, "cover.jpg")
+	vlead := snapshotFileOf(&view, "cover.mp4")
 	if vlead == nil || !finalHasDecl(vlead, DimAuthor, "Isel", SourceAssignment) {
 		t.Fatalf("投影主导行应保持所选值（冲突不双呈）: %+v", vlead)
 	}
@@ -5192,10 +5115,12 @@ func TestAdjudicateWorkMergeConflictPickLeadValue(t *testing.T) {
 func TestAssignmentIncrementalContentDeclarationEquivalence(t *testing.T) {
 	root := t.TempDir()
 	m0, ctx := newRecognitionFixture(t, root, nil)
-	ctx.resourceTypes = []*sdkdto.ResourceTypeSpec{imageTypeSpec()}
+	ctx.resourceTypes = []*sdkdto.ResourceTypeSpec{videoTypeSpec()}
 	recognitionSampleTree(t, root)
-	writeTestFile(t, root+"/cover.jpg", "img")
-	writeTestFile(t, root+"/cover.txt", "いせる")
+	writeTestFile(t, root+"/cover.mp4", "video")
+	writeTestFile(t, root+"/cover.srt", "sub")
+	writeTestFile(t, root+"/cover.lead.txt", "いせる")
+	writeTestFile(t, root+"/cover.cand.txt", "第三值")
 	profile, errs := LoadProfile(m0.store)
 	if len(errs) > 0 || profile == nil {
 		t.Fatalf("载入规则档案失败: %v", errs)
@@ -5207,10 +5132,10 @@ func TestAssignmentIncrementalContentDeclarationEquivalence(t *testing.T) {
 	if err := m0.runFullRecognition(root); err != nil {
 		t.Fatalf("基准首轮识别失败: %v", err)
 	}
-	// 基准锚：说明成员的内容声明在场（复原面非空——防空转）
-	if f := snapshotFileOf(mustSessionSnapshot(t, m0, root), "cover.txt"); f == nil ||
-		!finalHasDecl(f, DimAuthor, "いせる", SourceContent) {
-		t.Fatalf("基准快照应含说明成员的内容声明: %+v", f)
+	// 基准锚：成员轨的候补内容声明在场（复原面非空——防空转）
+	if f := snapshotFileOf(mustSessionSnapshot(t, m0, root), "cover.srt"); f == nil ||
+		!finalHasDecl(f, DimAuthor, "第三值", SourceContent) {
+		t.Fatalf("基准快照应含成员轨的候补内容声明: %+v", f)
 	}
 	h := &assignIncrementalHarness{root: root}
 	h.fast = NewSessionManagerWithStore(ctx, nil, cloneFakeStore(m0.store))
@@ -5219,7 +5144,7 @@ func TestAssignmentIncrementalContentDeclarationEquivalence(t *testing.T) {
 		warmAssignmentIncremental(t, m, root)
 	}
 	act := func(t *testing.T, m *SessionManager, root string) {
-		if _, err := m.SetAssignment(root, "cover.jpg", SessionAssignment{Author: "いせる"}); err != nil {
+		if _, err := m.SetAssignment(root, "cover.mp4", SessionAssignment{Author: "いせる"}); err != nil {
 			t.Fatalf("写入赋值失败: %v", err)
 		}
 		if err := m.runFullRecognition(root); err != nil {
@@ -5237,12 +5162,14 @@ func TestAssignmentIncrementalContentDeclarationEquivalence(t *testing.T) {
 	act(t, h.full, h.root)
 	assignIncrementalDisabled = restore
 	fullCap := captureAssignIncremental(t, h.full, h.root)
-	assertAssignIncrementalEqual(t, "内容声明复原", fastCap, fullCap, []string{"cover.jpg"})
+	assertAssignIncrementalEqual(t, "内容声明复原", fastCap, fullCap, []string{"cover.mp4"})
 }
 
-// companionProjectionSnap 全景投影测试快照：结构作品「主导+轨道成员+说明成员」
-// （说明成员携内容声明，作者与主导文件名推导互异）+ 拒读/未采集两形态说明成员
-// + 独立落单文件。阶段6 机械修复：成员关系由文件行注记承载（旧聚合字段已删除）。
+// companionProjectionSnap 全景投影测试快照（CF 决策3/26/27 语义重造）：结构作
+// 品「主导+字幕轨」——主导 mp4 的终选自带配对求值的内容声明（主导位：描述来自
+// 说明文本；作者维=常量推导，与字幕成员的候补内容声明互异）；说明文本两份
+// （行注记登记说明规则：一份已配对、一份拒读态游标、一份未采集游标缺位）+
+// 独立落单文件。
 func companionProjectionSnap() *RecognitionSnapshot {
 	videoKey := "f:inner/ep01.mp4"
 	content := func(dim MetadataDimension, val string) SnapDecl {
@@ -5256,39 +5183,38 @@ func companionProjectionSnap() *RecognitionSnapshot {
 				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"inner/ep01.mp4"}},
 				{Role: contract.StoreTypeSubtitle, Files: []string{"inner/ep01.zh.srt"}},
 			},
-			Notes: []SnapStructNoteMembers{{Name: "说明", Files: []string{"inner/ep01.nfo", "inner/ep01.bin", "inner/ep02.nfo"}}},
 		}},
 		Files: []SnapFile{
 			{RelPath: "inner/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "inner", State: snapStateIdentified,
 				Final: []SnapDecl{
 					{Dimension: string(DimAuthor), Value: "Isel", Source: string(SourceFilename)},
 					{Dimension: string(DimTitle), Value: "inner world", Source: string(SourceFilename)},
+					content(DimDescription, "本字幕由个人制作，仅供学习交流"),
 				},
 				StructNote: &SnapStructFileNote{WorkKeys: []string{videoKey}, TrackRole: sdkdto.StoreRoleVideoMain, InImportScope: true}},
 			{RelPath: "inner/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "inner", State: snapStatePlain,
+				Final: []SnapDecl{content(DimAuthor, "いせる")},
 				StructNote: &SnapStructFileNote{WorkKeys: []string{videoKey}, TrackRole: contract.StoreTypeSubtitle, InImportScope: true}},
-			{RelPath: "inner/ep01.nfo", FileName: "ep01.nfo", DirRelKey: "inner", State: snapStateIdentified,
-				Final: []SnapDecl{
-					content(DimDescription, "本字幕由个人制作，仅供学习交流"),
-					content(DimAuthor, "いせる"),
-				},
-				StructNote: &SnapStructFileNote{WorkKeys: []string{videoKey}, InImportScope: true}},
+			{RelPath: "inner/ep01.nfo", FileName: "ep01.nfo", DirRelKey: "inner", State: snapStatePlain,
+				StructNote: &SnapStructFileNote{NoteRuleIDs: []string{"note-x"}, NoteTargets: 1, InImportScope: false},
+				ContentSize: 5, ContentModTime: 1700000000000000000},
 			{RelPath: "inner/ep01.bin", FileName: "ep01.bin", DirRelKey: "inner", State: snapStatePlain,
-				StructNote:  &SnapStructFileNote{WorkKeys: []string{videoKey}, InImportScope: true},
+				StructNote:  &SnapStructFileNote{NoteRuleIDs: []string{"note-x"}, NoteTargets: 1, InImportScope: false},
 				ContentSize: 99, ContentModTime: 1700000000000000000},
 			{RelPath: "inner/ep02.nfo", FileName: "ep02.nfo", DirRelKey: "inner", State: snapStatePlain,
-				StructNote: &SnapStructFileNote{WorkKeys: []string{"f:inner/ep02.mp4"}, InImportScope: true}},
+				StructNote: &SnapStructFileNote{NoteRuleIDs: []string{"note-x"}, NoteTargets: 0, InImportScope: false}},
 			{RelPath: "落单/readme.txt", FileName: "readme.txt", DirRelKey: "落单", State: snapStatePlain},
 		},
 	}
 }
 
-// TestPanoramaWorkMergeProjection 全景投影的作品级并入与说明成员数据位：
-// 主导文件投影并入成员内容声明（无冲突补位、冲突维移出终选并落待裁决维度
-// 标记）、来源标注（来源=内容+来源成员文件名）与截断标注随声明透传；说明
-// 成员行附内容采集状态位（拒读/未采集可区分、已产声明不带）；overview 待裁决
-// 清单追加并入冲突明细（挂主导文件、两值两来源）；files 分节逐页拼接与全量
-// 投影逐条全等；持久快照记录不被投影改写。
+// TestPanoramaWorkMergeProjection 全景投影的作品级并入与说明文件数据位（CF 决
+// 策3/26/27 语义）：主文件自己的内容声明在其终选主导位（配对求值落位——描述
+// 在终选、来源=内容）；成员轨候补声明并入（冲突维移出终选并落待裁决维度标记、
+// 候选=主导在前候补殿后、来源成员文件名随候选）；说明文件行附内容采集状态位
+// （未采集可辨、采集过不带）；overview 待裁决清单追加并入冲突明细（挂主导文
+// 件、两值两来源）；files 分节逐页拼接与全量投影逐条全等；持久快照记录不被投
+// 影改写。
 func TestPanoramaWorkMergeProjection(t *testing.T) {
 	snap := companionProjectionSnap()
 	view := panoramaViewOf(snap)
@@ -5299,10 +5225,11 @@ func TestPanoramaWorkMergeProjection(t *testing.T) {
 	}
 	lead := filesByRel["inner/ep01.mp4"]
 	if lead.Final == nil {
-		t.Fatalf("主导文件投影应含并入声明: %+v", lead)
+		t.Fatalf("主导文件投影应含终选声明: %+v", lead)
 	}
-	// 无冲突维度：描述补位合成（来源标注=内容+来源成员文件名）；冲突维度：
-	// 作者移出终选呈现、落待裁决维度标记；无冲突既有维度照旧
+	// 决策3 主导位：主文件自己的内容描述声明在终选（来源=内容，配对求值落位）；
+	// 冲突维度：作者移出终选呈现（主导常量推导 vs 字幕候补内容声明）、落待裁
+	// 决维度标记；无冲突既有维度照旧
 	var desc, title, author *SnapDecl
 	for i := range lead.Final {
 		switch lead.Final[i].Dimension {
@@ -5314,9 +5241,8 @@ func TestPanoramaWorkMergeProjection(t *testing.T) {
 			author = &lead.Final[i]
 		}
 	}
-	if desc == nil || desc.Source != string(SourceContent) || desc.OriginName != "ep01.nfo" ||
-		desc.Value != "本字幕由个人制作，仅供学习交流" {
-		t.Fatalf("描述应补位合成并携带来源标注: %+v", desc)
+	if desc == nil || desc.Source != string(SourceContent) || desc.Value != "本字幕由个人制作，仅供学习交流" {
+		t.Fatalf("主文件的内容描述声明应在终选主导位（来源=内容）: %+v", desc)
 	}
 	if title == nil || title.Value != "inner world" {
 		t.Fatalf("无冲突既有维度应照旧在场: %+v", title)
@@ -5327,35 +5253,36 @@ func TestPanoramaWorkMergeProjection(t *testing.T) {
 	if len(lead.PendingDims) != 1 || lead.PendingDims[0] != string(DimAuthor) {
 		t.Fatalf("冲突维度应落主导文件待裁决维度标记: %+v", lead.PendingDims)
 	}
-	// 说明成员行状态位：已产声明不带、拒读 rejected、未采集 uncollected
+	// 说明文件行状态位：采集过不带（细分归主文件声明面）、无游标标未采集
 	if s := filesByRel["inner/ep01.nfo"].ContentState; s != "" {
-		t.Fatalf("已产内容声明的说明成员不应带采集状态位: %q", s)
+		t.Fatalf("采集过的说明文件不应带采集状态位: %q", s)
 	}
-	if s := filesByRel["inner/ep01.bin"].ContentState; s != snapCompanionContentRejected {
-		t.Fatalf("有游标无声明应标拒读态: %q", s)
+	if s := filesByRel["inner/ep01.bin"].ContentState; s != "" {
+		t.Fatalf("采集过（含拒读）的说明文件细分归主文件声明面，行不带状态位: %q", s)
 	}
 	if s := filesByRel["inner/ep02.nfo"].ContentState; s != snapCompanionContentUncollected {
 		t.Fatalf("无游标应标未采集态: %q", s)
 	}
-	// 非说明成员不带状态位
+	// 非说明文件不带状态位
 	if s := filesByRel["inner/ep01.zh.srt"].ContentState; s != "" {
 		t.Fatalf("轨道成员不应带采集状态位: %q", s)
 	}
 	// 持久快照不被投影改写（并入只发生在投影层）
 	if raw := snap.Files[0]; len(raw.PendingDims) != 0 ||
-		len(raw.Final) != 2 || raw.Final[1].Dimension != string(DimTitle) {
+		len(raw.Final) != 3 || raw.Final[1].Dimension != string(DimTitle) {
 		t.Fatalf("持久快照的主导文件记录不应被投影改写: %+v", raw)
 	}
 
-	// overview 待裁决清单追加并入冲突明细（挂主导文件、两值两来源）
+	// overview 待裁决清单追加并入冲突明细（挂主导文件、主导在前候补殿后两值两
+	// 来源——候补候选带来源成员文件名）
 	overview := panoramaOverviewViewOf(snap)
 	found := false
 	for _, p := range overview.Pending {
 		if p.RelPath == "inner/ep01.mp4" && p.Dimension == string(DimAuthor) {
 			found = true
 			if len(p.Candidates) != 2 || p.Candidates[0].Value != "Isel" || p.Candidates[1].Value != "いせる" ||
-				p.Candidates[1].OriginName != "ep01.nfo" {
-				t.Fatalf("并入冲突候选应为主导在前两值两来源: %+v", p.Candidates)
+				p.Candidates[1].OriginName != "ep01.zh.srt" {
+				t.Fatalf("并入冲突候选应为主导在前、候补殿后（来源成员文件名随候选）: %+v", p.Candidates)
 			}
 		}
 	}

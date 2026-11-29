@@ -1,13 +1,15 @@
-// 作品/作品集规则新结构（多文件结构性匹配独立成层方案·阶段1，第八版·决策
-// 17 至决策21 返工）的档案形态与校验锚：保存读回字节等价、元数据规则不得带
-// 结构、必含轨匹配模式完备的类型锚定、参与的轨标识非空与占位词声明面、
-// {所在目录} 保留名、字面项非空且不含花括号（相邻占位项只提示不拦）、说明项
-// 内容去向合法（说明项标识可空）、作品集归集依据三选一与集名占位词声明面、
-// 成员行行级限制与新旧字段互斥。
+// 作品/作品集/说明规则新结构（多文件结构性匹配独立成层方案·阶段1，第八版·决策
+// 17 至决策21 返工；CF 决策26/27——说明规则改 target/source/link 文件间关系形）
+// 的档案形态与校验锚：保存读回字节等价、元数据规则不得带结构、必含轨匹配模式
+// 完备的类型锚定、参与的轨标识非空与占位词声明面、{所在目录} 保留名、字面项非
+// 空且不含花括号（相邻占位项只提示不拦）、说明项两侧模式与文件间关系三类保存
+// 拦截、说明项内容去向合法、作品集归集依据三选一与集名占位词声明面、成员行行
+// 级限制与新旧字段互斥。
 package main
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -71,8 +73,9 @@ func structureWorkEntry(id string) *ruleEntryJSON {
 	}
 }
 
-// structureNoteEntry 合法说明规则基座（决策25 第四类）：只填 notes——说明文件
-// →描述、标识为空（决策18：说明项标识可空——为空不挂、恒可选）。
+// structureNoteEntry 合法说明规则基座（CF 决策26/27 新形态）：只填 notes——
+// 主文件模式={作品} 行、说明文件模式={作品} 行、关系={名} 相等（一对拼接行，
+// 两边各取 {作品} 位1）→描述。
 func structureNoteEntry(id string) *ruleEntryJSON {
 	return &ruleEntryJSON{
 		ID:          id,
@@ -82,12 +85,22 @@ func structureNoteEntry(id string) *ruleEntryJSON {
 		Category:    RuleCategoryNote,
 		Structure: &RuleStructure{
 			Notes: []StructureNote{{
-				Name:    "说明文件",
-				Rows:    []CondxRow{structureFileRow(`{任意}`)},
+				Name:   "说明文件",
+				Target: &StructureNotePattern{Rows: []CondxRow{structureFileRow(`{作品}`)}},
+				Source: &StructureNotePattern{Rows: []CondxRow{structureFileRow(`{作品}`)}},
+				Link: &StructureNoteLink{Equal: []StructureNoteLinkPair{{
+					Target: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+					Source: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+				}}},
 				Content: []MetadataDimension{DimDescription},
 			}},
 		},
 	}
+}
+
+// noteLinkPair 关系一对的构造助手（两边各一条拼接行）。
+func noteLinkPair(target, source []StructureNoteLinkPart) StructureNoteLinkPair {
+	return StructureNoteLinkPair{Target: target, Source: source}
 }
 
 // structureWorksetEntry 合法作品集规则基座（决策20：规则级 identity 换成三选
@@ -176,13 +189,19 @@ func TestStructureSaveReadBackByteEqual(t *testing.T) {
 	if len(ws.Notes) != 0 {
 		t.Fatalf("作品规则不应带说明文件（决策25）: %+v", ws.Notes)
 	}
-	// 说明规则读回形态（决策25）：category=note、结构只填 notes、说明项去向与
-	// 缺省空标识（决策18：说明项标识可空、不落档）。
+	// 说明规则读回形态（CF 决策26/27 新形态）：category=note、结构只填 notes、
+	// 说明项=target/source/link＋去向；identity/rows 旧键不再存在。
 	ns := loaded.Rules[1].Structure
+	n0 := ns.Notes[0]
 	if loaded.Rules[1].Category != RuleCategoryNote || ns == nil || len(ns.Notes) != 1 ||
-		ns.Notes[0].Content[0] != DimDescription || len(ns.Notes[0].Identity) != 0 ||
+		n0.Content[0] != DimDescription ||
+		n0.Target == nil || len(n0.Target.Rows) != 1 ||
+		n0.Source == nil || len(n0.Source.Rows) != 1 ||
+		n0.Link == nil || len(n0.Link.Equal) != 1 || n0.Link.SameDirectory ||
+		len(n0.Link.Equal[0].Target) != 1 || n0.Link.Equal[0].Target[0].Capture != "work" || n0.Link.Equal[0].Target[0].Occur != 1 ||
+		len(n0.Link.Equal[0].Source) != 1 || n0.Link.Equal[0].Source[0].Capture != "work" || n0.Link.Equal[0].Source[0].Occur != 1 ||
 		ns.WorkType != "" || len(ns.Tracks) != 0 || len(ns.Members) != 0 {
-		t.Fatalf("说明规则读回不符（只填 notes、标识可空不落档）: %+v", loaded.Rules[1])
+		t.Fatalf("说明规则读回不符（target/source/link 新形态）: %+v", loaded.Rules[1])
 	}
 	// 作品集规则读回形态：成员行、归集依据（手动拼接 {序号}）、集名组合；作品
 	// 形态字段缺席。
@@ -198,13 +217,19 @@ func TestStructureSaveReadBackByteEqual(t *testing.T) {
 		t.Fatalf("旧形态条目应原样载入（无结构位、类别 metadata）: %+v", loaded.Rules[3])
 	}
 	// 落档键序抽查：结构条目携带 category=work 与 structure 键；标识落在轨内、
-	// 作品集归集依据落档为 grouping、说明规则落档为 category=note+notes 键。
+	// 作品集归集依据落档为 grouping、说明规则落档为 category=note+notes 键，说
+	// 明项按 CF 落档键形 target:{rows} / source:{rows} / link:{equal:[…]}（键
+	// 序 name→target→source→link→content；sameDirectory=false 省略）。
 	data := marshalForCompare(t, loaded)
 	if !strings.Contains(data, `"category":"work"`) || !strings.Contains(data, `"structure":{`) {
 		t.Fatalf("结构条目落档应携带 category=work 与 structure 键: %s", data)
 	}
-	if !strings.Contains(data, `"category":"note"`) || !strings.Contains(data, `"notes":[{"name":"说明文件"`) {
-		t.Fatalf("说明规则应落档 category=note 与 notes 键（键序 name 在前）: %s", data)
+	if !strings.Contains(data, `"category":"note"`) || !strings.Contains(data, `"notes":[{"name":"说明文件","target":{"rows":`) ||
+		!strings.Contains(data, `"source":{"rows":`) {
+		t.Fatalf("说明规则应落档 category=note 与 notes 键（键序 name→target→source）: %s", data)
+	}
+	if !strings.Contains(data, `"link":{"equal":[{"target":[{"capture":"work","occur":1}],"source":[{"capture":"work","occur":1}]}]}`) {
+		t.Fatalf("文件间关系应落档为 link.equal 的拼接行对: %s", data)
 	}
 	if !strings.Contains(data, `"identity":[{"capture":"author"},{"literal":"_"},{"capture":"workid"}]`) {
 		t.Fatalf("轨标识应落档在轨内: %s", data)
@@ -318,9 +343,9 @@ func TestStructureRequiredTracksHavePatterns(t *testing.T) {
 // TestStructureTrackIdentityRequired 参与的轨标识非空与占位词声明面（决策17/
 // 决策19，阶段1 退出标准）：参与的每一轨（填了匹配模式）都有标识，留空保存
 // 拦截「这一轨没有标识，挂不上任何作品」；标识占位词须在本轨模板里声明过；
-// {所在目录} 保留名免声明；说明项标识可空（决策18），非空时同样校验声明面；
-// 「序列群键」不做成作品标识的成分（决策19——groupKey 保留名随旧形态退役，
-// 序列行的模板占位词照常可引用）。
+// {所在目录} 保留名免声明（说明项标识已随 CF 决策26/27 整体退役，其声明面校
+// 验由文件间关系的同款校验承接）；「序列群键」不做成作品标识的成分（决策19
+// ——groupKey 保留名随旧形态退役，序列行的模板占位词照常可引用）。
 func TestStructureTrackIdentityRequired(t *testing.T) {
 	// 正锚：基座（videoMain 行声明 author、workid；说明项标识可空）
 	structureEntryOK(t, structureWorkEntry("st-id-ok"))
@@ -351,15 +376,6 @@ func TestStructureTrackIdentityRequired(t *testing.T) {
 	rj.Structure.Tracks[1].Rows = []CondxRow{structureFileRow(`{作品}`)}
 	rj.Structure.Tracks[1].Identity = []StructureIdentityPart{{Capture: "work"}}
 	structureEntryOK(t, rj)
-
-	// 说明项标识非空且占位词已声明：过；未声明：拦（决策18 同声明面；决策25
-	// 起说明项写在说明规则里）
-	rj = structureNoteEntry("st-note-id")
-	rj.Structure.Notes[0].Rows = []CondxRow{structureFileRow(`{作品}`)}
-	rj.Structure.Notes[0].Identity = []StructureIdentityPart{{Capture: "work"}}
-	structureEntryOK(t, rj)
-	rj.Structure.Notes[0].Identity = []StructureIdentityPart{{Capture: "author"}}
-	structureEntryReject(t, rj, `说明项 "说明文件" 的标识占位词`, `占位词 "author" 未在匹配模式的声明面内`)
 
 	// 序列行作轨的匹配模式：标识直接写它模板里的占位词（{公共段}→key）——过；
 	// groupKey 保留名不再是标识成分（决策19）——未声明拒
@@ -403,17 +419,11 @@ func TestStructureLiteralItems(t *testing.T) {
 	rj = structureWorkEntry("st-lit-close")
 	rj.Structure.Tracks[0].Identity = []StructureIdentityPart{{Capture: "author"}, {Literal: "}"}, {Capture: "workid"}}
 	structureEntryReject(t, rj, "字面含花括号", "花括号是占位词的记号，字面里不能出现")
-
-	// 说明项标识的字面项同样受花括号拦截（说明项写在说明规则里——决策25）
-	rj = structureNoteEntry("st-note-lit")
-	rj.Structure.Notes[0].Rows = []CondxRow{structureFileRow(`{作品}`)}
-	rj.Structure.Notes[0].Identity = []StructureIdentityPart{{Capture: "work"}, {Literal: "{x}"}}
-	structureEntryReject(t, rj, "字面含花括号")
 }
 
-// TestStructureNoteContentDestinations 说明项的内容去向（决策18：说明项标识可
-// 空，去向须为在册含义维度且同一维度至多一项；缺去向与缺模式缺名称拒；决策25
-// 起说明项整体迁入说明规则——校验原样搬到说明规则下）。
+// TestStructureNoteContentDestinations 说明项的内容去向（CF 决策26/27——说明
+// 项不再有标识，去向须为在册含义维度且同一维度至多一项；缺去向与缺两侧模式、
+// 缺名称拒；决策25 起说明项整体迁入说明规则）。
 func TestStructureNoteContentDestinations(t *testing.T) {
 	rj := structureNoteEntry("st-note-dim")
 	rj.Structure.Notes[0].Content = []MetadataDimension{"mood"}
@@ -427,13 +437,128 @@ func TestStructureNoteContentDestinations(t *testing.T) {
 	rj.Structure.Notes[0].Content = []MetadataDimension{DimDescription, DimDescription}
 	structureEntryReject(t, rj, "内容去向重复")
 
-	rj = structureNoteEntry("st-note-norows")
-	rj.Structure.Notes[0].Rows = nil
-	structureEntryReject(t, rj, "缺少匹配模式")
+	rj = structureNoteEntry("st-note-notarget")
+	rj.Structure.Notes[0].Target = nil
+	structureEntryReject(t, rj, "缺少主文件模式（target.rows）", "旧形态的说明项匹配模式 rows 已随 CF 退役")
+
+	rj = structureNoteEntry("st-note-nosource")
+	rj.Structure.Notes[0].Source = nil
+	structureEntryReject(t, rj, "缺少说明文件模式（source.rows）")
 
 	rj = structureNoteEntry("st-note-noname")
 	rj.Structure.Notes[0].Name = ""
 	structureEntryReject(t, rj, "缺少名称")
+}
+
+// TestStructureNoteFileRelation 文件间关系的落档与三类保存拦截（CF 决策26/
+// 决策5，阶段1 退出标准）：说明规则能保存并读回 target/source/link；关系为空
+// （link 缺席或 equal 空 且未勾同一目录）保存拦截；关系引用未声明占位词或位次
+// 越界保存拦截（文案与条件行相等值校验同款）；拼接行字面含花括号保存拦截
+// （决策21 同款，target/source 两侧都拦）。另锚：同一目录单独成立关系、复合
+// 拼接对（场景4 形态：主文件 {集名} 第{序号} 对说明 {集名}{序号}）、旧形态
+// （rows/identity 键）说明项不能半载入、预置「单图+说明文本」按新形态重发。
+func TestStructureNoteFileRelation(t *testing.T) {
+	// 正锚：基座（关系={作品} 位1 对位1）过；「同一目录」单独成立关系也过。
+	structureEntryOK(t, structureNoteEntry("st-rel-ok"))
+	rj := structureNoteEntry("st-rel-samedir")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{SameDirectory: true}
+	structureEntryOK(t, rj)
+
+	// 拦截一·关系为空：link 缺席；equal 空且未勾同一目录。
+	rj = structureNoteEntry("st-rel-nil")
+	rj.Structure.Notes[0].Link = nil
+	structureEntryReject(t, rj, "缺少文件间关系（link）", "关系为空会把库里所有说明文件配到所有主文件上")
+	rj = structureNoteEntry("st-rel-empty")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{}
+	structureEntryReject(t, rj, "缺少文件间关系（link）", "至少写一对拼接相等")
+
+	// 拦截二·未声明占位词：target 侧引用主文件模式未声明的 {作者}；source 侧
+	// 引用说明文件模式未声明的 {标题}（「对应那一边」各自校验）。
+	rj = structureNoteEntry("st-rel-undeclared-target")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair([]StructureNoteLinkPart{{Capture: "author", Occur: 1}}, []StructureNoteLinkPart{{Capture: "work", Occur: 1}})}}
+	structureEntryReject(t, rj, "主文件侧拼接行引用的占位词 {author} 不在主文件模式的声明面内")
+	rj = structureNoteEntry("st-rel-undeclared-source")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair([]StructureNoteLinkPart{{Capture: "work", Occur: 1}}, []StructureNoteLinkPart{{Capture: "title", Occur: 1}})}}
+	structureEntryReject(t, rj, "说明文件侧拼接行引用的占位词 {title} 不在说明文件模式的声明面内")
+
+	// 拦截二·位次越界与负位次：{作品} 在两侧模式各只出现 1 次，位2 越界拦；
+	// 位次 -1 拦（位次从 1 起）。
+	rj = structureNoteEntry("st-rel-oob")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair([]StructureNoteLinkPart{{Capture: "work", Occur: 2}}, []StructureNoteLinkPart{{Capture: "work", Occur: 1}})}}
+	structureEntryReject(t, rj, "占位词 {work} 的位次 2 超出该占位词在主文件模式里的出现次数 1")
+	rj = structureNoteEntry("st-rel-neg")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair([]StructureNoteLinkPart{{Capture: "work", Occur: 1}}, []StructureNoteLinkPart{{Capture: "work", Occur: -1}})}}
+	structureEntryReject(t, rj, "位次 -1 无效（位次从 1 起）")
+
+	// 拦截三·拼接行字面含花括号：target 侧开括号、source 侧闭括号各拦
+	// （决策21 同款文案）。
+	rj = structureNoteEntry("st-rel-brace-target")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair([]StructureNoteLinkPart{{Capture: "work", Occur: 1}, {Literal: "{"}},
+			[]StructureNoteLinkPart{{Capture: "work", Occur: 1}})}}
+	structureEntryReject(t, rj, "主文件侧拼接行第 2 项字面含花括号", "花括号是占位词的记号")
+	rj = structureNoteEntry("st-rel-brace-source")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair([]StructureNoteLinkPart{{Capture: "work", Occur: 1}},
+			[]StructureNoteLinkPart{{Capture: "work", Occur: 1}, {Literal: "}"}})}}
+	structureEntryReject(t, rj, "说明文件侧拼接行第 2 项字面含花括号")
+
+	// 拼接行整条为空：每一对两边各是一条拼接行——空侧拦。
+	rj = structureNoteEntry("st-rel-nopair-target")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair(nil, []StructureNoteLinkPart{{Capture: "work", Occur: 1}})}}
+	structureEntryReject(t, rj, "缺少主文件侧拼接行（target）")
+	rj = structureNoteEntry("st-rel-nopair-source")
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair([]StructureNoteLinkPart{{Capture: "work", Occur: 1}}, nil)}}
+	structureEntryReject(t, rj, "缺少说明文件侧拼接行（source）")
+
+	// 复合拼接对（场景4 形态）：主文件模式 {集名} 第{序号}、说明文件模式
+	// {集名}第{序号}，一对 target={集名}+「第」+{序号}、source={集名}+{序号}——
+	// 两边模式里没有能单独对上的占位词，靠拼接对上；位次缺省（0=位1）也过。
+	rj = structureNoteEntry("st-rel-composite")
+	rj.Structure.Notes[0].Target = &StructureNotePattern{Rows: []CondxRow{structureFileRow(`{集名} 第{序号}`)}}
+	rj.Structure.Notes[0].Source = &StructureNotePattern{Rows: []CondxRow{structureFileRow(`{集名}第{序号}`)}}
+	rj.Structure.Notes[0].Link = &StructureNoteLink{Equal: []StructureNoteLinkPair{
+		noteLinkPair(
+			[]StructureNoteLinkPart{{Capture: "setname"}, {Literal: "第"}, {Capture: "seq"}},
+			[]StructureNoteLinkPart{{Capture: "setname", Occur: 1}, {Capture: "seq", Occur: 1}})}}
+	structureEntryOK(t, rj)
+
+	// 旧形态说明项（只有 rows/identity 键——决策25 落档形）不能半载入：未知键
+	// 丢弃后 target 缺席，载入按缺少主文件模式跳过+告警。
+	oldNote := `{"id":"st-rel-old","description":"旧说明规则","source":"manual","enabled":true,` +
+		`"category":"note","structure":{"notes":[{"name":"说明文件",` +
+		`"rows":[{"condition":{"target":"file","format":{"mode":"template","tpl":"{作品}"}}}],"content":["description"],` +
+		`"identity":[{"capture":"work"}]}]}}`
+	profile, errs := ParseProfile([]byte(`{"schemaVersion":` + strconv.Itoa(CurrentSchemaVersion) + `,"rules":[` + oldNote + `]}`))
+	if profile == nil || len(profile.Rules) != 0 {
+		t.Fatalf("旧形态说明项应被跳过不载入: %+v", profile)
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), `跳过规则 "st-rel-old"`) || !strings.Contains(errs[0].Error(), "缺少主文件模式") {
+		t.Fatalf("旧形态说明项的跳过告警应点名并指路新形态: %v", errs)
+	}
+
+	// 预置「单图+说明文本」按新形态重发：主文件模式=图片行（3 扩展）、说明文
+	// 件模式=txt 两行（带点行在前）、关系={作品} 位1 对位1、内容去向=描述。
+	var pn *StructureNote
+	for i := range PresetRules() {
+		if PresetRules()[i].ID == presetNoteCompanionTextID {
+			pn = &PresetRules()[i].Structure.Notes[0]
+		}
+	}
+	if pn == nil || pn.Name != "说明文本" || pn.Target == nil || len(pn.Target.Rows) != 3 ||
+		pn.Source == nil || len(pn.Source.Rows) != 2 ||
+		pn.Link == nil || len(pn.Link.Equal) != 1 || pn.Link.SameDirectory ||
+		len(pn.Link.Equal[0].Target) != 1 || pn.Link.Equal[0].Target[0].Capture != "work" || pn.Link.Equal[0].Target[0].Occur != 1 ||
+		len(pn.Link.Equal[0].Source) != 1 || pn.Link.Equal[0].Source[0].Capture != "work" ||
+		len(pn.Content) != 1 || pn.Content[0] != DimDescription {
+		t.Fatalf("预置说明规则应按 CF 新形态重发: %+v", pn)
+	}
 }
 
 // TestStructureNoteRuleShape 说明规则（决策25 第四类）的结构收口：作品规则带
@@ -446,7 +571,6 @@ func TestStructureNoteRuleShape(t *testing.T) {
 	rj := structureWorkEntry("st-work-notes")
 	rj.Structure.Notes = []StructureNote{{
 		Name:    "说明文件",
-		Rows:    []CondxRow{structureFileRow(`{任意}`)},
 		Content: []MetadataDimension{DimDescription},
 	}}
 	structureEntryReject(t, rj, "携带说明文件（notes）", "说明文件写在说明规则里")

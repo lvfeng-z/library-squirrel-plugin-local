@@ -1005,11 +1005,12 @@ func TestCreateAggregatedWorksSingleChildAndTracks(t *testing.T) {
 	}
 }
 
-// TestEmitSelectedWorksCompanionMemberExcluded 说明成员的创建链处置：不哈希、
-// 不核对、不导子行（轨道清单与集序素材均不含），其内容声明经载荷固化进子行
-// （任务自包含）；被内容绑定的轨道成员=双重身份照常导入（轨道清单照常含它，
-// 绑定不改写导入身份——「创建确认仍 N 个文件」的数据面=轨道清单）；说明成员
-// 磁盘缺席不阻断创建（零 Stat 零哈希的强断言——文件本体不进创建产物）。
+// TestEmitSelectedWorksCompanionMemberExcluded 说明文件与成员轨的创建链处置
+// （CF 决策3/26/27 语义）：说明文件不再挂作品（不进选择域、不进创建流）；成员
+// 轨的候补内容声明与主文件自己的内容声明经载荷固化进子行（任务自包含——执行
+// 期单文件重算不重读内容，主文件声明同样须由载荷复原）；被内容绑定的轨道成员
+// 照常导入（轨道清单照常含它）；说明文件磁盘缺席不阻断创建（零 Stat 零哈希的
+// 强断言——文件本体不进创建产物）。
 func TestEmitSelectedWorksCompanionMemberExcluded(t *testing.T) {
 	videoKey := "f:剧集/ep01.mp4"
 	articleKey := "f:图文/手记.txt"
@@ -1024,48 +1025,43 @@ func TestEmitSelectedWorksCompanionMemberExcluded(t *testing.T) {
 			{Key: videoKey, RuleID: "work-video", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集/ep01.mp4", Tracks: []SnapStructTrack{
 				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集/ep01.mp4"}},
 				{Role: contract.StoreTypeSubtitle, Files: []string{"剧集/ep01.zh.srt"}},
-			}, Notes: []SnapStructNoteMembers{
-				{Name: "说明", Files: []string{"剧集/ep01.nfo"}},
-				// 双重身份（轨+说明两处同落——方案自决：同一文件同时命中轨卡与
-				// 说明项）：内容声明的载荷固化面只收说明成员（recognition.go
-				// contentDeclsByWork），被绑定轨行须经说明项登记其声明才流向作品
-				{Name: "字幕备注", Files: []string{"剧集/ep01.zh.srt"}},
 			}},
 			{Key: articleKey, RuleID: "work-article", WorkType: sdkdto.ResourceTypeArticle, MainFile: "图文/手记.txt", Tracks: []SnapStructTrack{
 				{Role: sdkdto.StoreRoleDocument, Files: []string{"图文/手记.txt"}},
 				{Role: sdkdto.StoreRoleImage, Files: []string{"图文/配图.jpg"}},
-			}, Notes: []SnapStructNoteMembers{
-				// 主文件兼说明成员（双身份）：主导自身的内容声明经载荷复原
-				//（执行期重算不重读内容——载荷口径照收主文件声明）
-				{Name: "正文", Files: []string{"图文/手记.txt"}},
 			}},
 		},
 		Files: []SnapFile{
+			// 主导位内容声明（CF 决策26/27——配对求值落主文件终选，载荷口径收
+			// 它供执行期重算复原）
 			{RelPath: "剧集/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集", State: snapStateIdentified,
-				Final: []SnapDecl{{Dimension: string(DimAuthor), Value: "Isel", Source: string(SourceFilename)}}},
-			// 双重身份（非主导轨行）：被内容绑定的字幕轨——照常导入（轨道清单
-			// 照常含它），内容叠加产出
+				Final: []SnapDecl{
+					{Dimension: string(DimAuthor), Value: "Isel", Source: string(SourceFilename)},
+					content(DimDescription, "主导说明正文整段"),
+				}},
+			// 成员轨候补内容声明（CF 决策3——字幕上的声明作候补，随载荷固化）
 			{RelPath: "剧集/ep01.zh.srt", FileName: "ep01.zh.srt", DirRelKey: "剧集", State: snapStateIdentified,
 				Final: []SnapDecl{content(DimDescription, "字幕组备注整段")}},
-			{RelPath: "剧集/ep01.nfo", FileName: "ep01.nfo", DirRelKey: "剧集", State: snapStateIdentified,
-				Final: []SnapDecl{
-					content(DimDescription, "本字幕由个人制作"),
-					content(DimAuthor, "いせる"),
-				}},
-			// 双重身份（主导轨行）：被内容绑定的图文正文轨——照常导入，主导自身
-			// 的内容声明经载荷复原（执行期重算不重读内容）
+			// 说明文件（CF 决策26/27——与作品解耦，不进选择域/创建流；其声明
+			// 已落主文件终选，自身零声明）
+			{RelPath: "剧集/ep01.nfo", FileName: "ep01.nfo", DirRelKey: "剧集", State: snapStatePlain,
+				StructNote: &SnapStructFileNote{NoteRuleIDs: []string{"note-x"}, NoteTargets: 1}},
+			// 主文件兼说明文件形态的场景7：声明照常落主文件终选（载荷复原同位）
 			{RelPath: "图文/手记.txt", FileName: "手记.txt", DirRelKey: "图文", State: snapStateIdentified,
-				Final: []SnapDecl{content(DimDescription, "手记正文整段")}},
+				Final: []SnapDecl{content(DimDescription, "手记正文整段")},
+				StructNote: &SnapStructFileNote{WorkKeys: []string{articleKey}, TrackRole: sdkdto.StoreRoleDocument,
+					NoteRuleIDs: []string{"note-y"}, NoteTargets: 1}},
 			{RelPath: "图文/配图.jpg", FileName: "配图.jpg", DirRelKey: "图文", State: snapStatePlain},
 		},
 	})
-	// 说明成员磁盘缺席：创建仍须成功（说明文件不 Stat 不哈希——若进哈希面
+	// 说明文件磁盘缺席：创建仍须成功（说明文件不 Stat 不哈希——若进哈希面
 	// 即「磁盘对账未通过」中止）
 	if err := os.Remove(root + "/剧集/ep01.nfo"); err != nil {
-		t.Fatalf("移除说明成员测试文件失败: %v", err)
+		t.Fatalf("移除说明文件测试文件失败: %v", err)
 	}
 
-	// 选择域：说明成员随作品联动（Files 含它），计数数据位=1
+	// 选择域：说明文件不随作品联动（不进 Files、CompanionCount=0——CF 决策26/27
+	// 说明文件与作品解耦）
 	var agg, article *SelectableWork
 	for _, w := range works {
 		switch w.WorkID {
@@ -1075,8 +1071,8 @@ func TestEmitSelectedWorksCompanionMemberExcluded(t *testing.T) {
 			article = w
 		}
 	}
-	if agg == nil || len(agg.Files) != 3 || agg.CompanionCount != 1 {
-		t.Fatalf("视频作品应含说明成员三文件、计数 1，实际 %+v", agg)
+	if agg == nil || len(agg.Files) != 2 || agg.CompanionCount != 0 {
+		t.Fatalf("视频作品应只含主+字幕两文件、零说明计数（说明文件不挂作品）: %+v", agg)
 	}
 	if article == nil || len(article.Files) != 2 || article.CompanionCount != 0 {
 		t.Fatalf("图文作品应为双轨道零说明计数，实际 %+v", article)
@@ -1091,9 +1087,10 @@ func TestEmitSelectedWorksCompanionMemberExcluded(t *testing.T) {
 		t.Fatalf("2 件聚合作品应各产 1 个子行，实得 %d: %v", len(children), responseChildNames(resps[0]))
 	}
 
-	// 视频作品：轨道清单不含说明成员（2 轨，被绑定的字幕轨照常在场——绑定
-	// 不改写导入身份）；成员内容声明固化进载荷（说明成员两条+被绑定字幕轨
-	// 一条，各携来源成员文件名——落库侧按作品级并入规则合成）
+	// 视频作品：轨道清单含主+字幕两成员；载荷固化=主文件主导位声明（1 条）+
+	// 成员轨候补声明（1 条），各携来源文件名（落库侧按作品级并入规则合成）。
+	// 说明文件（ep01.nfo）不在轨道清单、其正文产出已落主文件终选——不经载荷
+	// 重复固化（载荷含它即重算并入口径回退）。
 	video := children[0]
 	var vfp FilePluginData
 	if err := json.Unmarshal([]byte(video.PluginData), &vfp); err != nil {
@@ -1101,28 +1098,28 @@ func TestEmitSelectedWorksCompanionMemberExcluded(t *testing.T) {
 	}
 	if len(vfp.Tracks) != 2 || vfp.Tracks[0].RelPath != "剧集/ep01.mp4" || vfp.Tracks[1].RelPath != "剧集/ep01.zh.srt" ||
 		vfp.Tracks[1].Role != contract.StoreTypeSubtitle {
-		t.Fatalf("轨道清单应只含轨道成员（被绑定字幕轨照常在场），实际 %+v", vfp.Tracks)
+		t.Fatalf("轨道清单应含轨道成员（字幕轨照常在场），实际 %+v", vfp.Tracks)
 	}
-	if len(vfp.ContentDecls) != 3 {
-		t.Fatalf("成员内容声明应固化进载荷（说明成员两条+被绑定轨行一条），实际 %+v", vfp.ContentDecls)
+	if len(vfp.ContentDecls) != 2 {
+		t.Fatalf("内容声明应固化进载荷（主文件主导位+成员轨候补各一条），实际 %+v", vfp.ContentDecls)
 	}
 	origins := map[string]bool{}
 	for _, d := range vfp.ContentDecls {
 		origins[d.OriginName] = true
 	}
-	if !origins["ep01.nfo"] || !origins["ep01.zh.srt"] {
-		t.Fatalf("载荷声明应携带来源成员文件名（说明成员与被绑定轨行各自在场），实际 %+v", vfp.ContentDecls)
+	if !origins["ep01.mp4"] || !origins["ep01.zh.srt"] {
+		t.Fatalf("载荷声明应携带来源文件名（主文件与成员轨各自在场），实际 %+v", vfp.ContentDecls)
 	}
 
-	// 图文作品：被绑定的正文轨照常在轨道清单（双重身份——绑定不改写导入
-	// 身份），主导自身的内容声明同样经载荷复原（执行期重算不重读内容）
+	// 图文作品：主文件自己的内容声明经载荷固化（场景7 主文件兼说明文件——执
+	// 行期重算不重读内容，主导自身声明同样经载荷复原）；配图轨照常落轨导入。
 	art := children[1]
 	var afp FilePluginData
 	if err := json.Unmarshal([]byte(art.PluginData), &afp); err != nil {
 		t.Fatalf("解析聚合子行 PluginData 失败: %v", err)
 	}
 	if len(afp.Tracks) != 2 || afp.Tracks[0].RelPath != "图文/手记.txt" || afp.Tracks[0].Role != sdkdto.StoreRoleDocument {
-		t.Fatalf("被绑定的轨行应照常落轨导入（轨道清单照常含它），实际 %+v", afp.Tracks)
+		t.Fatalf("主文件轨行应照常落轨导入（轨道清单照常含它），实际 %+v", afp.Tracks)
 	}
 	if len(afp.ContentDecls) != 1 || afp.ContentDecls[0].Value != "手记正文整段" || afp.ContentDecls[0].OriginName != "手记.txt" {
 		t.Fatalf("主导轨行的内容声明应经载荷固化，实际 %+v", afp.ContentDecls)

@@ -8,8 +8,13 @@
 // 作品清单与作品集清单两张清单后，解析视图新图点（✚9 范围外注明、✚10 未成件
 // 标签、✚11 不完整标签、✚12 属 N 件作品、✚15 集名取自作品集标识）按图逐字入册。
 import { readFileSync } from 'fs'
+import { dirname, resolve } from 'path'
+import { fileURLToPath } from 'url'
 
-const BASE = '../views/workbench'
+// 产物基路径锚在脚本自身位置（frontend/）：仓根 `node frontend/check-frames.mjs`
+// 与 frontend 内 `node check-frames.mjs` 两种调用同一结果（历史版本按 CWD 相对
+// 解析、仓根调用 ENOENT——2026-11-29 CF 批改为脚本位锚定）
+const BASE = resolve(dirname(fileURLToPath(import.meta.url)), '../views/workbench')
 const artifacts = ['rules.js', 'parse.js'].map((f) => readFileSync(`${BASE}/${f}`, 'utf8'))
 const anyArtifactContains = (s) => artifacts.some((a) => a.includes(s))
 
@@ -71,7 +76,14 @@ const checks = [
   // 变化点 ✚3，2026-11-26）：既是轨道成员又是说明的文件行复选框悬停提示——
   // 轨名与件数为插值，字面段两截入册
   ['双身份✚3', '成员；同时是 ', '悬停提示轨名后段（插值轨名）'],
-  ['双身份✚3', '件作品的说明文件（勾选所在作品即随任务并入）', '悬停提示件数后段（插值 N）']
+  ['双身份✚3', '件作品的说明文件（勾选所在作品即随任务并入）', '悬停提示件数后段（插值 N）'],
+  // CF 说明文件规则改为文件间关系（2026-11-29）：解析视图三类注明里落在行标签的
+  // 两类逐字入册——说明文件行没配到任何主文件、内容声明落在非主文件上（琥珀注明，
+  // ✚15 风格沿用）；第三类「描述来自哪份说明文件」=详情区既有「（来源：说明文件
+  // X）」标注（C帧2 条目已入册，OriginName 加法字段供值）。说明规则页（✚21/✚24
+  // 编辑面）的帧文案不在本机检覆盖面（解析视图图点），按先例跳过注明
+  ['CF注明', '没有配到任何文件', '说明文件行未配对注明（行标签逐字）'],
+  ['CF注明', '声明落在非主文件上', '非主文件候补声明注明（行标签逐字）']
 ]
 
 let fail = 0
