@@ -80,9 +80,9 @@ func previewDraftEntry(ruleJSON []byte) (*RuleEntry, error) {
 // 与样例。库根无活动会话或会话尚无识别快照时返回 ErrPreviewRuleNoSnapshot。
 // 求值口径见 previewRuleConclusions。结构规则草稿（work / workset / note）的
 // 命中数口径沿用规则管理页（决策23；说明规则的口径随决策25：名下说明项挂靠
-// 的说明文件）：作品规则=成员文件与未成件注记行的并集、作品集规则=成员作品
-// 的主文件、说明规则=挂靠的说明文件——与保存后重识别的命中数同源（快照面
-// structureRuleHitCounts 的同构投影 structureRuleHitFileSets）。
+// 的说明文件）：作品规则=成件成员文件（CG：不再并入未成件注记行）、作品集
+// 规则=成员作品的主文件、说明规则=挂靠的说明文件——与保存后重识别的命中数
+// 同源（快照面 structureRuleHitCounts 的同构投影 structureRuleHitFileSets）。
 func (m *SessionManager) PreviewRule(root string, ruleJSON []byte) (*rulesPreviewResult, error) {
 	conclusions, entry, structs, err := m.previewRuleConclusions(root, ruleJSON)
 	if err != nil {
@@ -100,7 +100,7 @@ func (m *SessionManager) PreviewRule(root string, ruleJSON []byte) (*rulesPrevie
 	seenDirs := make(map[string]bool)
 	for i := range conclusions {
 		c := &conclusions[i]
-		// 命中判据：结构草稿=成员文件 ∪ 未成件注记行（或成员作品主文件）的
+		// 命中判据：结构草稿=成件成员文件（或成员作品主文件）的
 		// 命中件集；其余草稿=该文件命中规则清单含草稿规则 ID（与工作台命中
 		// 列同源口径）。
 		hit := false

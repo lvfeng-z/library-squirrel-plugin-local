@@ -904,9 +904,9 @@ const previewNoteDraftJSON = `{"id":"preview-note","description":"预览草稿�
 // TestPreviewStructureDraftFastPathRetiredAndHitCount 决策23 锚：结构规则草稿
 // 点「预览命中」不走快路径（探针零增量——快路径只对草稿做逐文件求值、结构草
 // 稿恒计 0），走整库全量路径跑结构匹配（草稿并入档案参与求值）；命中数口径沿
-// 用规则管理页（structureRuleHitFileSets——作品规则=成员文件与未成件注记行的
-// 并集），与保存后重识别的命中数一致（验收13 单测锚定）；成员文件的提取声明
-// 走提取求值一步落在结论终选（决策22——甲.mp4 从主文件卡取 {作品}）。
+// 用规则管理页（structureRuleHitFileSets——作品规则=成件成员文件，CG：未成件
+// 注记行不再并入），与保存后重识别的命中数一致（验收13 单测锚定）；成员文件的
+// 提取声明走提取求值一步落在结论终选（决策22——甲.mp4 从主文件卡取 {作品}）。
 func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	root := t.TempDir()
 	store := newFakeSessionStore()
@@ -940,10 +940,10 @@ func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	if previewFastPathTaken.Load() != before {
 		t.Fatal("结构规则草稿不应走预览快路径（决策23）")
 	}
-	// 命中数口径=规则管理页（决策25 后作品规则不带说明文件）：主/字幕/封面成员
-	//（3）∪ 乙.srt（未成件注记行）=4。
-	if preview.HitCount != 4 {
-		t.Fatalf("结构草稿命中数 = %d，期望 4（成员文件 ∪ 未成件注记行）: %+v", preview.HitCount, preview.Samples)
+	// 命中数口径=规则管理页（决策25 后作品规则不带说明文件）：主/字幕/封面成
+	// 件成员=3（CG：乙.srt 落单不再计入命中）。
+	if preview.HitCount != 3 {
+		t.Fatalf("结构草稿命中数 = %d，期望 3（只算成件成员）: %+v", preview.HitCount, preview.Samples)
 	}
 	if preview.HitTotal != 5 {
 		t.Fatalf("求值面总数 = %d，期望 5", preview.HitTotal)
@@ -982,14 +982,13 @@ func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	if !titleOK {
 		t.Fatalf("甲.mp4 预览终选应含草稿按卡提取的 作品名=甲: %+v", main.Final)
 	}
-	// 乙.srt 未成件：行注记指向草稿规则、零声明（未成件文件不产声明——决策22
-	// 第 2 条）。
-	unformed := aggConclusionOf(t, conclusions, "乙.srt")
-	if unformed.StructNote.UnformedRuleID != "preview-struct" {
-		t.Fatalf("乙.srt 行注记应指向草稿规则: %+v", unformed.StructNote)
+	// 乙.srt 落单不挂（CG：不再记未成件）：行注记不带轨名与作品键、零声明。
+	lone := aggConclusionOf(t, conclusions, "乙.srt")
+	if lone.StructNote.TrackRole != "" || len(lone.StructNote.WorkKeys) != 0 {
+		t.Fatalf("乙.srt 落单不应挂作品（等值才挂）: %+v", lone.StructNote)
 	}
-	if len(unformed.Final) != 0 {
-		t.Fatalf("未成件文件不应有声明: %+v", unformed.Final)
+	if len(lone.Final) != 0 {
+		t.Fatalf("落单文件不应有声明: %+v", lone.Final)
 	}
 
 	// 验收13 锚定：草稿入档 + 全量重识别后的命中数与预览一致（规则管理页口径

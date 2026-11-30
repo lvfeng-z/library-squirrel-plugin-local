@@ -4070,7 +4070,7 @@ func smDirRow2(tpl string) CondxRow {
 
 // TestStructureEvalScopeConstrainedTrack 作用域约束轨锚（旧作用域约束行锚的
 // 新模型对应物）：轨行自身的附加条件（parentContains）限定字幕轨作用域——作
-// 用域外的字幕不命中该轨行、挂不上作品（未成件），作用域内的照常并组；两目录
+// 用域外的字幕不命中该轨行、挂不上作品，作用域内的照常并组；两目录
 // 用不同标识（文件名标识等值跨目录并组——同名即同作品，作用域锚以异名隔离）。
 func TestStructureEvalScopeConstrainedTrack(t *testing.T) {
 	files := aggScanFiles("d1/one.mp4", "d1/one.zh.srt", "subs/two.mp4", "subs/two.en.srt")
@@ -4256,13 +4256,14 @@ func TestStructurePresetSeedFirstInitToggleRestore(t *testing.T) {
 	}
 }
 
-// TestRecognitionSnapshotV5StructRoundTrip 快照 v5 两清单读写往返+旧快照作废锚
-// （旧快照 v4 往返锚的新模型对应物）：结构版本=5（断代版语义）；作品清单与作
-// 品集清单随快照 JSON 往返保真、文件行注记随 SnapFile.StructNote 保真；旧版本
-// 快照（无两清单）读入按零值降级——版本闸门即整轮重识别。
-func TestRecognitionSnapshotV5StructRoundTrip(t *testing.T) {
-	if recognitionSnapshotSchemaVersion != 5 {
-		t.Fatalf("快照结构版本应为 5: %d", recognitionSnapshotSchemaVersion)
+// TestRecognitionSnapshotV6StructRoundTrip 快照 v6 两清单读写往返+旧快照作废锚
+// （v5 往返锚的新版本对应物）：结构版本=6（CG 未成件注记退役——SnapStructFileNote
+// 无未成件三字段）；作品清单与作品集清单随快照 JSON 往返保真、文件行注记随
+// SnapFile.StructNote 保真；旧版本快照（v5 形态带 unformedRuleId 等键）读入按
+// 零值降级——版本闸门即整轮重识别。
+func TestRecognitionSnapshotV6StructRoundTrip(t *testing.T) {
+	if recognitionSnapshotSchemaVersion != 6 {
+		t.Fatalf("快照结构版本应为 6: %d", recognitionSnapshotSchemaVersion)
 	}
 	snap := &RecognitionSnapshot{
 		SchemaVersion: recognitionSnapshotSchemaVersion,
@@ -4281,8 +4282,7 @@ func TestRecognitionSnapshotV5StructRoundTrip(t *testing.T) {
 			{RelPath: "a.mp4", FileName: "a.mp4", State: snapStateIdentified,
 				StructNote: &SnapStructFileNote{WorkKeys: []string{"f:a.mp4"}, TrackRole: sdkdto.StoreRoleVideoMain, InImportScope: true}},
 			{RelPath: "a.zh.srt", FileName: "a.zh.srt", State: snapStatePlain,
-				StructNote: &SnapStructFileNote{WorkKeys: []string{"f:a.mp4"}, TrackRole: contract.StoreTypeSubtitle,
-					UnformedRuleID: "r1", UnformedRole: "duo", UnformedReason: structureUnformedPrefix + "duo"}},
+				StructNote: &SnapStructFileNote{WorkKeys: []string{"f:a.mp4"}, TrackRole: contract.StoreTypeSubtitle}},
 		},
 	}
 	data, err := json.Marshal(snap)
@@ -4293,7 +4293,7 @@ func TestRecognitionSnapshotV5StructRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &back); err != nil {
 		t.Fatalf("反序列化快照失败: %v", err)
 	}
-	if back.SchemaVersion != 5 || len(back.Works) != 1 || len(back.Worksets) != 1 {
+	if back.SchemaVersion != 6 || len(back.Works) != 1 || len(back.Worksets) != 1 {
 		t.Fatalf("两清单应随快照往返保真: works=%d worksets=%d", len(back.Works), len(back.Worksets))
 	}
 	w := back.Works[0]
@@ -4306,19 +4306,31 @@ func TestRecognitionSnapshotV5StructRoundTrip(t *testing.T) {
 		t.Fatalf("作品集清单字段应往返保真: %+v", ws)
 	}
 	n := back.Files[1].StructNote
-	if n == nil || n.TrackRole != contract.StoreTypeSubtitle || n.UnformedRole != "duo" ||
-		n.UnformedReason != structureUnformedPrefix+"duo" {
+	if n == nil || n.TrackRole != contract.StoreTypeSubtitle || !reflect.DeepEqual(n.WorkKeys, []string{"f:a.mp4"}) {
 		t.Fatalf("文件行注记应随快照往返保真: %+v", back.Files[1].StructNote)
 	}
 
-	// 旧版本快照（v2/v3/v4 形态，无两清单）读入按零值降级。
-	legacy := []byte(`{"schemaVersion":4,"files":[{"relPath":"a.mp4","fileName":"a.mp4","state":"identified"}]}`)
+	// 旧版本快照（v5 形态：structNote 带未成件三键）读入按零值降级——未知字段
+	// 丢弃，注记只剩在册字段；版本闸门按等值守卫，非 6 即整轮重识别。
+	legacyV5 := []byte(`{"schemaVersion":5,"files":[{"relPath":"a.zh.srt","fileName":"a.zh.srt","state":"plain",` +
+		`"structNote":{"trackRole":"subtitle","unformedRuleId":"r1","unformedRole":"duo","unformedReason":"未成件：缺少 duo"}}]}`)
 	var old RecognitionSnapshot
-	if err := json.Unmarshal(legacy, &old); err != nil {
+	if err := json.Unmarshal(legacyV5, &old); err != nil {
+		t.Fatalf("v5 快照读入失败: %v", err)
+	}
+	if n := old.Files[0].StructNote; n == nil || n.TrackRole != contract.StoreTypeSubtitle ||
+		n.InImportScope || len(n.WorkKeys) != 0 {
+		t.Fatalf("v5 快照注记应按零值降级（未知字段丢弃、版本闸门作废整轮重识别）: %+v", old.Files[0].StructNote)
+	}
+
+	// 更早的旧版本快照（v2/v3/v4 形态，无两清单）读入按零值降级。
+	legacy := []byte(`{"schemaVersion":4,"files":[{"relPath":"a.mp4","fileName":"a.mp4","state":"identified"}]}`)
+	var older RecognitionSnapshot
+	if err := json.Unmarshal(legacy, &older); err != nil {
 		t.Fatalf("旧快照读入失败: %v", err)
 	}
-	if len(old.Works) != 0 || len(old.Worksets) != 0 || old.Files[0].StructNote != nil {
-		t.Fatalf("旧版本快照应按零值降级（版本闸门即整轮重识别）: %+v", old)
+	if len(older.Works) != 0 || len(older.Worksets) != 0 || older.Files[0].StructNote != nil {
+		t.Fatalf("旧版本快照应按零值降级（版本闸门即整轮重识别）: %+v", older)
 	}
 }
 
@@ -4424,7 +4436,7 @@ func TestStructureSnapshotNoteMark(t *testing.T) {
 // 名单图」的求值收口锚（CF 决策26/27 正式锚——配对求值与声明落位已接线）：
 // 预置三条经求值管线，同名说明文本的正文落到 jpg（图片作品主文件）的描述；
 // cover.txt 配对成功、notes.txt 配对零成——两份都是说明文件（source 模式命中）
-// 认领不导入、不回落文档作品、不记未成件。
+// 认领不导入、不回落文档作品（CG：不再记未成件）。
 func TestStructureEvalPresetImageCompanionSeed(t *testing.T) {
 	files := aggScanFiles("img/cover.jpg", "img/cover.txt", "img/notes.txt")
 	files[1].CompanionText = "简述：封面说明"
@@ -4444,15 +4456,12 @@ func TestStructureEvalPresetImageCompanionSeed(t *testing.T) {
 	}
 	// cover.txt 配对成功（NoteTargets=1）、notes.txt 配对零成（NoteTargets=0，
 	// 解析视图注明「没有配到任何文件」的数据位）——两份都是说明文件：行注记
-	// 登记说明规则、认领不导入（不回落文档作品）、不记未成件。
+	// 登记说明规则、认领不导入（不回落文档作品）。
 	for _, tc := range []struct {
 		rel    string
 		target int
 	}{{"img/cover.txt", 1}, {"img/notes.txt", 0}} {
 		lone := aggConclusionOf(t, conclusions, tc.rel)
-		if lone.StructNote.UnformedRuleID != "" || lone.StructNote.UnformedReason != "" {
-			t.Fatalf("%s 不应记未成件（未成件注记不涉及说明文件）: %+v", tc.rel, lone.StructNote)
-		}
 		if !slices.Equal(lone.StructNote.NoteRuleIDs, []string{presetNoteCompanionTextID}) ||
 			lone.StructNote.NoteTargets != tc.target {
 			t.Fatalf("%s 行注记应登记说明规则与配对数 %d: %+v", tc.rel, tc.target, lone.StructNote)

@@ -94,12 +94,13 @@ func TestRuleStatsCountGroupingRuleMembers(t *testing.T) {
 // TestRuleStatsCountStructureRuleMembers 结构规则命中计数锚（阶段12 缺陷修复·
 // live-test 缺陷3 收口）：work / workset / note 条目不进提取段/MatchedRuleIDs
 // 也不定群，命中计数改读两张清单与行注记——作品规则=其名下作品的成员文件去
-// 重件数 ∪ 未成件注记指向本规则的行；作品集规则=各集成员作品的主文件件数；说
+// 重件数（CG：只算成件成员，未成件注记行不再并入——注记已退役）；作品集规则=
+// 各集成员作品的主文件件数；说
 // 明规则（CF 决策26/27）=配对求值触及的文件件数（主文件模式与说明文件模式命中
 // 并集——带该规则内容声明的主文件 + 行注记说明规则登记的说明文件）。夹具：甲
 // 话四件套（主/字幕/封面，标识值同「甲」成一件作品）+ 说明规则同名配对（甲.mp4
-// 得甲.txt 的内容声明、甲.txt 认领不导入）+ 乙字幕落单（标识值无主文件成组→
-// 未成件，计入作品规则）→ 作品规则 4 件（三成员+未成件行）、说明规则 2 件（主
+// 得甲.txt 的内容声明、甲.txt 认领不导入）+ 乙字幕落单（标识值无主文件成组，
+// 不挂任何作品）→ 作品规则 3 件（三成件成员，乙.srt 不计入）、说明规则 2 件（主
 // 文件+说明文件）；目录成集规则收甲话一件 → 1 件（成员作品主文件）。
 func TestRuleStatsCountStructureRuleMembers(t *testing.T) {
 	root := t.TempDir()
@@ -179,7 +180,8 @@ func TestRuleStatsCountStructureRuleMembers(t *testing.T) {
 	}
 
 	// 前置事实：甲话成一件（主/字幕/封面三成员——甲.txt 是说明文件，不进轨）；
-	// 乙.srt 未成件注记指向作品规则。
+	// 乙.srt 落单不挂任何作品、不在导入范围——行注记无内容（CG：未成件注记
+	// 退役，不再指向作品规则）。
 	if len(snap.Works) != 1 {
 		t.Fatalf("应成 1 件作品，实际 %d: %+v", len(snap.Works), snap.Works)
 	}
@@ -195,18 +197,20 @@ func TestRuleStatsCountStructureRuleMembers(t *testing.T) {
 		}
 		return nil
 	}
-	if n := noteOf("套一/乙.srt"); n == nil || n.UnformedRuleID != "st-hit-work" {
-		t.Fatalf("乙.srt 应带未成件注记指向 st-hit-work: %+v", noteOf("套一/乙.srt"))
+	if n := noteOf("套一/乙.srt"); n == nil || n.TrackRole != "" || len(n.WorkKeys) != 0 ||
+		n.InImportScope || len(n.NoteRuleIDs) != 0 || n.NoteTargets != 0 {
+		t.Fatalf("乙.srt 落单不应带任何行注记内容（未成件注记已退役）: %+v", n)
 	}
 	if len(snap.Worksets) != 1 || snap.Worksets[0].RuleID != "st-hit-ws" || len(snap.Worksets[0].MemberWorkKeys) != 1 {
 		t.Fatalf("目录成集规则应收甲话一件: %+v", snap.Worksets)
 	}
 
-	// 命中统计：作品规则=4（主/字幕/封面成员+未成件行）、说明规则=2（配对触及
+	// 命中统计：作品规则=3（主/字幕/封面成件成员——CG：乙.srt 落单不再计入）、
+	// 说明规则=2（配对触及
 	// 的主文件甲.mp4〔带内容声明〕+说明文件甲.txt〔行注记登记〕——CF 决策26/27
 	// 两边模式命中并集口径）、作品集规则=1（成员作品主文件）；修复前两值恒 0
 	//（结构规则不进 MatchedRuleIDs/规则群卡）。
-	want := map[string]int{"st-hit-work": 4, "st-hit-note": 2, "st-hit-ws": 1}
+	want := map[string]int{"st-hit-work": 3, "st-hit-note": 2, "st-hit-ws": 1}
 	for _, stat := range snap.RuleStats {
 		if expect, ok := want[stat.ID]; ok {
 			if stat.HitCount != expect {

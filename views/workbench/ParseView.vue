@@ -249,18 +249,11 @@
                   <span class="li-ws-row-meta">
                     <!-- 结构注记标签组（两清单唯一来源·图点 ✚9-✚12、✚15；与目录树
                          行渲染器同步）：✚15 集归属标签（集名来自兜底加琥珀注明）→
-                         ✚10 未成件标签（可点规则名跳规则管理=帧3 落点）→ ✚9 范围外
-                         标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 → CF 注明
-                        （说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3） -->
+                         ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 →
+                        CF 注明（说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3） -->
                     <template v-for="tag in rowStructTags(row)" :key="tag.key">
                       <span
-                        v-if="tag.kind === 'unformed'"
-                        class="li-ws-row-decl li-ws-row-jump"
-                        :title="tag.title"
-                        @click.stop="tag.ruleId && openRuleEdit(tag.ruleId)"
-                      >{{ tag.text }}</span>
-                      <span
-                        v-else-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback' || tag.kind === 'note-unmatched' || tag.kind === 'note-offmain'"
+                        v-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback' || tag.kind === 'note-unmatched' || tag.kind === 'note-offmain'"
                         class="li-ws-row-incomplete"
                         :title="tag.title"
                       >{{ tag.text }}</span>
@@ -340,13 +333,7 @@
                            两处渲染器必须同步，否则用户在目录树视图看不到） -->
                       <template v-for="tag in rowStructTags(row.file)" :key="tag.key">
                         <span
-                          v-if="tag.kind === 'unformed'"
-                          class="li-ws-row-decl li-ws-row-jump"
-                          :title="tag.title"
-                          @click.stop="tag.ruleId && openRuleEdit(tag.ruleId)"
-                        >{{ tag.text }}</span>
-                        <span
-                          v-else-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback' || tag.kind === 'note-unmatched' || tag.kind === 'note-offmain'"
+                          v-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback' || tag.kind === 'note-unmatched' || tag.kind === 'note-offmain'"
                           class="li-ws-row-incomplete"
                           :title="tag.title"
                         >{{ tag.text }}</span>
@@ -784,7 +771,7 @@
                 <div class="li-ws-sec">
                   <h4 class="li-ws-sec-title">{{ hitRuleCount ? `命中规则（${hitRuleCount}）` : '命中规则' }}</h4>
                   <!-- 胶囊清单=selectedFileHitRuleIds（提取段命中档案序在前＋结构规则命中殿后——
-                       结构规则〔作品/作品集/未成件指向〕从不进 matchedRuleIds，只读旧清单则胶囊缺席） -->
+                       结构规则〔作品/作品集〕从不进 matchedRuleIds，只读旧清单则胶囊缺席） -->
                   <div v-if="hitRuleCount" class="li-ws-hit-rules">
                     <a
                       v-for="rid in selectedFileHitRuleIds"
@@ -944,8 +931,8 @@ import { Events } from '@wailsio/runtime'
 import ParsePanel from './ParsePanel.vue'
 import SetRulePanel from './SetRulePanel.vue'
 import { requestTimeoutMs } from './requestTimeout'
-// 规则编辑弹窗的轨名词表（AGG_ROLE_LABELS）：结构注记「未成件：缺少 ××」「不完整：
-// ××」的轨名与编辑弹窗同源（自决节——用户是在那里写的规则）
+// 规则编辑弹窗的轨名词表（AGG_ROLE_LABELS）：结构注记「不完整：××」的轨名与
+// 编辑弹窗同源（自决节——用户是在那里写的规则）
 import { AGG_ROLE_LABELS } from './ruleFormModel'
 
 // 双栏主从解析工作区（识别全景 × 手动解析合一，视口锁定：双卡等高填满、各自卡内滚动）：
@@ -1001,8 +988,8 @@ interface SnapFile {
   // 剧本G：结构分段线索集（getPanorama 每文件投影；ParsePanel 线索胶囊区消费）
   structClues?: { ref: string; kind: string; label: string; value: string }[]
   // 结构匹配文件行注记（快照 v5 起，json 驼峰逐字对齐 recognition.go 同名字段）：
-  // 属哪几件作品（workKeys）、轨名（trackRole）、未成件原因（unformedRuleId/
-  // unformedRole/unformedReason）、是否在导入范围（inImportScope）、说明规则命中
+  // 属哪几件作品（workKeys）、轨名（trackRole）、是否在导入范围（inImportScope）、
+  // 说明规则命中
   // 登记（noteRuleIds/noteTargets——CF 决策26/27「没有配到任何文件」注明的数据
   // 位；旧快照无此键=空）——识别结果展示用派生信息的唯一落档位；作品清单与作品
   // 集清单为唯一来源，旧的文件行归属字段（聚合作品键/轨道角色/说明成员标记/内容
@@ -1119,13 +1106,10 @@ interface SnapStructWorkset {
   memberWorkKeys: string[]
 }
 
-// 文件行注记（属哪几件作品、轨名、未成件原因、是否在导入范围、说明规则命中登记）
+// 文件行注记（属哪几件作品、轨名、是否在导入范围、说明规则命中登记）
 interface SnapStructFileNote {
   workKeys?: string[]
   trackRole?: string
-  unformedRuleId?: string
-  unformedRole?: string
-  unformedReason?: string
   inImportScope?: boolean
   // 说明规则命中登记（CF 决策26/27；旧快照无此键=空）：说明文件模式命中本文件
   // 的规则 ID 集；本集非空且 noteTargets 为 0 = 说明文件没配到任何主文件
@@ -2762,14 +2746,12 @@ const isRelSelectable = (rel: string): boolean => {
 // 行复选悬停提示：双身份成员=轨名成员；同时是 N 件作品的说明文件（勾选所在
 // 作品即随任务并入）——轨名取该文件行注记的轨道标签、件数取被说明的作品数；
 // 纯说明成员=扇出形态既有文案；范围外行=✚9 提示「不在单文件作品范围，也未被
-// 规则纳入——要导入请写规则」；未成件行=✚10 提示（与行标签悬停同文）；其余=
-// 不可选原因或空
+// 规则纳入——要导入请写规则」；其余=不可选原因或空
 const workHintOf = (rel: string): string => {
   const list = worksByRel.value.get(rel)
   if (!list || list.length === 0) {
     const f = fileByRel.value.get(rel)
     const note = f && f.structNote
-    if (note && note.unformedRole) return unformedHintOf(note)
     if (note && !note.inImportScope) return '不在单文件作品范围，也未被规则纳入——要导入请写规则'
     return '不在可选作品域'
   }
@@ -2818,7 +2800,7 @@ const structWorkByKey = computed<Map<string, SnapStructWork>>(() => {
 
 // 「命中规则」区胶囊清单（提取段 ∪ 结构的单一实现）：matchedRuleIds 为档案序
 // 在前；结构命中=行注记反查——workKeys 逐键反查作品清单的 ruleId（作品/作品集
-// 两类规则的归属面）∪ unformedRuleId（未成件回落指向的规则），按注记序去重殿后。
+// 两类规则的归属面），按注记序去重殿后。
 // 结构规则从不进 matchedRuleIds（提取段按 Pattern 在场过滤），只读旧清单则结构
 // 规则胶囊缺席——本位即同根因连带修复位（「按规则命中选」的映射见 structRuleWorkKeys）
 const selectedFileHitRuleIds = computed<string[]>(() => {
@@ -2838,11 +2820,6 @@ const selectedFileHitRuleIds = computed<string[]>(() => {
       if (!rid || seen.has(rid)) continue
       seen.add(rid)
       out.push(rid)
-    }
-    const unformed = note.unformedRuleId || ''
-    if (unformed && !seen.has(unformed)) {
-      seen.add(unformed)
-      out.push(unformed)
     }
   }
   return out
@@ -2893,17 +2870,9 @@ const worksetRelSet = computed<Set<string>>(() => {
   return set
 })
 
-// 未成件「缺少 ××」的轨名（✚10·自决节）：用规则编辑弹窗的轨名词表
+// 「缺少 ××」的轨名（✚11 缺口标签·自决节）：用规则编辑弹窗的轨名词表
 //（AGG_ROLE_LABELS，ruleFormModel.ts）；未知角色值照原样呈现（与编辑弹窗同口径）
 const structRoleLabel = (role: string): string => AGG_ROLE_LABELS[role] || role
-
-// 未成件行的悬停提示（决策3 帧2·图逐字）：规则名取注记指向的规则 ID（已删规则
-// 回退规则编码）
-const unformedHintOf = (note: SnapStructFileNote): string => {
-  const missing = structRoleLabel(note.unformedRole || '')
-  const ruleName = note.unformedRuleId ? ruleNameOf(note.unformedRuleId) : ''
-  return ruleName ? `未按规则「${ruleName}」成件：缺少 ${missing}` : `未成件：缺少 ${missing}`
-}
 
 // 文件的集归属标签位（✚15）：文件所属作品落入的作品集（去重保序）——集名 +
 // 集名是否来自兜底（作品集清单为源）
@@ -2953,15 +2922,13 @@ const incompleteTagsOf = (rel: string): string[] => {
 }
 
 // 行级结构注记标签（平铺/目录树两处渲染器共用的单一实现，按图点序）：
-// ✚15 集归属标签（+兜底注明）→ ✚10 未成件标签（可点规则名=跳规则管理落点）→
-// ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 → CF 注明（说明文件
-// 没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3）
+// ✚15 集归属标签（+兜底注明）→ ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整
+// 琥珀标签 → CF 注明（说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3）
 interface RowStructTag {
   key: string
-  kind: 'set' | 'set-fallback' | 'unformed' | 'outofscope' | 'shared' | 'incomplete' | 'note-unmatched' | 'note-offmain'
+  kind: 'set' | 'set-fallback' | 'outofscope' | 'shared' | 'incomplete' | 'note-unmatched' | 'note-offmain'
   text: string
   title: string
-  ruleId?: string
 }
 const rowStructTags = (f: SnapFile): RowStructTag[] => {
   const out: RowStructTag[] = []
@@ -2974,22 +2941,7 @@ const rowStructTags = (f: SnapFile): RowStructTag[] => {
   }
   const note = f.structNote
   if (note) {
-    if (note.unformedRole || note.unformedRuleId) {
-      // ✚10 未成件：缺少 ××（轨名=编辑弹窗轨名）+ 去向尾缀（能否勾选按在不在
-      // 单文件作品范围：范围外=不可勾选、在范围=已按单文件作品处理可勾选）；
-      // 去向两态各自成整句字面（帧文案机检的逐字段）
-      const missing = structRoleLabel(note.unformedRole || '')
-      const text = note.inImportScope
-        ? `未成件：缺少 ${missing} · 已按单文件作品处理`
-        : `未成件：缺少 ${missing} · 不在导入范围`
-      out.push({
-        key: 'unformed',
-        kind: 'unformed',
-        text,
-        title: unformedHintOf(note),
-        ruleId: note.unformedRuleId
-      })
-    } else if (!note.inImportScope && (note.workKeys || []).length === 0) {
+    if (!note.inImportScope && (note.workKeys || []).length === 0) {
       // ✚9 范围外：列出、不可勾选、注明原因
       out.push({ key: 'outofscope', kind: 'outofscope', text: '不在导入范围', title: '不在单文件作品范围，也未被规则纳入——要导入请写规则' })
     }
@@ -3241,11 +3193,9 @@ const ruleOptions = computed(() =>
 // 结构规则（作品/作品集）的「规则 ID → 命中作品键集」本地映射——「按规则命中
 // 选」的事实源（口径与后端 structureRuleHitCounts 同构读两张清单与行注记）：
 // 作品规则=其名下各作品键（主文件/轨成员/说明文件的归属面都指向同一件作品——
-// 选择粒度是作品整件）∪ 未成件注记行的回落作品键（范围内未成件文件=其单文件
-// 作品键 f:{相对路径}，与选择域键形态同源〔selection.go workKeyPrefixFile〕；
-// 范围外键不在选择域、经作品索引寻址自然落空）；作品集规则=成员作品键（勾选
-// 落在成员作品上）。两清单经分节装载完成后全量在内存，选择低频、O(成员引用数)
-// 重算无虞；后端投影方案撞 8MB 分节软界/落档膨胀已否决。
+// 选择粒度是作品整件）；作品集规则=成员作品键（勾选落在成员作品上）。两清单
+// 经分节装载完成后全量在内存，选择低频、O(成员引用数)重算无虞；后端投影方案
+// 撞 8MB 分节软界/落档膨胀已否决。
 const structRuleWorkKeys = computed<Map<string, Set<string>>>(() => {
   const map = new Map<string, Set<string>>()
   const add = (ruleId: string, workKey: string): void => {
@@ -3262,10 +3212,6 @@ const structRuleWorkKeys = computed<Map<string, Set<string>>>(() => {
   }
   for (const ws of structWorksets.value) {
     for (const key of ws.memberWorkKeys || []) add(ws.ruleId, key)
-  }
-  for (const f of (snapshot.value ? snapshot.value.files : null) || []) {
-    const unformed = f.structNote && f.structNote.unformedRuleId
-    if (unformed) add(unformed, `f:${f.relPath}`)
   }
   return map
 })
@@ -4580,15 +4526,6 @@ onUnmounted(() => {
   border-radius: var(--app-radius-sm);
   background: var(--app-tag-warning-bg);
   color: var(--app-tag-warning-text);
-}
-
-/* 未成件标签的规则名跳转落点（✚10·决策3 帧3「点提示里的规则名跳规则管理」）：
-   可点形态与既有规则链接同语汇（指针手型；跳转实机断言留阶段12） */
-.li-ws-row-jump {
-  cursor: pointer;
-}
-.li-ws-row-jump:hover {
-  color: var(--app-color-primary);
 }
 
 .li-ws-row-clue {

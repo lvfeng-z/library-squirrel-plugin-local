@@ -147,7 +147,7 @@ type FileConclusion struct {
 	// Pending 为合成待裁决项（赋值指定维度的冲突随覆盖消解）。
 	Pending []PendingItem
 	// StructNote 为结构匹配的文件行注记（结构匹配段按位落定，与求值清单同位）：
-	// 属哪几件作品、轨名、未成件原因、是否在导入范围——识别结果的展示用派生
+	// 属哪几件作品、轨名、是否在导入范围——识别结果的展示用派生
 	// 信息单一来源（方案「识别结果与识别快照」：作品清单与作品集清单为唯一
 	// 来源，旧的文件行归属字段已删除、不保留双写），快照装配经 snapFileOf 转
 	// 入 SnapFile.structNote。
@@ -975,10 +975,12 @@ const (
 // （worksets）两分节与文件行注记（SnapFile.structNote），旧的文件行归属字段
 // （aggWorkKey/aggTrackRole/aggWorkType/aggCompanion/setGroupKey/setName/
 // setRuleId/setEntryIndex）停止写入并随阶段5 消费面切换删除——两张清单为
-// 唯一来源、不保留双写；版本仍是 5 的断代版——读到版本
-// 不是 5 的快照即作废、整库重新识别（增量闸门拒绝复用：赋值增量路径与 mtime
-// 增量路径均按版本等值守卫，见 tryAssignmentIncremental 与整库轮增量判定）。
-const recognitionSnapshotSchemaVersion = 5
+// 唯一来源、不保留双写。v6（未成件提醒退役方案·阶段1）：未成件注记退役——
+// SnapStructFileNote 删 unformedRuleId/unformedRole/unformedReason 三字段、
+// 作品规则命中数不再并入未成件注记行；读到版本不是 6 的快照即作废、整库重新
+// 识别（增量闸门拒绝复用：赋值增量路径与 mtime 增量路径均按版本等值守卫，见
+// tryAssignmentIncremental 与整库轮增量判定）。
+const recognitionSnapshotSchemaVersion = 6
 
 // RecognitionSnapshot 识别全景快照：识别时点的全景结论缓存（可按「原始路径+档案」
 // 重算），以裁剪形态入会话 KV——只存呈现与增量复用所需字段：不含文件完整路径
@@ -1113,17 +1115,12 @@ type SnapStructWorkset struct {
 
 // SnapStructFileNote 文件行注记（结构匹配产物，快照 v5 起）：structureFileNote
 // 的快照落档形态，随 SnapFile 携带（展示用派生信息：属哪几件作品、轨名、
-// 未成件原因、是否在导入范围、说明规则的命中登记）；零值恒不落键（nil 指针）。
+// 是否在导入范围、说明规则的命中登记）；零值恒不落键（nil 指针）。
 type SnapStructFileNote struct {
 	// WorkKeys 为所属作品键（作品清单序；被共用的文件各作品都记）。
 	WorkKeys []string `json:"workKeys,omitempty"`
 	// TrackRole 为轨名（轨道成员的角色值；非轨成员为空串）。
 	TrackRole string `json:"trackRole,omitempty"`
-	// UnformedRuleID / UnformedRole / UnformedReason 为未成件原因（指向的规则
-	// ID、缺失的必含轨角色与文案；空=无）。
-	UnformedRuleID string `json:"unformedRuleId,omitempty"`
-	UnformedRole   string `json:"unformedRole,omitempty"`
-	UnformedReason string `json:"unformedReason,omitempty"`
 	// InImportScope 为是否在导入范围（纳入任一作品=是）。
 	InImportScope bool `json:"inImportScope,omitempty"`
 	// NoteRuleIDs 为说明规则的命中登记（CF 决策26/27；旧快照无此键=空）：说明
@@ -1179,7 +1176,7 @@ type SnapFile struct {
 	// Assigned 本文件存在会话赋值（元素7 标记；赋值明细为会话活数据不入快照）。
 	Assigned bool `json:"assigned,omitempty"`
 	// StructNote 文件行注记（结构匹配产物，快照 v5 起）：属哪几件作品、轨名、
-	// 未成件原因、是否在导入范围——识别结果展示用派生信息的唯一落档位（解析
+	// 是否在导入范围——识别结果展示用派生信息的唯一落档位（解析
 	// 视图与选择域消费；作品清单与作品集清单为唯一来源，旧的文件行归属字段
 	// 已删除、不保留双写）。旧快照零值载入（版本闸门即整轮重识别）。指针形态
 	// 便于 omitempty（零值恒 nil 不落键）。
@@ -1722,9 +1719,9 @@ func mergeCarriedStructWorks(snap *RecognitionSnapshot, in aggregateInput) {
 // MatchedRuleIDs 与规则群卡，而结构规则不进提取段/MatchedRuleIDs（规则级条件
 // 行与模式树双空，提取段按 Pattern 在场过滤）、也不定群，命中计数恒 0）。计数
 // 口径与提取段「按文件计」同构：作品规则=其名下各作品（含增量并入的携带作品）
-// 的成员文件（主文件+轨成员）去重件数，未成件注记指向本规则的行并入（与提取
-// 段「命中未成件照常登记」同语义）；作品集规则=其名下各集成员作品的主文件件
-// 数（成员条件以作品主文件求值——与旧聚合通道按主文件计同口径）；说明规则
+// 的成员文件（主文件+轨成员）去重件数（CG：命中数只算成件成员）；作品集规
+// 则=其名下各集成员作品的主文件件数（成员条件以作品主文件求值——与旧聚合通
+// 道按主文件计同口径）；说明规则
 // （CF 决策26/27）=配对求值触及的文件去重件数——带该规则内容声明的主文件（终
 // 选内容声明归属该规则）∪ 行注记说明规则登记的说明文件（NoteRuleIDs），与识
 // 别面 structureRuleHitFileSets 的登记口径同构（两边模式命中即登记，配对成败
@@ -1775,7 +1772,6 @@ func structureRuleHitCounts(snap *RecognitionSnapshot) map[string]int {
 			for _, ruleID := range note.NoteRuleIDs {
 				add(ruleID, f.RelPath) // 说明文件：行注记的说明规则登记
 			}
-			add(note.UnformedRuleID, f.RelPath)
 		}
 	}
 	out := make(map[string]int, len(sets))
@@ -1794,7 +1790,7 @@ func snapFileOf(c *FileConclusion, lib *LibraryIndex, assignIdx *assignmentDirIn
 		RelPath: c.RelPath, FileName: c.FileName, DirRelKey: c.DirRelKey,
 		MatchedRuleIDs: c.MatchedRuleIDs,
 		// 文件行注记随快照落档（结构匹配段产物，v5 起）：属哪几件作品、轨名、
-		// 未成件原因、导入范围——识别结果的展示用派生信息唯一落档位（作品清单
+		// 导入范围——识别结果的展示用派生信息唯一落档位（作品清单
 		// 与作品集清单为唯一来源，旧的文件行归属字段已删除、不保留双写）。
 		StructNote: snapStructFileNoteOf(c.StructNote),
 	}
@@ -4240,13 +4236,11 @@ func snapStructWorksetsOf(res *structureMatchResult) []SnapStructWorkset {
 // 不落键）；nil 输入安全。
 func snapStructFileNoteOf(n structureFileNote) *SnapStructFileNote {
 	if n.RelPath == "" && len(n.WorkKeys) == 0 && n.TrackRole == "" &&
-		n.UnformedRuleID == "" && n.UnformedRole == "" && n.UnformedReason == "" &&
 		!n.InImportScope && len(n.NoteRuleIDs) == 0 && n.NoteTargets == 0 {
 		return nil
 	}
 	return &SnapStructFileNote{
 		WorkKeys: n.WorkKeys, TrackRole: n.TrackRole,
-		UnformedRuleID: n.UnformedRuleID, UnformedRole: n.UnformedRole, UnformedReason: n.UnformedReason,
 		InImportScope: n.InImportScope,
 		NoteRuleIDs:   n.NoteRuleIDs, NoteTargets: n.NoteTargets,
 	}

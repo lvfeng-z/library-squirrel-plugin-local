@@ -199,14 +199,14 @@ func TestStructureScenario1VideoSuite(t *testing.T) {
 	if w2.ThumbnailHasMembers {
 		t.Fatalf("作品2 无封面，缩略图轨标记应为无成员")
 	}
-	// 3.1 视频必须在场：003 组只有字幕——没有作品，字幕记未成件且不在导入范围。
+	// 3.1 视频必须在场：003 组只有字幕——没有作品，字幕不挂任何作品（CG：
+	// 未成件注记退役，不再标）、不在导入范围。
 	note := smFileNoteOf(t, res, "003.srt")
 	if len(note.WorkKeys) != 0 {
 		t.Fatalf("003.srt 不应入任何作品: %v", note.WorkKeys)
 	}
-	if note.UnformedRuleID != "work-video" || note.UnformedRole != sdkdto.StoreRoleVideoMain ||
-		note.UnformedReason != structureUnformedPrefix+sdkdto.StoreRoleVideoMain {
-		t.Fatalf("003.srt 未成件标注不符: %+v", note)
+	if note.TrackRole != "" {
+		t.Fatalf("003.srt 未挂上轨成员，不应带轨名: %+v", note)
 	}
 	if note.InImportScope {
 		t.Fatalf("003.srt 不在单文件作品范围，不应在导入范围")
@@ -216,7 +216,7 @@ func TestStructureScenario1VideoSuite(t *testing.T) {
 // TestStructureScenario2ImagePreset 场景2（单图）＋对账结论 3.1「图片必须在
 // 场」：jpg 成图片作品；CF 阶段1 过渡态（说明规则挂靠步已随标识退役删除、配
 // 对求值随阶段2 落位）txt 不被认领——a.txt/b.txt 各按范围表回落文档单文件作
-// 品、不记未成件（决策25 起未成件注记不涉及说明文件）。
+// 品（CG：不再记未成件）。
 func TestStructureScenario2ImagePreset(t *testing.T) {
 	files := []ScanFile{smFile("a.jpg"), smFile("a.txt"), smFile("b.txt")}
 	rules := []RuleEntry{
@@ -244,7 +244,7 @@ func TestStructureScenario2ImagePreset(t *testing.T) {
 			t.Fatalf("%s 应回落为文档单文件作品: %+v", rel, *wb)
 		}
 		nb := smFileNoteOf(t, res, rel)
-		if nb.UnformedReason != "" || nb.TrackRole != sdkdto.StoreRoleDocument || !nb.InImportScope {
+		if nb.TrackRole != sdkdto.StoreRoleDocument || !nb.InImportScope {
 			t.Fatalf("%s 行注记不符（已按单文件作品处理）: %+v", rel, *nb)
 		}
 	}
@@ -324,8 +324,8 @@ func TestStructureScenario6NoRules(t *testing.T) {
 	}
 	for _, rel := range []string{"b.srt", "c.xyz"} {
 		n := smFileNoteOf(t, res, rel)
-		if len(n.WorkKeys) != 0 || n.InImportScope || n.UnformedReason != "" {
-			t.Fatalf("%s 应不列作品、不在导入范围、无未成件标注: %+v", rel, n)
+		if len(n.WorkKeys) != 0 || n.InImportScope {
+			t.Fatalf("%s 应不列作品、不在导入范围: %+v", rel, n)
 		}
 	}
 	if na := smFileNoteOf(t, res, "a.jpg"); !na.InImportScope || na.TrackRole != sdkdto.StoreRoleImage {
@@ -573,10 +573,11 @@ func TestStructureScenario13DifferentCaptureNames(t *testing.T) {
 	if got := smTrackFiles(t, w, sdkdto.StoreRoleThumbnail); !reflect.DeepEqual(got, []string{"张三-01.jpg"}) {
 		t.Fatalf("缩略图轨应按自己的占位词拼出等值挂上: %v", got)
 	}
-	// 值不等（张三_02）的命中挂不上：记未成件；jpg 在范围表内回落单文件作品。
+	// 值不等（张三_02）的命中挂不上视频作品（等值才挂；CG：不再记未成件）：
+	// jpg 在范围表内回落单文件图片作品——只入自己的单文件作品、轨名=image。
 	n := smFileNoteOf(t, res, "张三-02.jpg")
-	if n.UnformedReason != structureUnformedPrefix+sdkdto.StoreRoleVideoMain {
-		t.Fatalf("值不等的命中不应挂上（等值才挂），应记未成件: %+v", n)
+	if len(n.WorkKeys) != 1 || n.WorkKeys[0] != "f:张三-02.jpg" || n.TrackRole != sdkdto.StoreRoleImage {
+		t.Fatalf("值不等的命中不应挂上视频作品（等值才挂）: %+v", n)
 	}
 	wj := smWorkOf(t, res, "f:张三-02.jpg")
 	if wj.RuleID != "" || wj.WorkType != sdkdto.ResourceTypeImage {
@@ -1025,8 +1026,8 @@ func smExtractDeclsOf(t *testing.T, decisions []FileDecision, rel string) map[st
 
 // TestStructureExtractionMemberValues 提取求值一步·取值面（决策22 第 2/3/4
 // 条）：提取动作按卡引用，成员文件各自从「它实际命中的那一行」的卡命中上下文
-// 取值——主文件取主文件卡、字幕成员取字幕卡；单文件作品即它自己；未成件文件
-// （003.srt 无主文件成组）不产声明；声明归属产出规则、来源=文件名解析。
+// 取值——主文件取主文件卡、字幕成员取字幕卡；单文件作品即它自己；非成员文件
+// （003.srt 无主文件成组，挂不上）不产声明；声明归属产出规则、来源=文件名解析。
 func TestStructureExtractionMemberValues(t *testing.T) {
 	rules := smScenario1Rules()
 	rules[0].Extractions = []ExtractionAction{
@@ -1051,9 +1052,9 @@ func TestStructureExtractionMemberValues(t *testing.T) {
 	if got := smExtractDeclsOf(t, decisions, "001.srt"); got["author=001"] != "work-video" {
 		t.Fatalf("001.srt 字幕成员应取字幕卡值 author=001: %v", got)
 	}
-	// 未成件文件不产声明（003.srt 无主文件成组——技术要点十第 2 条）。
+	// 非成员文件不产声明（003.srt 无主文件成组——挂不上作品轨）。
 	if got := smExtractDeclsOf(t, decisions, "003.srt"); len(got) != 0 {
-		t.Fatalf("003.srt 未成件不应有任何声明: %v", got)
+		t.Fatalf("003.srt 非成员不应有任何声明: %v", got)
 	}
 	// 声明落成员文件、来源=文件名解析（取自命中行捕获）。
 	for i := range decisions {
@@ -1477,8 +1478,8 @@ func TestCFScenario8TargetOutOfImportScope(t *testing.T) {
 		t.Fatalf("导入范围外的主文件也应得到配对声明（声明无效果不报错）: %+v", decls)
 	}
 	note := smFileNoteOf(t, res, "a.log")
-	if len(note.WorkKeys) != 0 || note.InImportScope || note.UnformedReason != "" {
-		t.Fatalf("a.log 不成件不导入、无未成件注记: %+v", note)
+	if len(note.WorkKeys) != 0 || note.InImportScope {
+		t.Fatalf("a.log 不成件不导入: %+v", note)
 	}
 }
 
