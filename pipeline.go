@@ -18,6 +18,11 @@ type ScanFile struct {
 	DirNames []string
 	// RelPath 为以 '/' 分隔的相对路径（相对扫描根）。
 	RelPath string
+	// CreatedTime / ModTime 为文件的创建时间与修改时间（UnixNano；0=读不到）：
+	// 作品级站点上传时间取成员文件创建时间的最小值、更新时间取修改时间的最大
+	// 值（CE·决策2）；两时间由扫描相随扫描条目带入，不参与求值。
+	CreatedTime int64 `json:"createdTime,omitempty"`
+	ModTime     int64 `json:"modTime,omitempty"`
 	// CompanionText 为伴随说明文件的内容片段（识别轮按规则命中集采集注入，
 	// 空串=未采集或不可作为文本呈现——二进制嗅探拒读/读盘失败/不在命中集）；
 	// CompanionTruncated 标记片段超采集上限被截断。求值只消费注入的数据
@@ -977,18 +982,19 @@ func pickHighTrust(final []MetadataDeclaration, pending []PendingItem, dim Metad
 
 // —— 伴随说明内容的两相提取（内容绑定 → 命中集登记 → 汇流后整段取值产声明）——
 
-// contentBindingPlan 单条说明规则说明项内容绑定的求值预案（多文件结构性匹配
-// 独立成层方案·阶段5：内容去向住说明项 structure.notes[].content；决策25 起
-// 说明项整体迁入说明规则——内容绑定的唯一来源=说明规则；CF 决策26/27 起
-// 采集判定=说明文件模式命中〔structure.notes[].source〕，正文采齐后由结构匹配
-// 段的配对求值消费取值——本预案只承载采集命中面）：各说明项的说明文件模式行编
-// 译为独立求值的行包装模式（与结构匹配段的说明项同一编译口径，整条求值、行级
-// 命中按行寻址）。
+// contentBindingPlan 单条规则内容采集的求值预案（多文件结构性匹配独立成层方
+// 案·阶段5：内容去向住说明项 structure.notes[].content；决策25 起说明项整体
+// 迁入说明规则——CF 决策26/27 起采集判定=说明文件模式命中
+// 〔structure.notes[].source〕，正文采齐后由结构匹配段的配对求值消费取值——
+// 本预案只承载采集命中面；CE 起作品集规则的「集的说明文件」模式
+// 〔structure.setNotes[].source〕也进同一预案——作品集简介的正文由此采出；
+// 说明规则的行为零改动）：各内容去向条目的说明文件模式行编译为独立求值的行包
+// 装模式（与结构匹配段同一编译口径，整条求值、行级命中按行寻址）。
 type contentBindingPlan struct {
 	// rule 为源规则（引用传入规则序列的条目）。
 	rule *RuleEntry
-	// rows 为各说明项的说明文件模式（与说明项对位；编译失败的说明项为 nil
-	// ——宁缺勿错，与结构匹配段同款防御）。
+	// rows 为各内容去向条目的说明文件模式（说明规则按说明项、作品集规则按集的
+	// 说明文件对位；编译失败的条目为 nil——宁缺勿错，与结构匹配段同款防御）。
 	rows []Pattern
 }
 
@@ -998,12 +1004,14 @@ type contentBindingPlan struct {
 // 正文注入求值面供配对求值取值）。行编译失败按宁缺勿错整条说明项跳过——与结
 // 构匹配段同款防御（载入校验已拦的形态在此双保险；括号子组/行级非行照常编译
 // ——决策10 放开行结构限制，行级命中照常按行）。无内容绑定时返回空（零采集
-// 零效果）。
+// 零效果）。CE 起作品集规则的「集的说明文件」模式（structure.setNotes[].source）
+// 也进同一预案：作品集简介的正文由此采出（采集相只按「说明文件」判定，不区
+// 分两类规则）；说明规则的行为零改动。
 func contentBindingPlans(rules []RuleEntry) []*contentBindingPlan {
 	var plans []*contentBindingPlan
 	for i := range rules {
 		rule := &rules[i]
-		if !rule.Enabled || rule.Structure == nil || len(rule.Structure.Notes) == 0 {
+		if !rule.Enabled || rule.Structure == nil {
 			continue
 		}
 		plan := &contentBindingPlan{rule: rule}
@@ -1021,6 +1029,24 @@ func contentBindingPlans(rules []RuleEntry) []*contentBindingPlan {
 			}
 			plan.rows = append(plan.rows, p)
 			hasBinding = true
+		}
+		// CE·作品集规则的集的说明文件（技术要点·待实施期核验第三条）：说明文件
+		// 正文读不出来，集简介就没有来源——与说明规则同一命中面、同一编译口径。
+		if rule.Category == RuleCategoryWorkset {
+			for n := range rule.Structure.SetNotes {
+				note := &rule.Structure.SetNotes[n]
+				if note.Source == nil || len(note.Source.Rows) == 0 || len(note.Content) == 0 {
+					plan.rows = append(plan.rows, nil)
+					continue
+				}
+				p, err := CompileRuleConditions(note.Source.Rows)
+				if err != nil {
+					plan.rows = append(plan.rows, nil)
+					continue
+				}
+				plan.rows = append(plan.rows, p)
+				hasBinding = true
+			}
 		}
 		if !hasBinding {
 			continue

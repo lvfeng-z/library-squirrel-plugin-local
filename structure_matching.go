@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
 )
@@ -77,6 +78,11 @@ type structureWork struct {
 	Incomplete []structureWorkIncomplete
 	// ThumbnailHasMembers 为缩略图轨有无成员的标记。
 	ThumbnailHasMembers bool
+	// SiteUploadTimeMs / SiteUpdateTimeMs 为站点上传/更新时间（毫秒时间戳；
+	// CE·决策2：资源轨各文件创建时间最小值/修改时间最大值；0=未设）。扫描字段
+	// 为 UnixNano，求值末端换算为毫秒输出。
+	SiteUploadTimeMs int64
+	SiteUpdateTimeMs int64
 }
 
 // incompleteReasons 组合全部不完整原因文案（按规约轨序）。
@@ -89,7 +95,8 @@ func (w *structureWork) incompleteReasons() []string {
 }
 
 // structureWorkset 作品集清单条目：规则、标识值、集名、集名是否来自兜底、
-// 成员作品。
+// 成员作品，以及 CE 四项站点侧元数据的求值结果（集的简介、封面、配到的说明
+// 文件数、父集值与父集本批存在性）。
 type structureWorkset struct {
 	// RuleID 为产出本作品集的规则 ID。
 	RuleID string
@@ -103,10 +110,31 @@ type structureWorkset struct {
 	NameFromFallback bool
 	// MemberWorkKeys 为成员作品键（作品清单序）。
 	MemberWorkKeys []string
+	// SetDescription 为集的站点简介（CE·决策1；说明文件正文优先于集的元数据
+	// 提取值——自决）；空串=未设。
+	SetDescription string
+	// SetDescriptionFromNote 标记简介取自说明文件正文（false 且简介非空=取自
+	// 集的元数据提取值）。
+	SetDescriptionFromNote bool
+	// CoverWorkKey 为封面作品键（CE·决策3：对集内成员作品的主文件按 cover.rows
+	// 求值，命中者按成员序取第一件）；空串=未命中。
+	CoverWorkKey string
+	// CoverHitCount 为封面条件命中的成员作品数（>1 供解析视图提示「封面命中
+	// 多件」）。
+	CoverHitCount int
+	// NoteFileCount 为配到本集的说明文件份数（去重按说明文件；>1 供解析视图
+	// 提示「有多份说明文件配到本集」）。
+	NoteFileCount int
+	// ParentValue 为父集标识取值（CE·决策4：形态同集名，全组取得到且相同才
+	// 采用）；空串=不送父集。
+	ParentValue string
+	// ParentMissing 标记父集值在本批没有任何集的标识值等于它（全部集求完后一
+	// 遍判定；解析视图据此提示「父集未在本次识别中出现」）。
+	ParentMissing bool
 }
 
 // structureFileNote 文件行注记：属哪几件作品、轨名、是否在导入范围、说明规则
-// 的命中登记——与输入文件清单同序同长。
+// 与作品集规则的说明文件命中登记——与输入文件清单同序同长。
 type structureFileNote struct {
 	// RelPath 为文件相对路径（回填自输入）。
 	RelPath string
@@ -116,7 +144,8 @@ type structureFileNote struct {
 	TrackRole string
 	// InImportScope 为是否在导入范围（纳入任一作品=是；既没被任何结构纳入又
 	// 不在单文件作品范围表内的文件为否；说明规则说明文件模式命中的文件被认领
-	// 不导入——CF 决策26/27，也为否）。
+	// 不导入——CF 决策26/27；作品集规则集的说明文件模式命中的文件同样认领不
+	// 导入——CE，也为否）。
 	InImportScope bool
 	// NoteRuleIDs 为说明规则的命中登记（CF 决策26/27）：说明文件模式命中本文
 	// 件的规则 ID 集（档案序去重）——本文件是这些规则的说明文件候选（认领不
@@ -125,6 +154,14 @@ type structureFileNote struct {
 	// NoteTargets 为本文件作为说明文件配对成功的主文件数（跨规则合计；配对成
 	// 败只裁剪声明产出，不裁剪命中登记）。
 	NoteTargets int
+	// WorksetNoteRuleIDs 为作品集规则「集的说明文件」模式命中本文的规则 ID 集
+	// （CE·决策1；档案序去重）——本文件是这些规则的集的说明文件候选（认领不
+	// 导入）；解析视图注明「说明文件没有配到任何集」=本集非空且
+	// WorksetNoteSets 为 0。
+	WorksetNoteRuleIDs []string
+	// WorksetNoteSets 为本文件作为集的说明文件配到的集数（跨规则合计，按集去
+	// 重；配对成败不裁剪命中登记）。
+	WorksetNoteSets int
 }
 
 // structureMatchResult 结构匹配产出：两张清单、配对求值的内容声明与文件行注记。
@@ -188,6 +225,14 @@ type structureWorksetHits struct {
 	// group 为文件下标 → 首个命中组的落档组序（1 起，structure.members 序——
 	// 提取动作的 memberGroup 引用键）。
 	group map[int]int
+}
+
+// worksetNoteHit 作品集说明文件模式的一次命中（CE·技术要点三）：说明项在规则
+// SetNotes 里的下标、命中文件输入下标与命中求值上下文（对上条件的取值基座）。
+type worksetNoteHit struct {
+	noteIdx int
+	fileIdx int
+	ctx     *ParseContext
 }
 
 // putWork 登记一条作品规则的轨卡命中（懒建映射；ctx 为 nil 的未命中不登记）。
@@ -378,6 +423,10 @@ type structureMatcher struct {
 	workKeys map[string]int
 	// workMembers 为作品下标 → 角色 → 成员相对路径（收尾物化前的累积面）。
 	workMembers map[int]map[string][]string
+	// worksetNoteHits 为作品集说明文件模式的命中缓存（规则 ID → 命中序列，产
+	// 出序=说明项序×文件输入序）：认领（成件之前）与配对求值（集成立之后）共
+	// 用同一命中，不重求值。
+	worksetNoteHits map[string][]worksetNoteHit
 }
 
 // matchStructures 结构匹配入口（纯函数、输出与输入序确定）。files 与 treeFiles
@@ -387,17 +436,18 @@ type structureMatcher struct {
 // 路径 → 群卡分组键；nil=无库级兜底）。
 func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, groupKeys libraryGroupKeyIndex) *structureMatchResult {
 	m := &structureMatcher{
-		surface:     newEvalSurface(files, treeFiles),
-		files:       files,
-		lib:         lib,
-		types:       types,
-		groupKeys:   groupKeys,
-		res:         &structureMatchResult{Files: make([]structureFileNote, len(files))},
-		hits:        &structureHitLedger{work: make(map[string]*structureWorkHits), workset: make(map[string]*structureWorksetHits)},
-		claimed:     make([]bool, len(files)),
-		fileIdx:     make(map[string]int, len(files)),
-		workKeys:    make(map[string]int, len(files)),
-		workMembers: make(map[int]map[string][]string),
+		surface:         newEvalSurface(files, treeFiles),
+		files:           files,
+		lib:             lib,
+		types:           types,
+		groupKeys:       groupKeys,
+		res:             &structureMatchResult{Files: make([]structureFileNote, len(files))},
+		hits:            &structureHitLedger{work: make(map[string]*structureWorkHits), workset: make(map[string]*structureWorksetHits)},
+		claimed:         make([]bool, len(files)),
+		fileIdx:         make(map[string]int, len(files)),
+		workKeys:        make(map[string]int, len(files)),
+		workMembers:     make(map[int]map[string][]string),
+		worksetNoteHits: make(map[string][]worksetNoteHit),
 	}
 	for i := range files {
 		m.res.Files[i].RelPath = files[i].RelPath
@@ -408,6 +458,10 @@ func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *Librar
 	// 关系配对，产出主文件上的内容声明（值=说明文件正文，采集相已注入
 	// CompanionText）与行注记的说明文件登记（认领不导入）。
 	m.applyNoteRules(rules)
+	// 作品集说明文件的命中登记（CE·技术要点三；在成件之前、与说明规则同款）：
+	// setNotes 模式命中的文件记认领（不导入）与行注记；配到零个集的说明文件同
+	// 样不导入、不报错（边界条件）。命中在 applyWorksetRule 里复用，不重求值。
+	m.applyWorksetNoteClaims(rules)
 	for ri := range rules {
 		rule := &rules[ri]
 		if !rule.Enabled || rule.Structure == nil {
@@ -427,6 +481,11 @@ func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *Librar
 		}
 		m.applyWorksetRule(rule, takenSets)
 	}
+	// 作品级站点时间（CE·决策2；作品清单已成型——规则作品与单文件作品的轨成员
+	// 都已物化）。
+	m.applyWorkSiteTimes()
+	// 父集值的本批存在性标记（CE·决策4：全部集的父集求值完之后一遍判定）。
+	m.finalizeWorksetParents()
 	for i := range m.res.Files {
 		m.res.Files[i].InImportScope = len(m.res.Files[i].WorkKeys) > 0
 	}
@@ -914,15 +973,8 @@ func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bo
 	if len(members) == 0 {
 		return
 	}
-	type candidate struct {
-		workIdx int
-		file    int
-		group   int
-		ctx     *ParseContext
-		rows    []CondxRow
-	}
 	var setOrder []string
-	candsByKey := make(map[string][]candidate)
+	candsByKey := make(map[string][]worksetCandidate)
 	valueByKey := make(map[string]string)
 	for wi := range m.res.Works {
 		w := &m.res.Works[wi]
@@ -946,9 +998,17 @@ func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bo
 			if _, seen := candsByKey[key]; !seen {
 				setOrder = append(setOrder, key)
 			}
-			candsByKey[key] = append(candsByKey[key], candidate{workIdx: wi, file: fi, group: members[mi].ordinal, ctx: ctx, rows: members[mi].rows})
+			candsByKey[key] = append(candsByKey[key], worksetCandidate{workIdx: wi, file: fi, group: members[mi].ordinal, ctx: ctx, rows: members[mi].rows})
 			valueByKey[key] = value
 			break // 一作品一组：首个命中的成员条件组承载取值面
+		}
+	}
+	// 封面条件行每规则编译一次（集内逐件成员求值共用；编译失败宁缺勿错——与
+	// 载入校验双保险）。
+	var coverPat Pattern
+	if s.Cover != nil && len(s.Cover.Rows) > 0 {
+		if p, err := CompileRuleConditions(s.Cover.Rows); err == nil {
+			coverPat = p
 		}
 	}
 	// 按卡命中登记面（决策22·提取求值一步的取值基座）：成员作品主文件的
@@ -990,9 +1050,290 @@ func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bo
 			wh.member[cands[ci].file] = structureCardHit{ctx: cands[ci].ctx, rows: cands[ci].rows}
 			wh.group[cands[ci].file] = cands[ci].group
 		}
+		// CE 四项（技术要点一：集成立之后求值）：说明文件正文、集的元数据、
+		// 封面、父集。说明文件先求——简介以说明文件正文优先（决策·自决）；
+		// 集的元数据在简介仍为空时补位。
+		m.applyWorksetSetNotes(&set, rule, cands)
+		applyWorksetSetMetadata(&set, s.SetMetadata, cands)
+		m.applyWorksetCover(&set, coverPat, cands)
+		applyWorksetParent(&set, s.Parent, cands)
 		m.res.Worksets = append(m.res.Worksets, set)
 	}
 	m.hits.putWorkset(rule.ID, wh)
+}
+
+// worksetCandidate 作品集成员候选（applyWorksetRule 的候选面）：成员作品下标、
+// 其主文件输入下标、承载取值面的成员条件卡（组序）与该卡命中上下文。ctx/rows
+// 即 structureHitLedger.workset 登记的同对象（决策22 提取求值同一基座），集元
+// 数据、父集、封面都在这份命中上下文上取值。
+type worksetCandidate struct {
+	workIdx int
+	file    int
+	group   int
+	ctx     *ParseContext
+	rows    []CondxRow
+}
+
+// applyWorksetNoteClaims 作品集说明文件的命中登记（CE·技术要点三；在成件之前）：
+// 逐条作品集规则把 setNotes[].source 命中的文件记认领（不导入——与说明规则的
+// 说明文件同款）并在行注记登记规则 ID；命中缓存供 applyWorksetRule 的配对求值
+// 复用（同一命中面，不重求值）。配对成败不裁剪登记：配到零个集的说明文件同样
+// 认领、不报错，解析视图据 WorksetNoteSets 为 0 注明。
+func (m *structureMatcher) applyWorksetNoteClaims(rules []RuleEntry) {
+	for ri := range rules {
+		rule := &rules[ri]
+		if !rule.Enabled || rule.Category != RuleCategoryWorkset || rule.Structure == nil || len(rule.Structure.SetNotes) == 0 {
+			continue
+		}
+		sources := make([]Pattern, len(rule.Structure.SetNotes))
+		for ni := range rule.Structure.SetNotes {
+			note := &rule.Structure.SetNotes[ni]
+			if note.Source == nil || len(note.Source.Rows) == 0 {
+				continue
+			}
+			p, err := CompileRuleConditions(note.Source.Rows)
+			if err != nil {
+				continue // 编译失败整项不参与（宁缺勿错，与载入校验双保险）
+			}
+			sources[ni] = p
+		}
+		for ni := range sources {
+			if sources[ni] == nil {
+				continue
+			}
+			for i := range m.files {
+				in := structureMatchInputOf(m.surface, m.files[i])
+				ctx := &ParseContext{DirNames: m.files[i].DirNames, Depth: len(m.files[i].DirNames)}
+				if !sources[ni].Evaluate(in, m.lib, ctx) {
+					continue
+				}
+				m.claimed[i] = true
+				if !slices.Contains(m.res.Files[i].WorksetNoteRuleIDs, rule.ID) {
+					m.res.Files[i].WorksetNoteRuleIDs = append(m.res.Files[i].WorksetNoteRuleIDs, rule.ID)
+				}
+				m.worksetNoteHits[rule.ID] = append(m.worksetNoteHits[rule.ID], worksetNoteHit{noteIdx: ni, fileIdx: i, ctx: ctx})
+			}
+		}
+	}
+}
+
+// applyWorksetSetNotes 集的说明文件配对求值（CE·技术要点三）：对每条 setNotes
+// 在命中集里逐（说明文件, 集）判对上条件——说明文件侧按拼接行取值与集的归集依
+// 据取值比较，各对之间「且」；sameDirectory 另要求说明文件与集内第一件成员主
+// 文件的直接父目录相同。关系成立即计一份配到本集的说明文件（按文件去重，配对
+// 成败不因正文空而裁剪），并给说明文件行记「配到几个集」；正文非空且内容去向
+// 为作品集简介时作为该集的简介候选——多个候选按说明项序×文件输入序取第一份，
+// 其余只记数（供解析视图提示）。
+func (m *structureMatcher) applyWorksetSetNotes(set *structureWorkset, rule *RuleEntry, cands []worksetCandidate) {
+	hits := m.worksetNoteHits[rule.ID]
+	if len(hits) == 0 || len(cands) == 0 {
+		return
+	}
+	firstMemberFile := cands[0].file
+	seenFiles := make(map[int]bool)
+	for hi := range hits {
+		hit := &hits[hi]
+		if hit.noteIdx < 0 || hit.noteIdx >= len(rule.Structure.SetNotes) {
+			continue
+		}
+		note := &rule.Structure.SetNotes[hit.noteIdx]
+		if note.Source == nil || len(note.Source.Rows) == 0 || len(note.Content) == 0 {
+			continue
+		}
+		if !m.worksetSetNoteLinkHolds(note.Link, note.Source.Rows, hit.ctx, hit.fileIdx, set.IdentityValue, firstMemberFile) {
+			continue
+		}
+		if !seenFiles[hit.fileIdx] {
+			seenFiles[hit.fileIdx] = true
+			set.NoteFileCount++
+			m.res.Files[hit.fileIdx].WorksetNoteSets++
+		}
+		// 简介候选：作品集简介是唯一合法去向（构造校验），正文空/全空白取不到值
+		// ——配对事实照记，只不产简介。
+		if !worksetNoteCarriesDescription(note.Content) || set.SetDescription != "" {
+			continue
+		}
+		if strings.TrimSpace(m.files[hit.fileIdx].CompanionText) == "" {
+			continue
+		}
+		set.SetDescription = m.files[hit.fileIdx].CompanionText
+		set.SetDescriptionFromNote = true
+	}
+}
+
+// worksetSetNoteLinkHolds 说明文件与集的对上条件判定（CE·技术要点三）：equal
+// 的每条（说明文件侧拼接行）取值须等于集的值，各条之间「且」；sameDirectory
+// 为真时另要求说明文件与集内第一件成员主文件的直接父目录相同。任一条取不到或
+// 关系形态为空即不成立（没有关系的说明文件不得配到任何集）。
+func (m *structureMatcher) worksetSetNoteLinkHolds(link *StructureSetNoteLink, noteRows []CondxRow, ctx *ParseContext, noteFileIdx int, identity string, firstMemberFile int) bool {
+	if link == nil || (len(link.Equal) == 0 && !link.SameDirectory) {
+		return false
+	}
+	for i := range link.Equal {
+		v, ok := structureNoteLinkPartValue(link.Equal[i], ctx, noteRows)
+		if !ok || v != identity {
+			return false
+		}
+	}
+	if link.SameDirectory {
+		if noteFileIdx < 0 || noteFileIdx >= len(m.files) ||
+			firstMemberFile < 0 || firstMemberFile >= len(m.files) {
+			return false
+		}
+		if dirGroupKey(m.files[noteFileIdx].DirNames) != dirGroupKey(m.files[firstMemberFile].DirNames) {
+			return false
+		}
+	}
+	return true
+}
+
+// worksetNoteCarriesDescription 内容去向是否含作品集简介（本批唯一合法值；构造
+// 校验拦截的形态防御性不产简介）。
+func worksetNoteCarriesDescription(content []StructureSetNoteContent) bool {
+	for _, c := range content {
+		if c == StructureSetNoteContentWorksetDescription {
+			return true
+		}
+	}
+	return false
+}
+
+// applyWorksetSetMetadata 集的元数据提取求值（CE·技术要点二）：对集内每件成员
+// 在归集依据命中的成员条件卡上下文上按占位词+位次取值（structureNoteCapture
+// ——与说明规则拼接行同一位次口径）；全组取到且相同才采用（与集名同口径），
+// 否则不设该字段。说明文件正文优先（集简介非空即不再取提取值）。本批只认「简
+// 介」与占位词来源（构造校验拦截的形态防御性跳过）。
+func applyWorksetSetMetadata(set *structureWorkset, items []StructureSetMetadata, cands []worksetCandidate) {
+	if set.SetDescription != "" || len(items) == 0 || len(cands) == 0 {
+		return
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Dimension != DimDescription || item.From != FromCapture || item.Capture == "" {
+			continue
+		}
+		value := ""
+		ok := true
+		for ci := range cands {
+			v, got := structureNoteCapture(cands[ci].ctx, cands[ci].rows, item.Capture, item.Occur)
+			if !got || v == "" {
+				ok = false
+				break
+			}
+			if ci == 0 {
+				value = v
+			} else if v != value {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		set.SetDescription = value
+		set.SetDescriptionFromNote = false
+		return // 本批同维度至多一项（构造校验），多条时首项生效
+	}
+}
+
+// applyWorksetCover 封面求值（CE·技术要点四）：对集内每件成员作品的主文件（求
+// 值输入与成员条件同一基座）按成员序求 cover.rows，命中者记数；第一件命中者作
+// 封面作品键。命中多件时只取第一件，命中件数供解析视图提示「封面命中多件」。
+func (m *structureMatcher) applyWorksetCover(set *structureWorkset, coverPat Pattern, cands []worksetCandidate) {
+	if coverPat == nil || len(cands) == 0 {
+		return
+	}
+	for ci := range cands {
+		fi := cands[ci].file
+		if fi < 0 || fi >= len(m.files) {
+			continue
+		}
+		in := structureMatchInputOf(m.surface, m.files[fi])
+		ctx := &ParseContext{DirNames: m.files[fi].DirNames, Depth: len(m.files[fi].DirNames)}
+		if !coverPat.Evaluate(in, m.lib, ctx) {
+			continue
+		}
+		set.CoverHitCount++
+		if set.CoverWorkKey == "" {
+			set.CoverWorkKey = m.res.Works[cands[ci].workIdx].Key
+		}
+	}
+}
+
+// applyWorksetParent 父集标识求值（CE·技术要点五）：在归集依据命中的成员上按
+// 拼接行取值（形态同集名：占位项带位次、字面项原样）；全组取得到且相同才采用
+// （与集名同口径），否则不送父集。本批存在性由 finalizeWorksetParents 统一判。
+func applyWorksetParent(set *structureWorkset, parts []StructureIdentityPart, cands []worksetCandidate) {
+	if len(parts) == 0 || len(cands) == 0 {
+		return
+	}
+	value := ""
+	ok := true
+	for ci := range cands {
+		v, got := structureComposeDisplay(parts, cands[ci].ctx, cands[ci].rows)
+		if !got || v == "" {
+			ok = false
+			break
+		}
+		if ci == 0 {
+			value = v
+		} else if v != value {
+			ok = false
+			break
+		}
+	}
+	if ok {
+		set.ParentValue = value
+	}
+}
+
+// finalizeWorksetParents 父集值的本批存在性标记（CE·决策4；全部集求完后一遍）：
+// 父集值当且仅当本批没有任何集的归集依据取值等于它时标记「本批未出现」——父集
+// 是用户手建等情形据此提示（阶段4）。无父集值的集不判。
+func (m *structureMatcher) finalizeWorksetParents() {
+	values := make(map[string]bool, len(m.res.Worksets))
+	for i := range m.res.Worksets {
+		values[m.res.Worksets[i].IdentityValue] = true
+	}
+	for i := range m.res.Worksets {
+		ws := &m.res.Worksets[i]
+		if ws.ParentValue == "" {
+			continue
+		}
+		ws.ParentMissing = !values[ws.ParentValue]
+	}
+}
+
+// applyWorkSiteTimes 作品级站点时间求值（CE·决策2）：资源轨各文件的创建时间最
+// 小值=站点上传时间、修改时间最大值=站点更新时间；读不到（0）的文件不参与，
+// 全部为 0 则不设。扫描字段为 UnixNano，输出前换算为毫秒（契约字段是毫秒时间
+// 戳）——只读已注入的扫描字段，不读盘。
+func (m *structureMatcher) applyWorkSiteTimes() {
+	for wi := range m.res.Works {
+		w := &m.res.Works[wi]
+		var minCreated, maxMod int64
+		for ti := range w.Tracks {
+			for _, rel := range w.Tracks[ti].Files {
+				fi, ok := m.fileIdx[rel]
+				if !ok {
+					continue
+				}
+				f := &m.files[fi]
+				if f.CreatedTime > 0 && (minCreated == 0 || f.CreatedTime < minCreated) {
+					minCreated = f.CreatedTime
+				}
+				if f.ModTime > 0 && f.ModTime > maxMod {
+					maxMod = f.ModTime
+				}
+			}
+		}
+		if minCreated > 0 {
+			w.SiteUploadTimeMs = minCreated / int64(time.Millisecond)
+		}
+		if maxMod > 0 {
+			w.SiteUpdateTimeMs = maxMod / int64(time.Millisecond)
+		}
+	}
 }
 
 // fileAttachMain 主文件入组：行注记补作品键与主文件轨角色。

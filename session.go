@@ -2145,6 +2145,14 @@ func snapPendingWireBytes(p SnapPending) int {
 // 清单本体必须走分节分页预算，否则整清单随页即撞断路器）。
 func snapStructWorkWireBytes(w SnapStructWork) int {
 	n := 100 + len(w.Key) + len(w.RuleID) + len(w.WorkType) + len(w.MainFile)
+	// CE：作品级站点上传/更新时间（毫秒时间戳，omitempty——非零才出线；键名+
+	// 引号冒号+13 位数字骨架按 40 字节计）
+	if w.SiteUploadTimeMs != 0 {
+		n += 40
+	}
+	if w.SiteUpdateTimeMs != 0 {
+		n += 40
+	}
 	for _, t := range w.Tracks {
 		n += 26 + len(t.Role)
 		for _, rel := range t.Files {
@@ -2167,9 +2175,32 @@ func snapStructWorkWireBytes(w SnapStructWork) int {
 }
 
 // snapStructWorksetWireBytes 作品集清单条目的序列化字节估算（口径同上；成员
-// 作品键按清单字节计）。
+// 作品键按清单字节计）。CE 新增字段必须计入：集的站点简介可到说明文件正文
+// 采集上限（64KB），按实长计不得低估；封面作品键/父集值按实长计，两个计数与
+// 两个布尔按 omitempty 口径（零值不出线）。
 func snapStructWorksetWireBytes(s SnapStructWorkset) int {
 	n := 92 + len(s.RuleID) + len(s.IdentityValue) + len(s.Name)
+	if s.SetDescription != "" {
+		n += 24 + len(s.SetDescription)
+	}
+	if s.SetDescriptionFromNote {
+		n += 32
+	}
+	if s.CoverWorkKey != "" {
+		n += 40 + len(s.CoverWorkKey)
+	}
+	if s.CoverHitCount != 0 {
+		n += 32
+	}
+	if s.NoteFileCount != 0 {
+		n += 28
+	}
+	if s.ParentValue != "" {
+		n += 28 + len(s.ParentValue)
+	}
+	if s.ParentMissing {
+		n += 28
+	}
 	for _, k := range s.MemberWorkKeys {
 		n += 3 + len(k)
 	}

@@ -31,10 +31,14 @@ import (
 // 增加集归属的集名快照（setName，工作台创建时固化识别快照的成员集名，
 // 执行期按名挂集）；v6：FilePluginData 增加缩略图轨有成员标记
 // （thumbnailTrackPresent，执行期有成员即跳过缩略图生成——封面在场不生成缩略图）；
-// v0/v1/v2/v3/v4/v5 旧数据无对应字段，读侧按零值走既有路径
+// v7：FilePluginData 增加作品级站点时间与集侧声明载体（siteUploadTimeMs /
+// siteUpdateTimeMs / setDescription / setCover，工作台创建时固化识别快照的
+// 作品时间与集的简介/封面归属，执行期创建应答据此填站点侧元数据——不重读盘）；
+// v0/v1/v2/v3/v4/v5/v6 旧数据无对应字段，读侧按零值走既有路径
 // （无归属=local 回退、无赋值快照=纯档案求值、无轨道清单=单文件作品、无集名
-// 快照=集名只来自匹配层模板声明、无标记=照常生成缩略图）
-const currentPluginDataVersion = 6
+// 快照=集名只来自匹配层模板声明、无标记=照常生成缩略图、无载体=不填站点侧
+// 时间与集的简介/封面）
+const currentPluginDataVersion = 7
 
 // checkPluginDataVersion 校验 task PluginData 格式版本：
 // 0(旧数据，引入版本约定前写入)与当前支持版本走现有逻辑；高于当前=由更新版本插件写入，拒绝执行防静默数据损坏。
@@ -97,6 +101,20 @@ type FilePluginData struct {
 	//（封面已随缩略图轨导入为资源，不再产派生缩略图——验收8：该作品只有一个
 	// 缩略图存储位）。
 	ThumbnailTrackPresent bool `json:"thumbnailTrackPresent,omitempty"`
+	// SiteUploadTimeMs / SiteUpdateTimeMs 作品级站点上传/更新时间（v7，插件自有、
+	// 零契约）：工作台创建时从识别快照的作品清单固化（毫秒，0=未设=不填）；
+	// 执行期创建应答据此填 Work.SiteUploadTime/SiteUpdateTime——不重读盘、
+	// 不依赖会话快照（任务自包含）。
+	SiteUploadTimeMs int64 `json:"siteUploadTimeMs,omitempty"`
+	SiteUpdateTimeMs int64 `json:"siteUpdateTimeMs,omitempty"`
+	// SetDescription 所属作品集的站点简介（v7，插件自有、零契约）：工作台创建时
+	// 从识别快照的作品集清单按作品键反查固化；执行期创建应答填该集声明的
+	// SiteWorkSetDescription（空=不填，不写列）。
+	SetDescription string `json:"setDescription,omitempty"`
+	// SetCover 封面作品标记（v7，插件自有、零契约）：本作品就是所属集的封面
+	// 作品（快照 CoverWorkKey 与本作品键相等——识别期已按成员序取第一件）；
+	// 执行期创建应答在该集声明上带 CoverSiteWorkId＝本作品的站点作品标识。
+	SetCover bool `json:"setCover,omitempty"`
 }
 
 // hasRealAttribution PluginData 是否携带真实域归属（裁决出真实站点与页级作品 ID）
@@ -342,8 +360,53 @@ type batchFileItem struct {
 	af           attributedFile
 	metadata     []PathMeaning
 	contentDecls []SnapDecl
-	// setName 作品集清单的集名快照（创建时点识别快照的作品集清单取值；空=无集归属）
+	// carrier 作品级/集侧声明载体（创建时点识别快照取值；空=不携带任何站点侧
+	// 元数据——旧行为零漂移），逐字段口径见 workSnapshotCarrier。
+	carrier workSnapshotCarrier
+}
+
+// workSnapshotCarrier 创建时点识别快照的站点侧声明载体（CE·决策2/决策3，插件
+// 自有、零契约）：成员作品按作品键从快照作品清单取作品级时间、从作品集清单取
+// 所属集的简介与封面归属，随子行 PluginData 固化进任务载荷——执行期创建应答
+// 直接填站点侧元数据，不再读盘、不依赖会话快照（任务自包含）。
+type workSnapshotCarrier struct {
+	// setName 集名（作品集清单的集名求值；空=无集归属）
 	setName string
+	// setDescription 集的站点简介（空=不填该列）
+	setDescription string
+	// setCover 本作品是否封面作品（快照 CoverWorkKey 与本作品键相等）
+	setCover bool
+	// siteUploadTimeMs / siteUpdateTimeMs 作品级站点时间（毫秒，0=未设=不填）
+	siteUploadTimeMs int64
+	siteUpdateTimeMs int64
+}
+
+// applyWorkSnapshotCarrier 把创建时点快照取值写入子行 PluginData（任务自包含；
+// 零值字段按 omitempty 不出线=执行期不填该列，旧行为零漂移）。
+func applyWorkSnapshotCarrier(fp *FilePluginData, c workSnapshotCarrier) {
+	fp.SetName = c.setName
+	fp.SiteUploadTimeMs = c.siteUploadTimeMs
+	fp.SiteUpdateTimeMs = c.siteUpdateTimeMs
+	fp.SetDescription = c.setDescription
+	fp.SetCover = c.setCover
+}
+
+// workSnapshotCarrierOf 从创建时点快照反查作品的站点侧声明取值：作品清单条目
+// 供作品级时间；作品集清单条目的 CoverWorkKey 与本作品键相等即封面作品（成员
+// 序第一件的裁决已在识别期完成，此处只做等值判定）。快照条目缺席=全零值
+// （不填任何列）。
+func workSnapshotCarrierOf(sw *SnapStructWork, ws *SnapStructWorkset, workKey string) workSnapshotCarrier {
+	var c workSnapshotCarrier
+	if sw != nil {
+		c.siteUploadTimeMs = sw.SiteUploadTimeMs
+		c.siteUpdateTimeMs = sw.SiteUpdateTimeMs
+	}
+	if ws != nil {
+		c.setName = ws.Name
+		c.setDescription = ws.SetDescription
+		c.setCover = ws.CoverWorkKey != "" && ws.CoverWorkKey == workKey
+	}
+	return c
 }
 
 // —— 大批次子行分帧（契约 21 B1+，大载荷分页方案·设计 B）——
@@ -674,9 +737,10 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	// 快照反查表（两张清单为唯一来源）：作品清单条目（SnapStructWork）供创建
 	// 链的作品形态（哈希面=主文件+轨道成员、声明作品类型、成员轨角色、缩略图
 	// 轨标记——规则作品判定随清单条目 RuleID 非空）；作品集清单供子行集名快照
-	//（集归属以清单为准，多文件作品整件挂集）。
+	//（集归属以清单为准，多文件作品整件挂集）与集侧声明（简介、封面归属——按
+	// 作品键反查，同一作品被多条集条目收录的异常形态按首条，与集序记录同口径）。
 	structWorkByKey := make(map[string]*SnapStructWork, len(works))
-	setNameByWork := make(map[string]string)
+	worksetByWork := make(map[string]*SnapStructWorkset)
 	if sess.Snapshot != nil {
 		for i := range sess.Snapshot.Works {
 			w := &sess.Snapshot.Works[i]
@@ -685,8 +749,8 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		for i := range sess.Snapshot.Worksets {
 			ws := &sess.Snapshot.Worksets[i]
 			for _, wk := range ws.MemberWorkKeys {
-				if _, seen := setNameByWork[wk]; !seen {
-					setNameByWork[wk] = ws.Name
+				if _, seen := worksetByWork[wk]; !seen {
+					worksetByWork[wk] = ws
 				}
 			}
 		}
@@ -781,6 +845,9 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		classifiedSiteKey string
 		structWork        *SnapStructWork
 		ruleWork          bool
+		// carrier 该作品的站点侧声明载体（快照作品清单时间 + 作品集清单简介/
+		// 封面归属；两条子行构造路径共用同一取值口径）
+		carrier workSnapshotCarrier
 	}
 	units := make([]emitUnit, 0, len(works))
 	for _, dirKey := range dirOrder {
@@ -791,10 +858,12 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		classifiedSiteKey := resolveClassifiedSiteKey(metadata, h.resolveSiteKeyByID)
 		appendUnit := func(work *SelectableWork) {
 			sw := structWorkByKey[work.WorkID]
+			carrier := workSnapshotCarrierOf(sw, worksetByWork[work.WorkID], work.WorkID)
 			units = append(units, emitUnit{
 				work:     structWorkHashFaceOf(sw, work),
 				metadata: metadata, classifiedSiteKey: classifiedSiteKey,
 				structWork: sw, ruleWork: sw != nil && sw.RuleID != "",
+				carrier: carrier,
 			})
 		}
 		for _, work := range plan.loneWorks {
@@ -1039,8 +1108,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				if reason := rejectIdentityCollision(attr, out.files[0]); reason != "" {
 					return reason, false
 				}
-				setName := setNameByWork[unit.work.WorkID]
-				child := buildAggregatedChildResponse(members, attr, unit.metadata, sess.Assignments, workType, payloadContentDecls[unit.work.WorkID], setName, thumbHasMembers)
+				child := buildAggregatedChildResponse(members, attr, unit.metadata, sess.Assignments, workType, payloadContentDecls[unit.work.WorkID], unit.carrier, thumbHasMembers)
 				if child == nil {
 					// 构造期成员 Stat 失败（哈希刚完成的窄窗竞态）——同整件放弃半径
 					plannedTotal -= rowsOfUnit
@@ -1048,7 +1116,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				} else {
 					// 集序记录面按作品身份落一条（主文件条目——身份键与子行同源同值）
 					allItems = append(allItems, batchFileItem{
-						af: attributedFile{entry: out.files[0], attr: attr}, metadata: unit.metadata, setName: setName,
+						af: attributedFile{entry: out.files[0], attr: attr}, metadata: unit.metadata, carrier: unit.carrier,
 					})
 					totalBuilt++
 					if child.SiteKey != "" {
@@ -1067,8 +1135,8 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		} else {
 			// 逐文件裁决归属后按原序扁平进批次（目录序内先落单作品后集成
 			// 员——同目录文件不按归属重排）。范围表单文件作品哈希面恒单条：
-			// 内容声明随子行固化进载荷（执行期作品级并入）。
-			setName := setNameByWork[unit.work.WorkID]
+			// 内容声明随子行固化进载荷（执行期作品级并入）；站点侧声明载体
+			// 同样随子行固化（作品时间 + 集侧简介/封面归属）。
 			unitItems := make([]batchFileItem, 0, len(out.files))
 			for i, f := range out.files {
 				attr := resolveWorkAttribution(filepath.Base(f.FullPath), unit.classifiedSiteKey)
@@ -1077,7 +1145,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				}
 				item := batchFileItem{
 					af: attributedFile{entry: f, attr: attr}, metadata: unit.metadata,
-					setName: setName,
+					carrier: unit.carrier,
 				}
 				if i == 0 {
 					item.contentDecls = payloadContentDecls[unit.work.WorkID]
@@ -1106,6 +1174,12 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		noteVerify(throttle.windowRate())
 		return "", false
 	}
+
+	// 父集关系记录：宿主在每件作品落库后立刻拉取父子关系，记录必须在这批子行
+	// 发射之前写好（与集序记录的「末批之后」不同位）——下方放行循环之后流水线
+	// 逐批发射、降级内联在循环末整块发射，两条发射路径都在本行之后，单点覆盖；
+	// 上下文不可用或本批无父集条目时零动作
+	h.recordWorkSetRelations(sess.Snapshot)
 
 	buffered := make(map[int]indexedUnitOutcome, hashConcurrencyPinMax)
 	released := 0
@@ -1263,15 +1337,17 @@ func (h *LocalImportWorkFetcher) Create(url string) (*sdkdto.TaskCreateResult, e
 }
 
 // buildScanFiles 把扫描条目转为流水线输入：文件名含扩展名，目录层级取相对路径的
-// 目录段（索引即深度），Path 保留完整路径。
+// 目录段（索引即深度），Path 保留完整路径，创建/修改时间原样带入。
 func buildScanFiles(files []FileEntry) []ScanFile {
 	out := make([]ScanFile, 0, len(files))
 	for _, f := range files {
 		out = append(out, ScanFile{
-			Path:     f.FullPath,
-			FileName: filepath.Base(f.FullPath),
-			DirNames: ExtractDirLevels(f.RelPath),
-			RelPath:  f.RelPath,
+			Path:        f.FullPath,
+			FileName:    filepath.Base(f.FullPath),
+			DirNames:    ExtractDirLevels(f.RelPath),
+			RelPath:     f.RelPath,
+			CreatedTime: f.CreatedTime,
+			ModTime:     f.ModTime,
 		})
 	}
 	return out
@@ -1364,7 +1440,7 @@ func buildChildResponses(items []batchFileItem, assigns map[string]SessionAssign
 		// 扇出归属作品的内容声明随子行固化（映射单用：元数据源内容经目标子行
 		// 进入任务载荷，执行期与重算结论按作品级并入规则合成）
 		fp.ContentDecls = item.contentDecls
-		fp.SetName = item.setName
+		applyWorkSnapshotCarrier(fp, item.carrier)
 		fpJSON, _ := json.Marshal(fp)
 
 		children = append(children, &sdkdto.TaskCreateChildResponse{
@@ -1449,10 +1525,12 @@ func structWorkHashFaceOf(sw *SnapStructWork, work *SelectableWork) *SelectableW
 // 形态（顶层字段=主文件结论：路径/哈希/赋值快照/目录含义链，Tracks=全部
 // 成员的角色清单——说明成员不在清单，其内容产出经 contentDecls 固化进
 // 载荷供执行期作品级并入）；thumbHasMembers=作品清单的缩略图轨有成员标记
-// （固化进载荷，执行期据此跳过缩略图生成）；作品身份/归属键与单文件子行同构
-// （真实域=页级作品 ID、local 回退=主文件内容哈希）。成员 Stat 失败（构造期
-// 窄窗竞态）返回 nil，调用方按整件放弃处理。
-func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution, metadata []PathMeaning, assigns map[string]SessionAssignment, workType string, contentDecls []SnapDecl, setName string, thumbHasMembers bool) *sdkdto.TaskCreateChildResponse {
+// （固化进载荷，执行期据此跳过缩略图生成）；carrier=站点侧声明载体（作品级
+// 时间 + 所属集简介/封面归属，随子行固化；封面作品可能是多文件作品——成员
+// 序第一件的裁决已在识别期完成，此处只按作品键等值判定）；作品身份/归属键与
+// 单文件子行同构（真实域=页级作品 ID、local 回退=主文件内容哈希）。成员 Stat
+// 失败（构造期窄窗竞态）返回 nil，调用方按整件放弃处理。
+func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution, metadata []PathMeaning, assigns map[string]SessionAssignment, workType string, contentDecls []SnapDecl, carrier workSnapshotCarrier, thumbHasMembers bool) *sdkdto.TaskCreateChildResponse {
 	if len(members) == 0 {
 		return nil
 	}
@@ -1480,9 +1558,10 @@ func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution
 		Metadata:              metadata,
 		Tracks:                tracks,
 		ContentDecls:          contentDecls,
-		SetName:               setName,
 		ThumbnailTrackPresent: thumbHasMembers,
 	}
+	// 站点侧声明载体（作品级时间 + 集侧简介/封面归属）随子行固化
+	applyWorkSnapshotCarrier(fp, carrier)
 	// 作品身份：真实域=解析出的页级作品 ID，local 回退=主导文件内容哈希
 	workID := lead.entry.Hash
 	childSiteKey := ""
@@ -1724,6 +1803,15 @@ func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.W
 	}
 	resp.Work.SiteWorkId = new(siteWorkID)
 	resp.Work.SiteWorkName = new(workName)
+	// 作品级站点时间声明（CE·决策2/验收2/场景9）：取创建时点快照的作品清单取值
+	//（毫秒时间戳，识别期已按资源轨文件时间求值——创建链不读盘）。0=未设=不填
+	//（optional 语义：不填=不写该列）；作品集声明不填这两个字段（决策8/验收7）。
+	if fp.SiteUploadTimeMs > 0 {
+		resp.Work.SiteUploadTime = new(fp.SiteUploadTimeMs)
+	}
+	if fp.SiteUpdateTimeMs > 0 {
+		resp.Work.SiteUpdateTime = new(fp.SiteUpdateTimeMs)
+	}
 
 	for _, m := range fp.Metadata {
 		// 目录含义链映射：作者/标签两族维持现状；workSet 项（旧「归属同源」通路）
@@ -1777,7 +1865,36 @@ func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.W
 		}
 	}
 
+	// 集的站点侧元数据声明（CE·决策1/决策3/决策5）：简介与封面只落本作品所属集
+	// 的那条集声明；作品集声明不填作者与两个时间字段（决策7/决策8/验收7）——
+	// 本入口从不为集声明作者/时间，语义由下方 helper 与测试固定。
+	applyWorkSetSideMetadata(resp, &fp, siteWorkID)
+
 	return resp, nil
+}
+
+// applyWorkSetSideMetadata 给本作品所属集（载荷集名快照对应的那条集声明）填集的
+// 站点侧元数据：简介非空才填（空=不写列，optional 语义）；本作品是封面作品时
+// 该条再带 CoverSiteWorkId＝本作品的站点作品标识（与 resp.Work.SiteWorkId 同一
+// 取值口径——local 回退=文件内容哈希、真实域=页级作品 ID；多文件作品的标识=
+// 主导文件结论）。作品集声明的作者与上传/更新时间本地导入不填（决策7/决策8）。
+func applyWorkSetSideMetadata(resp *sdkdto.WorkResponse, fp *FilePluginData, siteWorkID string) {
+	if resp == nil || fp.SetName == "" || len(resp.WorkSets) == 0 {
+		return
+	}
+	bizKey := workSetBizKey(fp.SetName)
+	for _, ws := range resp.WorkSets {
+		if ws.SiteWorkSetId != bizKey {
+			continue
+		}
+		if fp.SetDescription != "" {
+			ws.SiteWorkSetDescription = new(fp.SetDescription)
+		}
+		if fp.SetCover && siteWorkID != "" {
+			ws.CoverSiteWorkId = new(siteWorkID)
+		}
+		return
+	}
 }
 
 // Start 打开文件,按 storeRoles 选择性返回 StoreSpec 流集合(主资源 downloaded + 缩略图 derived)与作品信息。

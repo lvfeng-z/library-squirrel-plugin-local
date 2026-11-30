@@ -250,10 +250,12 @@
                     <!-- 结构注记标签组（两清单唯一来源·图点 ✚9-✚12、✚15；与目录树
                          行渲染器同步）：✚15 集归属标签（集名来自兜底加琥珀注明）→
                          ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 →
-                        CF 注明（说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3） -->
+                        CF 注明（说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3）
+                        与 CE 注明（没有配到任何集；集级：封面命中多件／父集未出现／多份
+                        说明文件配到本集） -->
                     <template v-for="tag in rowStructTags(row)" :key="tag.key">
                       <span
-                        v-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback' || tag.kind === 'note-unmatched' || tag.kind === 'note-offmain'"
+                        v-if="isRowAnnotTag(tag.kind)"
                         class="li-ws-row-incomplete"
                         :title="tag.title"
                       >{{ tag.text }}</span>
@@ -333,7 +335,7 @@
                            两处渲染器必须同步，否则用户在目录树视图看不到） -->
                       <template v-for="tag in rowStructTags(row.file)" :key="tag.key">
                         <span
-                          v-if="tag.kind === 'incomplete' || tag.kind === 'set-fallback' || tag.kind === 'note-unmatched' || tag.kind === 'note-offmain'"
+                          v-if="isRowAnnotTag(tag.kind)"
                           class="li-ws-row-incomplete"
                           :title="tag.title"
                         >{{ tag.text }}</span>
@@ -763,6 +765,11 @@
                   <div v-if="selectedSetAttrib" class="li-ws-decl is-set-attrib">
                     <span class="li-ws-decl-main">作品集={{ selectedSetAttrib.name }}</span>
                     <span v-if="selectedSetAttrib.fallback" class="li-ws-row-incomplete">集名取自作品集标识</span>
+                    <!-- CE 集级注明（CE 站点侧元数据·阶段4）：与文件行集标签同判据同文案，
+                         琥珀小签形态照既有 ✚15/CF 先例 -->
+                    <span v-if="selectedSetAttrib.coverHitCount > 1" class="li-ws-row-incomplete" title="封面条件命中的成员作品不止一件——按成员序取第一件作封面">封面命中多件，取成员序第一件</span>
+                    <span v-if="selectedSetAttrib.parentMissing" class="li-ws-row-incomplete" title="父集标识取值在本批作品集清单里对不上任何集——父子关系不会在主程序成立">父集未在本次识别中出现</span>
+                    <span v-if="selectedSetAttrib.noteFileCount > 1" class="li-ws-row-incomplete" title="有多份说明文件配到本集——集的简介按成员序取第一份">有多份说明文件配到本集</span>
                     <span class="li-ws-decl-src">
                       <span class="li-ws-decl-src-text">作品集规则 · <a v-if="selectedSetAttrib.ruleId" class="li-ws-rule-link" :href="ruleEditRoute(selectedSetAttrib.ruleId)" :title="`跳规则管理子页并打开「${selectedSetAttrib.ruleText}」编辑`">{{ selectedSetAttrib.ruleText }}</a><template v-else>{{ selectedSetAttrib.ruleText }}</template></span>
                     </span>
@@ -1104,6 +1111,22 @@ interface SnapStructWorkset {
   name: string
   nameFromFallback?: boolean
   memberWorkKeys: string[]
+  // —— CE 站点侧元数据（识别期产出，本视图只读消费）——
+  // setDescription=集的站点简介（先取配到本集的说明文件正文、没有再取集的元数据
+  // 提取值；都没有不落键）；setDescriptionFromNote=简介来源是说明文件正文
+  setDescription?: string
+  setDescriptionFromNote?: boolean
+  // coverWorkKey=封面成员作品键（空=未命中）；coverHitCount=封面条件命中的成员
+  // 作品数（>1 供解析视图注明「封面命中多件，取成员序第一件」）
+  coverWorkKey?: string
+  coverHitCount?: number
+  // noteFileCount=配到本集的说明文件份数（>1 供解析视图注明「有多份说明文件配到
+  // 本集」）
+  noteFileCount?: number
+  // parentValue=父集标识取值（空=不送父集）；parentMissing=父集值在本批作品集清单
+  // 里对不上任何集（真时注明「父集未在本次识别中出现」）
+  parentValue?: string
+  parentMissing?: boolean
 }
 
 // 文件行注记（属哪几件作品、轨名、是否在导入范围、说明规则命中登记）
@@ -1117,6 +1140,12 @@ interface SnapStructFileNote {
   noteRuleIds?: string[]
   // 本文件作为说明文件配对成功的主文件数（旧快照零值）
   noteTargets?: number
+  // 作品集规则「集的说明文件」模式命中本文的规则 ID 集（CE·决策1；档案序去重）：
+  // 本集非空且 worksetNoteSets 为 0 = 说明文件没配到任何集（解析视图行注明
+  // 「没有配到任何集」的数据位）
+  worksetNoteRuleIds?: string[]
+  // 本文件作为集的说明文件配到的集数（跨规则合计，按集去重；旧快照零值）
+  worksetNoteSets?: number
 }
 
 interface PanoramaSnapshot {
@@ -1981,8 +2010,18 @@ const ruleNameOf = (ruleId: string): string => ruleNameMap.value[ruleId] || rule
 // nameFromFallback），不读已退役的「提取元数据」集维度；无集归属时返回 null
 // （不渲染任何节点，无占位、无「未归集」）。fallback=集名来自兜底（✚15 注明
 // 「集名取自作品集标识」）；来处行的规则名走既有来源链接形态（ruleId 非空即可
-// 点，跳规则管理子页并打开该规则编辑）。
-const selectedSetAttrib = computed<{ name: string; fallback: boolean; ruleText: string; ruleId: string } | null>(() => {
+// 点，跳规则管理子页并打开该规则编辑）。coverHitCount/parentMissing/noteFileCount
+// =CE 集级注明位（阶段4：封面命中多件／父集未在本次识别中出现／多份说明文件配到
+// 本集——与文件行集标签共用同一判据）。
+const selectedSetAttrib = computed<{
+  name: string
+  fallback: boolean
+  ruleText: string
+  ruleId: string
+  coverHitCount: number
+  parentMissing: boolean
+  noteFileCount: number
+} | null>(() => {
   const file = selectedFile.value
   if (!file) return null
   const s = relSetsOf(file.relPath)[0]
@@ -1991,7 +2030,10 @@ const selectedSetAttrib = computed<{ name: string; fallback: boolean; ruleText: 
     name: s.name,
     fallback: s.fallback,
     ruleText: s.ruleId ? ruleNameOf(s.ruleId) : '',
-    ruleId: s.ruleId
+    ruleId: s.ruleId,
+    coverHitCount: s.coverHitCount,
+    parentMissing: s.parentMissing,
+    noteFileCount: s.noteFileCount
   }
 })
 
@@ -2875,11 +2917,15 @@ const worksetRelSet = computed<Set<string>>(() => {
 const structRoleLabel = (role: string): string => AGG_ROLE_LABELS[role] || role
 
 // 文件的集归属标签位（✚15）：文件所属作品落入的作品集（去重保序）——集名 +
-// 集名是否来自兜底（作品集清单为源）
+// 集名是否来自兜底（作品集清单为源）+ 集级站点侧元数据注明位（CE·阶段4：
+// coverHitCount/parentMissing/noteFileCount——行标签与右栏集归属行共用同一判据）
 interface RelSetTag {
   ruleId: string
   name: string
   fallback: boolean
+  coverHitCount: number
+  parentMissing: boolean
+  noteFileCount: number
 }
 const relSetsOf = (rel: string): RelSetTag[] => {
   const f = fileByRel.value.get(rel)
@@ -2892,7 +2938,14 @@ const relSetsOf = (rel: string): RelSetTag[] => {
     const dedupe = ws.ruleId + '\u0000' + ws.name
     if (seen.has(dedupe)) continue
     seen.add(dedupe)
-    out.push({ ruleId: ws.ruleId, name: ws.name, fallback: !!ws.nameFromFallback })
+    out.push({
+      ruleId: ws.ruleId,
+      name: ws.name,
+      fallback: !!ws.nameFromFallback,
+      coverHitCount: ws.coverHitCount || 0,
+      parentMissing: !!ws.parentMissing,
+      noteFileCount: ws.noteFileCount || 0
+    })
   }
   return out
 }
@@ -2922,14 +2975,40 @@ const incompleteTagsOf = (rel: string): string[] => {
 }
 
 // 行级结构注记标签（平铺/目录树两处渲染器共用的单一实现，按图点序）：
-// ✚15 集归属标签（+兜底注明）→ ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整
-// 琥珀标签 → CF 注明（说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3）
+// ✚15 集归属标签（+兜底注明）→ CE 集级注明（封面命中多件／父集未出现／多份说明
+// 文件配到本集）→ ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 →
+// CF 注明（说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3）→
+// CE 注明（说明文件没有配到任何集）
 interface RowStructTag {
   key: string
-  kind: 'set' | 'set-fallback' | 'outofscope' | 'shared' | 'incomplete' | 'note-unmatched' | 'note-offmain'
+  kind:
+    | 'set'
+    | 'set-fallback'
+    | 'cover-multi'
+    | 'parent-missing'
+    | 'note-multi'
+    | 'outofscope'
+    | 'shared'
+    | 'incomplete'
+    | 'note-unmatched'
+    | 'note-offmain'
+    | 'workset-note-unmatched'
   text: string
   title: string
 }
+// 琥珀注明形态（既有先例：✚11 不完整／✚15 集名取自作品集标识／CF 两类注明）——
+// 上述 kind 走 li-ws-row-incomplete 小签；其余 kind 走行级灰签 li-ws-row-decl
+const ROW_ANNOT_KINDS: ReadonlySet<RowStructTag['kind']> = new Set<RowStructTag['kind']>([
+  'incomplete',
+  'set-fallback',
+  'cover-multi',
+  'parent-missing',
+  'note-multi',
+  'note-unmatched',
+  'note-offmain',
+  'workset-note-unmatched'
+])
+const isRowAnnotTag = (kind: RowStructTag['kind']): boolean => ROW_ANNOT_KINDS.has(kind)
 const rowStructTags = (f: SnapFile): RowStructTag[] => {
   const out: RowStructTag[] = []
   for (const s of relSetsOf(f.relPath)) {
@@ -2937,6 +3016,19 @@ const rowStructTags = (f: SnapFile): RowStructTag[] => {
     out.push({ key: `set:${s.ruleId}:${s.name}`, kind: 'set', text: `作品集=${setNameEllipsis(s.name)}`, title: `作品集=${s.name}` })
     if (s.fallback) {
       out.push({ key: `setfb:${s.ruleId}:${s.name}`, kind: 'set-fallback', text: '集名取自作品集标识', title: '集名取自作品集标识' })
+    }
+    // CE·决策3：封面条件命中的成员作品不止一件——按成员序取第一件作封面
+    if (s.coverHitCount > 1) {
+      out.push({ key: `covermulti:${s.ruleId}:${s.name}`, kind: 'cover-multi', text: '封面命中多件，取成员序第一件', title: '封面条件命中的成员作品不止一件——按成员序取第一件作封面' })
+    }
+    // CE·决策4/风险2：父集标识取值在本批作品集清单里对不上任何集（父集是用户手建
+    // 时即此形态）——父子关系不会在主程序成立
+    if (s.parentMissing) {
+      out.push({ key: `parentmissing:${s.ruleId}:${s.name}`, kind: 'parent-missing', text: '父集未在本次识别中出现', title: '父集标识取值在本批作品集清单里对不上任何集——父子关系不会在主程序成立' })
+    }
+    // CE·决策1：多份说明文件配到本集——集的简介按成员序取第一份
+    if (s.noteFileCount > 1) {
+      out.push({ key: `notemulti:${s.ruleId}:${s.name}`, kind: 'note-multi', text: '有多份说明文件配到本集', title: '有多份说明文件配到本集——集的简介按成员序取第一份' })
     }
   }
   const note = f.structNote
@@ -2954,6 +3046,11 @@ const rowStructTags = (f: SnapFile): RowStructTag[] => {
     //——照常不导入、不报错，行上注明「没有配到任何文件」
     if ((note.noteRuleIds || []).length > 0 && !note.noteTargets) {
       out.push({ key: 'note-unmatched', kind: 'note-unmatched', text: '没有配到任何文件', title: '说明规则把本文件认作说明文件，但没有配到任何主文件——说明文件照常不导入、不报错' })
+    }
+    // CE·决策1/风险4：作品集规则把本文件认作集的说明文件，但配到的集为零——照
+    // 常不导入、不报错，行上注明「没有配到任何集」（形态照 CF 的「没有配到任何文件」）
+    if ((note.worksetNoteRuleIds || []).length > 0 && !note.worksetNoteSets) {
+      out.push({ key: 'workset-note-unmatched', kind: 'workset-note-unmatched', text: '没有配到任何集', title: '作品集规则把本文件认作集的说明文件，但没有配到任何集——说明文件照常不导入、不报错' })
     }
   }
   // CF 决策3：内容声明落在某件作品的非主文件成员上（主文件模式命中其他轨成员

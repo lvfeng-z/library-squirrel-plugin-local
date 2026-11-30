@@ -646,6 +646,63 @@ type StructureNote struct {
 	Content []MetadataDimension `json:"content,omitempty"`
 }
 
+// StructureSetMetadata 作品集规则「集的元数据」提取项（CE 阶段1，形态借自提取
+// 动作的占位词来源）：声明落到集上；本批 dimension 只允许「简介」、from 只允许
+// 占位词（capture），占位词须在成员条件里声明过（与作品集成员作品的元数据提取
+// 同一声明面口径）。
+type StructureSetMetadata struct {
+	// Dimension 为声明到的含义维度（本批只允许 description＝集的站点简介）。
+	Dimension MetadataDimension `json:"dimension"`
+	// From 为取值来源（本批只允许 capture＝占位词）。
+	From ExtractionFrom `json:"from"`
+	// Capture 为占位词对应的捕获组名（须在成员条件里声明过）。
+	Capture string `json:"capture,omitempty"`
+	// Occur 为位次（同一占位词在成员条件里出现多次时区分第几处，从 1 起；
+	// 缺省 0=位1）。
+	Occur int `json:"occur,omitempty"`
+}
+
+// StructureSetNoteContent 作品集说明文件的内容去向（CE 阶段1）：本批只开一项。
+type StructureSetNoteContent string
+
+// StructureSetNoteContentWorksetDescription 表示说明文件正文整段落为集的站点
+// 简介（作品集规则的说明文件专属；说明规则的 content 合法值不增本值）。
+const StructureSetNoteContentWorksetDescription StructureSetNoteContent = "worksetDescription"
+
+// StructureSetNoteLink 作品集说明文件的对上条件（CE 阶段1）：equal 的每一对
+// 只有说明文件一边（一条拼接行），另一边恒为「本集的值」（归集依据取值）；各对
+// 之间「且」。sameDirectory 为真时另要求说明文件与集内第一个成员的直接父目录
+// 相同。
+type StructureSetNoteLink struct {
+	// Equal 为说明文件侧的拼接行列表（每项是一条拼接行；占位项取说明文件
+	// 模式命中行里的捕获，字面项原样拼接）。
+	Equal [][]StructureNoteLinkPart `json:"equal,omitempty"`
+	// SameDirectory 为「同一目录」：说明文件与集内第一个成员的直接父目录相同。
+	SameDirectory bool `json:"sameDirectory,omitempty"`
+}
+
+// StructureSetNote 作品集规则「集的说明文件」条目（CE 阶段1，形态借自说明规则
+// 的说明项但只有 source 一边）：source=说明文件模式、link=对上条件（只有说明
+// 文件一边，另一边恒为本集的值）、content=内容去向（本批只有作品集简介）。
+type StructureSetNote struct {
+	// Name 为说明文件项名（编辑面与解析视图呈现用）。
+	Name string `json:"name"`
+	// Source 为说明文件模式：正文从哪个文件读（必填）。
+	Source *StructureNotePattern `json:"source,omitempty"`
+	// Link 为对上条件：说明文件与集的值的关系（必填——equal 非空或
+	// sameDirectory 为真）。
+	Link *StructureSetNoteLink `json:"link,omitempty"`
+	// Content 为内容去向（本批合法值只有 worksetDescription）。
+	Content []StructureSetNoteContent `json:"content,omitempty"`
+}
+
+// StructureCover 作品集规则的封面卡（CE 阶段1）：一组条件行，对集内每件成员
+// 作品的主文件求值，命中者按成员序取第一件作封面。
+type StructureCover struct {
+	// Rows 为封面的匹配模式行（条件行写法不变；出现 cover 时须非空）。
+	Rows []CondxRow `json:"rows,omitempty"`
+}
+
 // StructureMember 作品集规则的成员条件组：以成员作品的主文件求条件。
 type StructureMember struct {
 	// Rows 为该成员组的匹配模式行（条件行，写法不变；沿用行级限制——不得带
@@ -671,11 +728,12 @@ type StructureCardRef struct {
 }
 
 // RuleStructure 规则的结构声明（work / workset / note 类别专属落档位）：
-// 作品规则填 WorkType / Tracks，作品集规则填 Members / Grouping / Name，说明
-// 规则只填 Notes（决策25）——对方的形态字段在场即构造校验拒绝。规则级标识
-// 已退役（第八版·决策17 至决策20）：作品规则的标识挂在每个资源轨上，作品集
-// 规则的归集依据为 structure.grouping；说明规则改写主文件模式＋说明文件模式
-// ＋文件间关系（CF 决策26/27），说明项标识随 CF 整体退役。
+// 作品规则填 WorkType / Tracks，作品集规则填 Members / Grouping / Name 与 CE
+// 四区（SetMetadata / SetNotes / Cover / Parent），说明规则只填 Notes（决策
+// 25）——对方的形态字段在场即构造校验拒绝。规则级标识已退役（第八版·决策17
+// 至决策20）：作品规则的标识挂在每个资源轨上，作品集规则的归集依据为
+// structure.grouping；说明规则改写主文件模式＋说明文件模式＋文件间关系（CF
+// 决策26/27），说明项标识随 CF 整体退役。
 type RuleStructure struct {
 	// WorkType 为作品类型（资源类型值；work 形态必填，在册性按类型规约锚定）。
 	WorkType string `json:"workType,omitempty"`
@@ -692,6 +750,19 @@ type RuleStructure struct {
 	// Name 为集名组合（workset 形态，可空——留空走兜底）：占位词只认成员条件
 	// 里声明过的；取不到或组内不一致时用本组的归集依据取值兜底。
 	Name []StructureIdentityPart `json:"name,omitempty"`
+	// SetMetadata 为集的元数据提取项（workset 形态，CE 阶段1）：形态同元数据
+	// 规则的提取动作、声明落到集上；本批维度只有「简介」、来源只有占位词，占位
+	// 词须在成员条件里声明过。
+	SetMetadata []StructureSetMetadata `json:"setMetadata,omitempty"`
+	// SetNotes 为集的说明文件项（workset 形态，CE 阶段1）：说明文件模式＋对上
+	// 条件＋内容去向；对上条件只有说明文件一边、另一边恒为本集的值。
+	SetNotes []StructureSetNote `json:"setNotes,omitempty"`
+	// Cover 为封面卡（workset 形态，CE 阶段1）：条件行匹配集内成员作品的主
+	// 文件，命中多件取成员序第一件。
+	Cover *StructureCover `json:"cover,omitempty"`
+	// Parent 为父集标识拼接行（workset 形态，CE 阶段1）：形态同集名，占位词
+	// 须在成员条件里声明过。
+	Parent []StructureIdentityPart `json:"parent,omitempty"`
 }
 
 // validateRuleStructure 结构声明的形态与内容校验（work / workset / note 各自的
@@ -930,8 +1001,9 @@ func validateWorkStructure(ruleID string, s *RuleStructure) error {
 	if len(s.Notes) > 0 {
 		return fmt.Errorf("规则 %q 的结构声明携带说明文件（notes）：说明文件写在说明规则里（决策25——作品规则不再有说明文件，说明项整体迁入第四类「说明规则」）", ruleID)
 	}
-	if len(s.Members) > 0 || s.Grouping != nil || len(s.Name) > 0 {
-		return fmt.Errorf("规则 %q 的结构声明携带作品集形态字段（members / grouping / name）：作品规则只填 workType / tracks", ruleID)
+	if len(s.Members) > 0 || s.Grouping != nil || len(s.Name) > 0 ||
+		len(s.SetMetadata) > 0 || len(s.SetNotes) > 0 || s.Cover != nil || len(s.Parent) > 0 {
+		return fmt.Errorf("规则 %q 的结构声明携带作品集形态字段（members / grouping / name / setMetadata / setNotes / cover / parent）：作品规则只填 workType / tracks", ruleID)
 	}
 	seenRoles := make(map[string]bool, len(s.Tracks))
 	for i := range s.Tracks {
@@ -974,8 +1046,9 @@ func validateWorkStructure(ruleID string, s *RuleStructure) error {
 // 文件间关系非空且各对拼接行合法（validateNoteLink）、内容去向合法（同一维度
 // 至多一项）。
 func validateNoteStructure(ruleID string, s *RuleStructure) error {
-	if s.WorkType != "" || len(s.Tracks) > 0 || len(s.Members) > 0 || s.Grouping != nil || len(s.Name) > 0 {
-		return fmt.Errorf("规则 %q 的结构声明携带作品/作品集形态字段（workType / tracks / members / grouping / name）：说明规则只填 notes（说明文件写在说明规则里，不认作品、不认成员）", ruleID)
+	if s.WorkType != "" || len(s.Tracks) > 0 || len(s.Members) > 0 || s.Grouping != nil || len(s.Name) > 0 ||
+		len(s.SetMetadata) > 0 || len(s.SetNotes) > 0 || s.Cover != nil || len(s.Parent) > 0 {
+		return fmt.Errorf("规则 %q 的结构声明携带作品/作品集形态字段（workType / tracks / members / grouping / name / setMetadata / setNotes / cover / parent）：说明规则只填 notes（说明文件写在说明规则里，不认作品、不认成员）", ruleID)
 	}
 	if len(s.Notes) == 0 {
 		return fmt.Errorf("规则 %q 的结构声明缺少说明文件（structure.notes）：说明规则至少有一份说明文件", ruleID)
@@ -1074,14 +1147,15 @@ func validateNoteLinkSide(ruleID, label, side, key string, parts []StructureNote
 	return nil
 }
 
-// validateWorksetStructure 作品集规则的结构校验（第八版·决策20/21）：成员条
-// 件非空、成员行沿用行级限制（不得带作用域附件）、归集依据三选一必选（选
-// 「序列群键」须成员条件含序列行；选「手动拼接」须非空且占位词都在成员条件
-// 里声明过；「所属目录」不受声明面约束）、集名组合可空（留空走兜底），非空
-// 时占位词须在成员条件里声明过（集名只认成员条件里的占位词）。
+// validateWorksetStructure 作品集规则的结构校验（第八版·决策20/21；CE 阶段1
+// 增四区）：成员条件非空、成员行沿用行级限制（不得带作用域附件）、归集依据三
+// 选一必选（选「序列群键」须成员条件含序列行；选「手动拼接」须非空且占位词都
+// 在成员条件里声明过；「所属目录」不受声明面约束）、集名组合可空（留空走兜
+// 底），非空时占位词须在成员条件里声明过（集名只认成员条件里的占位词）；集的
+// 元数据/说明文件/封面/父集标识四区按各自形态与声明面校验。
 func validateWorksetStructure(ruleID string, s *RuleStructure) error {
 	if s.WorkType != "" || len(s.Tracks) > 0 || len(s.Notes) > 0 {
-		return fmt.Errorf("规则 %q 的结构声明携带作品形态字段（workType / tracks / notes）：作品集规则只填 members / grouping / name", ruleID)
+		return fmt.Errorf("规则 %q 的结构声明携带作品形态字段（workType / tracks / notes）：作品集规则只填 members / grouping / name 与 setMetadata / setNotes / cover / parent", ruleID)
 	}
 	if len(s.Members) == 0 {
 		return fmt.Errorf("规则 %q 的结构声明缺少成员条件（structure.members）", ruleID)
@@ -1170,6 +1244,102 @@ func validateWorksetStructure(ruleID string, s *RuleStructure) error {
 		}
 		if !hasCapture {
 			return fmt.Errorf("规则 %q 的集名组合至少含一个占位词项（集名只认占位词，不设手打名字；想留空走兜底就删掉集名组合）", ruleID)
+		}
+	}
+	// CE 阶段1 四区：集的元数据 / 集的说明文件 / 封面 / 父集标识。四项缺席
+	// 即零值＝未配，旧档案照常载入。
+	if err := validateWorksetSetMetadata(ruleID, s.SetMetadata, declared); err != nil {
+		return err
+	}
+	if err := validateWorksetSetNotes(ruleID, s.SetNotes); err != nil {
+		return err
+	}
+	if s.Cover != nil {
+		if len(s.Cover.Rows) == 0 {
+			return fmt.Errorf("规则 %q 的封面卡缺少条件行（cover.rows）：出现封面卡片时条件行不得为空", ruleID)
+		}
+		if _, err := CompileRuleConditions(s.Cover.Rows); err != nil {
+			return fmt.Errorf("规则 %q 的封面卡条件行非法: %w", ruleID, err)
+		}
+	}
+	if len(s.Parent) > 0 {
+		if err := validateStructureIdentityParts(ruleID, "父集标识", s.Parent); err != nil {
+			return err
+		}
+		for _, item := range s.Parent {
+			if item.Capture != "" && !declared[item.Capture] {
+				return fmt.Errorf("规则 %q 的父集标识占位词 %q 未在成员条件中声明过（父集标识只认成员条件里的占位词）", ruleID, item.Capture)
+			}
+		}
+	}
+	return nil
+}
+
+// validateWorksetSetMetadata 集的元数据提取项的校验（CE 阶段1）：维度只允许
+// 「简介」、来源只允许占位词、占位词须在成员条件里声明过（与作品集成员作品的
+// 元数据提取同一声明面口径——declared 即成员条件声明的合集）、位次非负。
+func validateWorksetSetMetadata(ruleID string, items []StructureSetMetadata, declared map[string]bool) error {
+	for i := range items {
+		item := &items[i]
+		label := fmt.Sprintf("规则 %q 的第 %d 条集的元数据", ruleID, i+1)
+		if item.Dimension != DimDescription {
+			return fmt.Errorf("%s维度 %q 非法：本批只开放「简介」（description）", label, string(item.Dimension))
+		}
+		if item.From != FromCapture {
+			return fmt.Errorf("%s的取值来源 %q 非法：本批只支持占位词来源（capture，取自成员条件命中行）", label, string(item.From))
+		}
+		if item.Capture == "" {
+			return fmt.Errorf("%s缺少占位词（capture）：值取自成员条件命中行里同名占位词的捕获", label)
+		}
+		if item.Occur < 0 {
+			return fmt.Errorf("%s占位词 {%s} 的位次 %d 无效（位次从 1 起）", label, item.Capture, item.Occur)
+		}
+		if !declared[item.Capture] {
+			return fmt.Errorf("%s占位词 %q 未在成员条件中声明过（占位词须在成员条件里声明过——与成员作品的元数据提取同一口径）", label, item.Capture)
+		}
+	}
+	return nil
+}
+
+// validateWorksetSetNotes 集的说明文件项的校验（CE 阶段1）：名称、说明文件模式
+// 非空且合法、对上条件非空（equal 非空或 sameDirectory 为真）且每对拼接行合
+// 法（占位词须在 source 模式里声明过、位次不越界——复用说明规则文件间关系的
+// 单边校验 validateNoteLinkSide）、内容去向合法（本批只有 worksetDescription）。
+func validateWorksetSetNotes(ruleID string, notes []StructureSetNote) error {
+	for i := range notes {
+		note := &notes[i]
+		label := fmt.Sprintf("规则 %q 的第 %d 份集的说明文件", ruleID, i+1)
+		if note.Name == "" {
+			return fmt.Errorf("%s缺少名称（name）", label)
+		}
+		if note.Source == nil || len(note.Source.Rows) == 0 {
+			return fmt.Errorf("%s %q 缺少说明文件模式（source.rows）：说明文件=正文来源", label, note.Name)
+		}
+		if _, err := CompileRuleConditions(note.Source.Rows); err != nil {
+			return fmt.Errorf("%s %q 的说明文件模式非法: %w", label, note.Name, err)
+		}
+		if note.Link == nil || (len(note.Link.Equal) == 0 && !note.Link.SameDirectory) {
+			return fmt.Errorf("%s %q 缺少对上条件（link）：至少写一对拼接相等（equal），或勾「同一目录」（sameDirectory）", label, note.Name)
+		}
+		sourceCaps := structureRowCaptureCounts(note.Source.Rows)
+		for j := range note.Link.Equal {
+			pairLabel := fmt.Sprintf("集的说明文件 %q 的对上条件第 %d 对", note.Name, j+1)
+			if err := validateNoteLinkSide(ruleID, pairLabel, "说明文件", "source", note.Link.Equal[j], sourceCaps); err != nil {
+				return err
+			}
+		}
+		if len(note.Content) == 0 {
+			return fmt.Errorf("%s %q 缺少内容去向（content）", label, note.Name)
+		}
+		seen := make(map[StructureSetNoteContent]bool, len(note.Content))
+		for _, content := range note.Content {
+			if content != StructureSetNoteContentWorksetDescription {
+				return fmt.Errorf("%s %q 内容去向非法: %q（本批只有 worksetDescription＝作品集简介）", label, note.Name, string(content))
+			}
+			if seen[content] {
+				return fmt.Errorf("%s %q 内容去向重复: %q（同一去向至多一项）", label, note.Name, string(content))
+			}
+			seen[content] = true
 		}
 	}
 	return nil

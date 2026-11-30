@@ -215,6 +215,144 @@
           <p class="li-red-hint">{{ worksetPreviewLine }}</p>
         </section>
 
+        <!-- ✚26 说明文件区（CE 阶段4，照已审图 structure-match-target-workset 第
+             87–116 行实施）：「说明文件（N）」＋灰注「正文进所选的维度；可加多份」；
+             卡内三段＝①说明文件（正文从哪个文件读——条件行编辑器与成员作品区同款）
+             ②对上条件（说明文件侧拼出一条值＝本集的值，另一边不写）③内容去向
+             （本批只有「作品集简介」）；区块右下灰注逐字。可加多份=多条 setNotes
+             各一张卡（图口径只示一张） -->
+        <section v-if="isWorksetFace" class="li-red-sec">
+          <div class="li-red-zone-head">
+            <span class="li-red-zone-title li-wstruct-zone-title">说明文件（{{ worksetForm.setNotes.length }}）</span>
+            <span class="li-wstruct-zonenote">正文进所选的维度；可加多份</span>
+          </div>
+          <div v-for="(setNote, si) in worksetForm.setNotes" :key="`wsnote-${si}`" class="li-wstruct-track">
+            <!-- ① 说明文件：正文从哪个文件读（行卡＋「+ 加条件」，画法同成员作品区） -->
+            <div class="li-wstruct-subzone-head">
+              <span class="li-wstruct-subzone-title">说明文件</span>
+              <span class="li-wstruct-zonenote">正文从哪个文件读：</span>
+            </div>
+            <CondxRowsEditor
+              v-model:rows="setNote.sourceRows"
+              :occur-drift="noDrift"
+              :extractions-json-mode="extractionsJsonMode"
+              add-label="+ 加条件"
+              :agg-mode="true"
+              :ref-label-of="refRuleLabel"
+              @edit-row="(r, no) => openWorkRowEdit(r, no, 'setnote', si)"
+              @moved="(m) => onWorkRowsMoved('setnote', si, m)"
+            />
+            <!-- ② 对上条件：说明文件的（拼接行）＝ 本集的值；同行右侧「还要求与集的
+                 成员在同一目录」（未勾勾选框——图口径）。拼接行控件复用 ✚18/✚24 同款
+                 （占位项下拉带位次、字面项框上标「字面」、每项后「删」、行尾
+                 「+ 加一项」）；候选项＝本卡说明文件模式声明过的占位词 -->
+            <div class="li-wstruct-subzone-head">
+              <span class="li-wstruct-subzone-title">对上条件</span>
+              <span class="li-wstruct-zonenote">说明文件怎样算属于这个集：</span>
+            </div>
+            <div v-for="(equalRow, ei) in setNote.link.equal" :key="`wsnote-eq-${si}-${ei}`" class="li-wstruct-linkpair">
+              <div class="li-wstruct-idrow">
+                <span class="li-wstruct-id-label">说明文件的</span>
+                <template v-for="(part, pi) in equalRow" :key="`wsnote-eqp-${si}-${ei}-${pi}`">
+                  <span v-if="pi > 0" class="li-wstruct-id-plus">+</span>
+                  <el-select
+                    v-if="part.capture"
+                    :model-value="noteLinkPartValue(part)"
+                    size="small"
+                    class="li-wstruct-id-select"
+                    placeholder="选占位词"
+                    @update:model-value="setNoteLinkPartKind(equalRow, pi, $event)"
+                  >
+                    <el-option v-for="o in noteLinkSideOptions(setNote.sourceRows)" :key="o.value" :label="o.label" :value="o.value" />
+                    <el-option label="字面分隔" value="__literal__" />
+                  </el-select>
+                  <span v-else class="li-wstruct-id-lit">
+                    <span class="li-wstruct-id-lit-label">字面</span>
+                    <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
+                  </span>
+                  <el-button size="small" text type="danger" @click="removeNoteLinkPart(equalRow, pi)">删</el-button>
+                </template>
+                <el-button size="small" text class="li-wstruct-id-add" @click="addNoteLinkPart(equalRow, setNote.sourceRows)">+ 加一项</el-button>
+                <span class="li-wstruct-id-label">＝ 本集的值</span>
+                <span class="li-wstruct-spacer"></span>
+                <el-checkbox v-if="ei === 0" v-model="setNote.link.sameDirectory">还要求与集的成员在同一目录</el-checkbox>
+              </div>
+              <p v-if="structureIdentityAdjacentHint(equalRow)" class="li-red-hint">{{ structureIdentityAdjacentHint(equalRow) }}</p>
+            </div>
+            <!-- ③ 内容去向：本批只有一项（标签画法同规则管理页类别标） -->
+            <div class="li-wstruct-subzone-head">
+              <span class="li-wstruct-subzone-title">内容去向：</span>
+              <span class="li-wstruct-content-tag">作品集简介</span>
+            </div>
+          </div>
+          <p class="li-red-hint li-wstruct-note-end">说明文件的文件名里取出「无题」，与本集的值相等，就属于这个集。本集的值由上面「作品集标识」的归集方式决定，不用在这里写。</p>
+          <!-- 「可加多份」入口（图只画了一张卡，加多份的入口沿用说明规则同款文案） -->
+          <div class="li-wstruct-addrow">
+            <span class="li-wstruct-spacer"></span>
+            <el-button size="small" text @click="addWorksetSetNote">+ 加说明文件</el-button>
+          </div>
+          <p v-for="(e, ei) in worksetSetNoteGateErrors" :key="`wsng-${ei}`" class="li-red-row-hint">{{ e }}</p>
+        </section>
+
+        <!-- ✚27 封面区（CE 阶段4，照已审图第 118–128 行）：一个条件卡（画法同成员
+             作品区）——匹配集里哪件作品当封面；用户已设的封面不覆盖；命中多件时取
+             成员顺序的第一件（区块右下灰注逐字） -->
+        <section v-if="isWorksetFace" class="li-red-sec">
+          <div class="li-red-zone-head">
+            <span class="li-red-zone-title li-wstruct-zone-title">封面</span>
+            <span class="li-wstruct-zonenote">写一个条件，匹配集里哪件作品当封面；用户已设的封面不覆盖</span>
+          </div>
+          <CondxRowsEditor
+            v-model:rows="worksetForm.coverRows"
+            :occur-drift="noDrift"
+            :extractions-json-mode="extractionsJsonMode"
+            add-label="+ 加条件"
+            :agg-mode="true"
+            :ref-label-of="refRuleLabel"
+            @edit-row="(r, no) => openWorkRowEdit(r, no, 'cover', 0)"
+            @moved="(m) => onWorkRowsMoved('cover', 0, m)"
+          />
+          <p class="li-red-hint li-wstruct-note-end">命中多件时取集内成员顺序的第一件。</p>
+          <p v-for="(e, ei) in worksetCoverGateErrors" :key="`wscg-${ei}`" class="li-red-row-hint">{{ e }}</p>
+        </section>
+
+        <!-- ✚28 父集标识区（CE 阶段4，照已审图第 130–150 行）：拼接行控件与「作品集
+             标识」的手动拼接行完全一致（占位项下拉·删·浅色加号·字面输入〔框上标
+             「字面」〕·删·「+ 加一项」）；拼出的值等于另一个集的值即成父子（区块右下
+             灰注逐字） -->
+        <section v-if="isWorksetFace" class="li-red-sec">
+          <div class="li-red-zone-head">
+            <span class="li-red-zone-title li-wstruct-zone-title">父集标识</span>
+            <span class="li-wstruct-zonenote">这个集属于哪个集：拼出一个值，等于另一个集的值即成父子</span>
+          </div>
+          <div class="li-wstruct-idrow">
+            <span class="li-wstruct-id-label">拼接：</span>
+            <template v-for="(part, pi) in worksetForm.parent" :key="`wsparent-${pi}`">
+              <span v-if="pi > 0" class="li-wstruct-id-plus">+</span>
+              <el-select
+                v-if="part.capture"
+                :model-value="part.capture"
+                size="small"
+                class="li-wstruct-id-select"
+                placeholder="选占位词"
+                @update:model-value="setWorkIdentityPartKind(worksetForm.parent, pi, $event)"
+              >
+                <el-option v-for="c in worksetMemberCandidatesOf(worksetForm.memberRows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
+                <el-option label="字面分隔" value="__literal__" />
+              </el-select>
+              <span v-else class="li-wstruct-id-lit">
+                <span class="li-wstruct-id-lit-label">字面</span>
+                <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
+              </span>
+              <el-button size="small" text type="danger" @click="removeWorkIdentityPart(worksetForm.parent, pi)">删</el-button>
+            </template>
+            <el-button size="small" text class="li-wstruct-id-add" @click="addWorkIdentityPart(worksetForm.parent, worksetMemberCandidatesOf(worksetForm.memberRows))">+ 加一项</el-button>
+          </div>
+          <p v-if="structureIdentityAdjacentHint(worksetForm.parent)" class="li-red-hint">{{ structureIdentityAdjacentHint(worksetForm.parent) }}</p>
+          <p class="li-red-hint li-wstruct-note-end">只对得上由规则认出的父集；用户手建的父集对不上。</p>
+          <p v-for="(e, ei) in worksetParentGateErrors" :key="`wspg-${ei}`" class="li-red-row-hint">{{ e }}</p>
+        </section>
+
         <!-- ✚2 作品类型区（多文件结构性匹配独立成层方案·阶段8）：先选作品类型，
              按该类型的轨清单逐轨成卡（✚3）；类型清单不可用时给既有文案提示 -->
         <section v-if="isWorkFace" class="li-red-sec">
@@ -438,10 +576,11 @@
              元数据（可选）」（决策12）；说明规则没有本区（决策25 收窄⑤——说明
              文件不从文件名提取元数据） -->
         <section v-if="!isNoteFace" class="li-red-sec">
-          <!-- ✚17：结构规则页（work/workset）=合并单行标题「产出（N）」；元数据页
-               同步合并（决策15 三类规则页一致），保留提取段 JSON 高级模式开关 -->
+          <!-- ✚17：结构规则页（work/workset）=合并单行标题；作品集页按 ✚17 图审只写
+               「产出」、计数下沉到两张子卡片各卡自计（✚25）；元数据页同步合并
+               「产出（N）」（决策15 三类规则页一致），保留提取段 JSON 高级模式开关 -->
           <div v-if="isWorkFace || isWorksetFace" class="li-red-zone-head">
-            <span class="li-red-zone-title">产出（{{ extractionRows.length }}）</span>
+            <span class="li-red-zone-title">产出<span v-if="!isWorksetFace">（{{ extractionRows.length }}）</span></span>
           </div>
           <div v-else class="li-red-sec-head">
             <h4 class="li-red-sec-title">产出（{{ extractionRows.length }}）</h4>
@@ -454,6 +593,17 @@
           </p>
 
           <template v-if="isWorkFace || isWorksetFace || !extractionsJsonMode">
+            <!-- 子卡①（✚17 既有产出内容原样）：作品集页＝「成员作品的元数据（N）」
+                 （给集里的每件作品、从成员条件行的占位词取值）——与子卡②各卡自计，
+                 卡头带计数与「+ 提取元数据」；其余面（work/meta）无子卡外形、按钮与
+                 小字仍在清单尾部（既有行为不变） -->
+            <div class="li-out-list" :class="{ 'li-wstruct-subcard': isWorksetFace }">
+              <div v-if="isWorksetFace" class="li-wstruct-subcard-head">
+                <span class="li-wstruct-subcard-title">成员作品的元数据（{{ extractionRows.length }}）</span>
+                <span class="li-wstruct-zonenote">给集里的每件作品；从成员条件行的占位词取值</span>
+                <span class="li-wstruct-spacer"></span>
+                <el-button size="small" text @click="addExtractionRow">+ 提取元数据</el-button>
+              </div>
             <!-- 提取元数据汇总卡（D 帧3「提取元数据（2）：作者←{作者} 标题←{标题}」） -->
             <div v-if="extractionRows.length" class="li-out-card li-red-metadata-card">
               <div class="li-condx-card-line">
@@ -604,8 +754,36 @@
                 </div>
               </div>
             </template>
-            <el-button size="small" text @click="addExtractionRow">+ 提取元数据</el-button>
-            <span v-if="isWorkFace || isWorksetFace" class="li-red-hint">{{ isWorksetFace ? '成员作品的元数据（可选）' : '成员文件的元数据（可选）' }}</span>
+              <el-button v-if="!isWorksetFace" size="small" text @click="addExtractionRow">+ 提取元数据</el-button>
+              <span v-if="isWorkFace" class="li-red-hint">成员文件的元数据（可选）</span>
+            </div>
+
+            <!-- 子卡②「集的元数据（N）」（✚25，作品集页专属）：给这个集自己——本批
+                 只有简介一项；维度固定「简介」（description，表单不承载），下拉只列
+                 占位词（来源只允许占位词），候选项＝成员条件里声明过的占位词 -->
+            <div v-if="isWorksetFace" class="li-wstruct-subcard">
+              <div class="li-wstruct-subcard-head">
+                <span class="li-wstruct-subcard-title">集的元数据（{{ worksetForm.setMetadata.length }}）</span>
+                <span class="li-wstruct-zonenote">给这个集自己；本批只有简介一项</span>
+                <span class="li-wstruct-spacer"></span>
+                <el-button size="small" text @click="addWorksetSetMetadata">+ 提取元数据</el-button>
+              </div>
+              <div v-for="(item, mi) in worksetForm.setMetadata" :key="`wsmeta-${mi}`" class="li-wstruct-setmeta-row">
+                <span class="li-wstruct-setmeta-dim">{{ WORKSET_SET_METADATA_DIMENSION_LABEL }}</span>
+                <span class="li-red-arrow">←</span>
+                <el-select
+                  :model-value="item.capture"
+                  size="small"
+                  class="li-wstruct-id-select"
+                  placeholder="选占位词"
+                  @update:model-value="item.capture = $event"
+                >
+                  <el-option v-for="c in worksetMemberCandidatesOf(worksetForm.memberRows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
+                </el-select>
+                <el-button size="small" text type="danger" @click="removeWorksetSetMetadata(mi)">删行</el-button>
+              </div>
+              <p v-for="(e, ei) in worksetSetMetadataGateErrors" :key="`wsmg-${ei}`" class="li-red-row-hint">{{ e }}</p>
+            </div>
           </template>
 
           <template v-else-if="isMetaFace">
@@ -627,7 +805,7 @@
             <p v-for="(e, ei) in workGateErrors" :key="`wg-${ei}`" class="li-red-row-hint">{{ e }}</p>
           </template>
           <template v-if="isWorksetFace">
-            <p v-for="(e, ei) in worksetGateErrors" :key="`wsg-${ei}`" class="li-red-row-hint">{{ e }}</p>
+            <p v-for="(e, ei) in worksetBaseGateErrors" :key="`wsg-${ei}`" class="li-red-row-hint">{{ e }}</p>
           </template>
         </section>
 
@@ -798,7 +976,11 @@
 //      成员作品区（主文件条件行）+作品集标识卡（✚19 按什么归成一集三选一：序
 //      列群键/所属目录/手动拼接——手动拼接复用 ✚18 同一拼接行控件；✚20 选序
 //      列群键时另出「成套范围」二选一〔同目录内成套=缺省／跨目录成套——决策
-//      24〕）+集名卡（占位词组合选择器，可空走兜底）；说明规则=说明文件区（✚24，
+//      24〕）+集名卡（占位词组合选择器，可空走兜底）+ CE 四区（方案「作品集规则
+//      产出站点侧元数据」阶段4，图 structure-match-target-workset 第 87–174 行：
+//      说明文件区 ✚26 可多份、封面 ✚27、父集标识 ✚28；产出卡内两张子卡片各卡
+//      自计——成员作品的元数据〔✚17 既有〕与集的元数据〔✚25，维度固定简介〕）；
+//      说明规则=说明文件区（✚24，
 //      CF 决策26/27——卡内三段=主文件/说明文件/对上条件，没有「产出」区与「合成
 //      策略」区，也没有标识拼接行〔决策26〕）。
 //      旧聚合模型随决策1/7 退役：分组区（✚16）与聚合成作品/元数据文件/作品集
@@ -866,6 +1048,7 @@ import {
   structureIdentityAdjacentHint,
   WORKSET_GROUPING_OPTIONS,
   WORKSET_SCOPE_OPTIONS,
+  WORKSET_SET_METADATA_DIMENSION_LABEL,
   workStructureFormOf,
   workStructureSkeletonOf,
   workStructureToSave,
@@ -873,6 +1056,7 @@ import {
   worksetStructureFormOf,
   worksetStructureToSave,
   worksetStructureFormErrors,
+  worksetSetNoteBlank,
   noteStructureFormOf,
   noteStructureToSave,
   noteStructureFormErrors,
@@ -926,8 +1110,8 @@ interface RuleInput {
   isNew: boolean
   category?: string
   // structure 为作品/作品集规则的结构声明（v6 档案键；阶段9 起 SubpageRules 透传
-  // 本键——work=workType/tracks/notes、workset=members/grouping/name 两形态按
-  // category 分流装载）
+  // 本键——work=workType/tracks/notes、workset=members/grouping/name 与 CE 四区
+  // setMetadata/setNotes/cover/parent 两形态按 category 分流装载）
   structure?: WorkStructureInput | WorksetStructureInput | null
   conditions?: unknown
   extractions: unknown
@@ -998,7 +1182,8 @@ interface RuleSavePayload {
   enabled: boolean
   category?: string
   // structure 为结构声明落档位（work=workType/tracks/notes；workset=members/
-  // grouping/name——键序与内核 ruleEntryJSON 同序）；元数据规则不落本键
+  // grouping/name 与 CE 四区 setMetadata/setNotes/cover/parent——键序与内核
+  // ruleEntryJSON 同序）；元数据规则不落本键
   structure?: WorkStructureSave | WorksetStructureSave
   // conditions 为元数据类别的 v4 条件行（结构规则=结构声明取代，不落本键）
   conditions?: unknown
@@ -1178,6 +1363,32 @@ function workIdentityCandidatesOf(rows: CondxRowForm[]): string[] {
 function worksetMemberCandidatesOf(rows: CondxRowForm[]): string[] {
   return rowPlaceholderBasesOf(rows)
 }
+
+// —— CE 四区编辑面（方案「作品集规则产出站点侧元数据」阶段4，图
+// structure-match-target-workset 第 87–174 行：✚25 集的元数据 / ✚26 说明文件 /
+// ✚27 封面 / ✚28 父集标识）——
+
+// ✚26 「+ 加说明文件」：说明文件「可加多份」＝多条 setNotes 各一张卡（图口径只示
+// 一张）；新卡=说明文件模式从「+ 加条件」填起、对上条件预置一条空拼接行。未写内容
+// 的空卡不落档（worksetCeSaveOf 跳过），脚手架不进档案。
+function addWorksetSetNote(): void {
+  worksetForm.value.setNotes.push(worksetSetNoteBlank())
+}
+
+// ✚25 「+ 提取元数据」（集的元数据子卡）：追加一条提取项——维度固定「简介」
+//（表单不承载维度）、占位词未选即保存闸拦下；候选项＝成员条件声明面里的占位词。
+function addWorksetSetMetadata(): void {
+  worksetForm.value.setMetadata.push({ capture: '' })
+}
+
+// ✚25 集的元数据行「删行」
+function removeWorksetSetMetadata(index: number): void {
+  worksetForm.value.setMetadata.splice(index, 1)
+}
+
+// CE 四区两张新行表（说明文件模式/封面条件行）不在位次漂移的展平寻址面内：下传
+// 空漂移表，行卡与条件编辑弹窗都不呈漂移提示（条件行自带的行级校验照常）。
+const noDrift: Record<number, { group: string; word: string }[]> = {}
 
 // ✚18 逐项（按图改——占位项=下拉、字面项=框上标「字面」的纯输入框）：占位项
 // 下拉选占位词／选「字面分隔」=该项转纯字面输入框（缺省填 _；HTML 行为注
@@ -1397,9 +1608,29 @@ const noteGateErrors = computed((): string[] => {
 })
 
 // 作品集结构保存闸门错误（✚7/✚19 红字与保存拦截共用同一清单——镜像内核
-// validateWorksetStructure：成员条件非空、归集依据三选一、占位词声明面等）
+// validateWorksetStructure：成员条件非空、归集依据三选一、占位词声明面等；CE
+// 阶段4 增集元数据/说明文件/封面/父集标识四区）
 const worksetGateErrors = computed((): string[] =>
   isWorksetFace.value ? worksetStructureFormErrors(worksetForm.value) : []
+)
+
+// CE 四区闸门错误按区块分头呈现（新增控件旁给行级/区块级提示——与保存闸门同一
+// 清单，按区块名前缀切分；其余条目仍留在产出区尾部一处，照既有风格）：说明文件
+//（✚26）、封面（✚27）、父集标识（✚28）、集的元数据（✚25）
+const worksetSetNoteGateErrors = computed((): string[] =>
+  worksetGateErrors.value.filter((e) => e.startsWith('说明文件'))
+)
+const worksetCoverGateErrors = computed((): string[] =>
+  worksetGateErrors.value.filter((e) => e.startsWith('封面卡'))
+)
+const worksetParentGateErrors = computed((): string[] =>
+  worksetGateErrors.value.filter((e) => e.startsWith('父集标识'))
+)
+const worksetSetMetadataGateErrors = computed((): string[] =>
+  worksetGateErrors.value.filter((e) => e.startsWith('集的元数据'))
+)
+const worksetBaseGateErrors = computed((): string[] =>
+  worksetGateErrors.value.filter((e) => !/^(说明文件|封面卡|父集标识|集的元数据)/.test(e))
 )
 
 // ✚19 拼接项/集名的显示串（占位项={词}、字面项=原文；组内以＋相连）——集名卡
@@ -1439,9 +1670,10 @@ function extractionSummarySeg(row: ExtractionRow): string {
 }
 
 // 条件编辑弹窗的行号基（结构规则=轨/说明项/成员条件区的展平基位——漂移键换算
-// 用；其余=null）
+// 用；其余=null）。CE 四区两张新行表（setnote=说明文件卡的说明文件模式、cover=
+// 封面卡）不在提取行的展平寻址面内（提取按卡引用），基位只用于区内行号，恒 1。
 interface CondxEditionOwner {
-  kind: 'main' | 'track' | 'note' | 'member'
+  kind: 'main' | 'track' | 'note' | 'member' | 'setnote' | 'cover'
   index: number
   base: number
   // side 仅说明规则面（kind='note'）携带：开窗所在的段（target=主文件段、
@@ -1458,6 +1690,8 @@ const condxRowEditRootRows = ref<CondxRowForm[] | null>(null)
 const condxRowEditOccurDrift = computed<Record<number, { group: string; word: string }[]>>(() => {
   const owner = condxRowEditOwner.value
   if (!owner || owner.kind === 'main') return occurDrift.value
+  // CE 四区新行表（说明文件模式/封面条件行）不在位次漂移的展平寻址面内：无漂移键
+  if (owner.kind === 'setnote' || owner.kind === 'cover') return {}
   if (owner.kind === 'note') {
     const note = noteForm.value.notes[owner.index]
     const rows = (owner.side === 'source' ? note?.sourceRows : note?.targetRows) || []
@@ -1482,11 +1716,13 @@ function openCondxRowEdit(row: CondxRowForm, no: number): void {
 
 // 结构规则的轨/说明项段/成员条件区行卡〔编辑〕/〔+ 加条件〕开窗：同一弹窗，行树=
 // 所在行表（相等值校验对方行在区内求值）、漂移键=区内键。说明规则开窗自 CF 起
-// 分段（side=主文件段/说明文件段——noteForm 说明文件卡的两边各自成区）
+// 分段（side=主文件段/说明文件段——noteForm 说明文件卡的两边各自成区）；CE 阶段4
+// 增两处（kind='setnote'=说明文件卡的说明文件模式段、kind='cover'=封面卡）——
+// 两者各成一张行表，行号=区内行号（不在提取行的展平寻址面内）。
 function openWorkRowEdit(
   row: CondxRowForm,
   no: number,
-  kind: 'track' | 'note' | 'member',
+  kind: 'track' | 'note' | 'member' | 'setnote' | 'cover',
   index: number,
   side?: 'target' | 'source'
 ): void {
@@ -1502,6 +1738,12 @@ function openWorkRowEdit(
     const note = noteForm.value.notes[index]
     rows = (side === 'source' ? note?.sourceRows : note?.targetRows) || []
     base = (workNoteBases.value[index] ? (side === 'source' ? workNoteBases.value[index].source : workNoteBases.value[index].target) : 1) ?? 1
+  } else if (kind === 'setnote') {
+    rows = worksetForm.value.setNotes[index]?.sourceRows || []
+    base = 1
+  } else if (kind === 'cover') {
+    rows = worksetForm.value.coverRows
+    base = 1
   } else {
     rows = worksetForm.value.memberRows
     base = 1
@@ -1928,9 +2170,10 @@ function rekeyOccurDriftByMap(map: CondxRowNoMap): void {
 // 提取引用=全规则展平行号——区内映射换算为展平映射后只重写提取行引用；相等值校验
 // 的对方行（againstRow）按区内映射就地改写本区行表（与内核逐面编译同口径）。
 // 成员条件区=单一成员组、恒 1 基位（区内键即展平键）。说明规则面按段换位
-//（side=主文件段/说明文件段——CF 决策26/27）。
+//（side=主文件段/说明文件段——CF 决策26/27）。CE 四区新行表（setnote/cover）不在
+// 提取行的展平寻址面内：只就地改写本区行表，不重写提取引用、不动漂移键。
 function onWorkRowsMoved(
-  kind: 'track' | 'note' | 'member',
+  kind: 'track' | 'note' | 'member' | 'setnote' | 'cover',
   index: number,
   localMap: CondxRowNoMap,
   side?: 'target' | 'source'
@@ -1944,6 +2187,12 @@ function onWorkRowsMoved(
     const note = noteForm.value.notes[index]
     rows = (side === 'source' ? note?.sourceRows : note?.targetRows) || []
     base = (workNoteBases.value[index] ? (side === 'source' ? workNoteBases.value[index].source : workNoteBases.value[index].target) : 1) ?? 1
+  } else if (kind === 'setnote') {
+    rows = worksetForm.value.setNotes[index]?.sourceRows || []
+    base = 1
+  } else if (kind === 'cover') {
+    rows = worksetForm.value.coverRows
+    base = 1
   } else {
     rows = worksetForm.value.memberRows
     base = 1
@@ -1951,6 +2200,8 @@ function onWorkRowsMoved(
   const offset = base - 1
   // 相等值校验对方行：轨内键就地改写（仅本轨行表）
   condxMoveRemapRefs(rows, [], localMap)
+  // CE 四区新行表止步于此（不在提取行号展平面内）
+  if (kind === 'setnote' || kind === 'cover') return
   // 提取行引用（captureRow/when 树 rN.组名）：展平键=轨内键+基位偏移
   const globalMap: CondxRowNoMap = {}
   for (const key of Object.keys(localMap)) {
@@ -2604,12 +2855,14 @@ function buildWorkRulePayload(): RuleSavePayload | null {
   }
 }
 
-// 作品集规则（✚7/✚19 编辑面）保存载荷构造（阶段9）：structure=阶段1 落档形态
-//（worksetStructureToSave——键序 members/grouping/name 逐键对齐内核 json 标签；
-// 分组=mode/（parts，manual 选法才落）；集名可空=键省略〔留空走兜底——决策13〕），
+// 作品集规则（✚7/✚19/✚25–✚28 编辑面）保存载荷构造（阶段9 / CE 阶段4）：
+// structure=落档形态（worksetStructureToSave——键序 members/grouping/name /
+// setMetadata/setNotes/cover/parent 逐键对齐内核 json 标签；分组=mode/（parts，
+// manual 选法才落）；集名可空=键省略〔留空走兜底——决策13〕；CE 四区空=键省略），
 // 键序紧跟 category；conditions 不落（workset 条目拒规则级条件行——内核
-// prepareRuleEntryJSON）；提取段与合成策略照常并落（决策12：产出区只余
-// 「成员作品的元数据（可选）」）。成员行号引用=成员区行先序展平。
+// prepareRuleEntryJSON）；提取段与合成策略照常并落（决策12：成员的元数据子卡；
+// 集的元数据在 structure.setMetadata 里、不走提取段）。成员行号引用=成员区行先序
+// 展平。
 function buildWorksetRulePayload(): RuleSavePayload | null {
   if (worksetGateErrors.value.length) return null
   const built = buildExtractionsPayload()
@@ -3581,5 +3834,62 @@ function previewSampleLine(s: RulePreviewSampleView): string {
    ——拼接行下方右对齐一行） */
 .li-wstruct-note-end {
   text-align: right;
+}
+
+/* ✚25 产出卡的两张子卡片（作品集页，各卡自计）：子卡外形同轨卡（边框+圆角+
+   内衬），卡头=标题（计数）＋灰注＋右侧「+ 提取元数据」；非作品集页的清单容器
+   只是同间距的纵向列（既有排版不变） */
+.li-out-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.li-wstruct-subcard {
+  border: 1px solid var(--app-border-color-lighter, var(--app-border-color-light));
+  border-radius: var(--app-radius);
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.li-wstruct-subcard-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.li-wstruct-subcard-title {
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-text-primary);
+}
+
+/* ✚26 内容去向标签（画法同规则管理页类别标：细边框小标签） */
+.li-wstruct-content-tag {
+  flex: none;
+  font-size: 12px;
+  color: var(--app-text-primary);
+  border: 1px solid var(--app-border-color-lighter, var(--app-border-color-light));
+  border-radius: var(--app-radius);
+  padding: 2px 8px;
+}
+
+/* ✚25 集的元数据行：维度固定「简介」← 占位词下拉（来源只允许占位词） */
+.li-wstruct-setmeta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.li-wstruct-setmeta-dim {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text-primary);
 }
 </style>

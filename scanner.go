@@ -18,6 +18,11 @@ type FileEntry struct {
 	FullPath string // 文件完整路径
 	RelPath  string // 相对于输入路径的相对路径
 	Hash     string // SHA-256 哈希
+	// CreatedTime / ModTime 为文件创建时间与修改时间（UnixNano；0=读不到）：
+	// 作品的站点上传、更新时间由成员文件时间推出（CE·决策2），时间在扫描相的
+	// 一次文件属性读取里取齐。
+	CreatedTime int64
+	ModTime     int64
 }
 
 // ScanResult 扫描结果
@@ -194,6 +199,13 @@ func (s *Scanner) Enumerate(prevDirMtimes map[string]int64) (*EnumerateResult, e
 			fileEntry := FileEntry{
 				FullPath: filepath.Join(dirPath, entry.Name()),
 				RelPath:  rel,
+			}
+			// 文件属性一次取齐（DirEntry.Info 一次取到 size/mtime/创建时间）：
+			// 修改时间与创建时间供作品级站点时间推导（CE·决策2）；读不到时两
+			// 时间保持 0，不中断枚举。
+			if fi, err := entry.Info(); err == nil {
+				fileEntry.CreatedTime = fileCreatedTimeNano(fi)
+				fileEntry.ModTime = fi.ModTime().UnixNano()
 			}
 			result.AllFiles = append(result.AllFiles, fileEntry)
 			result.Dirs[len(result.Dirs)-1].FileCount++

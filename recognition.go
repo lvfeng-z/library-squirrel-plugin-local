@@ -1066,6 +1066,11 @@ type SnapStructWork struct {
 	Incomplete []SnapStructIncomplete `json:"incomplete,omitempty"`
 	// ThumbnailHasMembers 为缩略图轨有无成员的标记（创建链据此跳过缩略图生成）。
 	ThumbnailHasMembers bool `json:"thumbnailHasMembers"`
+	// SiteUploadTimeMs / SiteUpdateTimeMs 为站点上传/更新时间（毫秒时间戳；
+	// CE·决策2：资源轨各文件创建时间最小值＝上传、修改时间最大值＝更新；0=未
+	// 设）。旧快照零值载入即未设，不升 SchemaVersion（加法字段）。
+	SiteUploadTimeMs int64 `json:"siteUploadTimeMs,omitempty"`
+	SiteUpdateTimeMs int64 `json:"siteUpdateTimeMs,omitempty"`
 }
 
 // SnapStructTrack 作品的一张轨的成员（快照 v5 起）。
@@ -1111,6 +1116,26 @@ type SnapStructWorkset struct {
 	NameFromFallback bool `json:"nameFromFallback,omitempty"`
 	// MemberWorkKeys 为成员作品键（作品清单序）。
 	MemberWorkKeys []string `json:"memberWorkKeys"`
+	// SetDescription 为集的站点简介（CE·决策1）：先取配到本集的说明文件正文、
+	// 没有再取集的元数据提取值；都没有不落键。旧快照零值载入即未设。
+	SetDescription string `json:"setDescription,omitempty"`
+	// SetDescriptionFromNote 标记简介来源是说明文件正文（false 且简介非空=取
+	// 自集的元数据提取；简介为空不落键）。
+	SetDescriptionFromNote bool `json:"setDescriptionFromNote,omitempty"`
+	// CoverWorkKey 为封面作品键（CE·决策3：封面条件命中的成员作品按成员序取
+	// 第一件）；空=未命中，不落键。阶段4/创建链据此取封面成员作品。
+	CoverWorkKey string `json:"coverWorkKey,omitempty"`
+	// CoverHitCount 为封面条件命中的成员作品数（CE·决策3；>1 供解析视图提示
+	// 「封面命中多件」——阶段4 消费）。
+	CoverHitCount int `json:"coverHitCount,omitempty"`
+	// NoteFileCount 为配到本集的说明文件份数（去重按说明文件；>1 供解析视图
+	// 提示「有多份说明文件配到本集」——阶段4 消费）。
+	NoteFileCount int `json:"noteFileCount,omitempty"`
+	// ParentValue 为父集标识取值（CE·决策4；空=不送父集，不落键）。
+	ParentValue string `json:"parentValue,omitempty"`
+	// ParentMissing 标记父集值在本批没有任何集的标识值等于它（CE·决策4；解
+	// 析视图据此提示「父集未在本次识别中出现」——阶段4 消费）。
+	ParentMissing bool `json:"parentMissing,omitempty"`
 }
 
 // SnapStructFileNote 文件行注记（结构匹配产物，快照 v5 起）：structureFileNote
@@ -1129,6 +1154,13 @@ type SnapStructFileNote struct {
 	NoteRuleIDs []string `json:"noteRuleIds,omitempty"`
 	// NoteTargets 为本文件作为说明文件配对成功的主文件数（旧快照零值）。
 	NoteTargets int `json:"noteTargets,omitempty"`
+	// WorksetNoteRuleIDs 为作品集规则「集的说明文件」模式命中本文的规则 ID 集
+	// （CE·决策1；档案序去重）。解析视图注明「说明文件没有配到任何集」=本集
+	// 非空且 WorksetNoteSets 为 0——阶段4 消费。
+	WorksetNoteRuleIDs []string `json:"worksetNoteRuleIds,omitempty"`
+	// WorksetNoteSets 为本文件作为集的说明文件配到的集数（跨规则合计，按集去
+	// 重；旧快照零值）。
+	WorksetNoteSets int `json:"worksetNoteSets,omitempty"`
 }
 
 // SnapDir 目录树节点（元素1）。
@@ -1711,6 +1743,30 @@ func mergeCarriedStructWorks(snap *RecognitionSnapshot, in aggregateInput) {
 			ws.MemberWorkKeys = members
 			snap.Worksets = append(snap.Worksets, ws)
 		}
+	}
+	// 父集值本批存在性按合并后的全集重判（CE）：本轮新求值的子集可能指向一条
+	// 由复用条目承载的父集——matcher 只对本次求值集判过，合并后须再判一遍，
+	// 避免「父集在本批」被误标未出现。
+	finalizeSnapWorksetParents(snap)
+}
+
+// finalizeSnapWorksetParents 快照作品集清单的父集值本批存在性重判（CE·决策4；
+// 与 structureMatcher.finalizeWorksetParents 同口径，合并后调用）：父集值当且
+// 仅当清单里没有任何集的标识值等于它时标记「本批未出现」。
+func finalizeSnapWorksetParents(snap *RecognitionSnapshot) {
+	if snap == nil {
+		return
+	}
+	values := make(map[string]bool, len(snap.Worksets))
+	for i := range snap.Worksets {
+		values[snap.Worksets[i].IdentityValue] = true
+	}
+	for i := range snap.Worksets {
+		ws := &snap.Worksets[i]
+		if ws.ParentValue == "" {
+			continue
+		}
+		ws.ParentMissing = !values[ws.ParentValue]
 	}
 }
 
@@ -3641,6 +3697,11 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 	// 的铸造时点），重跑会重复声明；本轮归集归属与上轮一致（档案指纹闸门——
 	// 规则未变、群归属与赋值无关），结构匹配产物逐位同值。
 	structs := runStructureMatchingOnConclusions(conclusions, files, files, enabledRules, lib, aggTypes)
+	// 站点侧元数据回填（CE）：本路径的结构匹配输入面自快照基座重建、不携扫描
+	// 时间与伴随说明正文（零读盘），而档案指纹与文件集身份闸门保证规则与文件
+	// 集未变——作品级站点时间与说明文件正文来源的集简介与上轮同值，按作品键 /
+	// （规则 ID+标识值）自上轮快照回填；上轮缺席的条目保持未设。
+	restorePrevStructSiteMeta(structs, prev)
 	snapshot := aggregatePanorama(aggregateInput{
 		root: root, enumRes: enumerateResultOfSnapshot(prev),
 		enabledRules: enabledRules, allRules: allRulesWithBuiltins(profile), lib: lib,
@@ -4186,6 +4247,45 @@ func libraryGroupKeysOfConclusions(conclusions []FileConclusion) libraryGroupKey
 // —— 结构匹配产物的快照落档转换（快照 v5 起；快照面专用类型，字段与纯函数
 // 产物一一对应）——
 
+// restorePrevStructSiteMeta 赋值增量轮的站点侧元数据回填（CE·决策2/决策1）：
+// 本路径的结构匹配输入面自快照基座重建、不携扫描时间与伴随说明正文（零读
+// 盘），而档案指纹与文件集身份闸门保证规则与文件集未变——作品级站点时间与
+// 「说明文件正文来源」的集简介与上轮同值：前者按作品键、后者按（规则 ID+标
+// 识值）自上轮快照回填。上轮缺席的条目保持未设（0/空）；集简介来源为提取值
+// 的条目不回填（本轮可直接重算且不依赖正文）。
+func restorePrevStructSiteMeta(res *structureMatchResult, prev *RecognitionSnapshot) {
+	if res == nil || prev == nil {
+		return
+	}
+	worksByKey := make(map[string]*SnapStructWork, len(prev.Works))
+	for i := range prev.Works {
+		worksByKey[prev.Works[i].Key] = &prev.Works[i]
+	}
+	for i := range res.Works {
+		w := &res.Works[i]
+		carried := worksByKey[w.Key]
+		if carried == nil {
+			continue
+		}
+		w.SiteUploadTimeMs, w.SiteUpdateTimeMs = carried.SiteUploadTimeMs, carried.SiteUpdateTimeMs
+	}
+	type setKey struct{ ruleID, identity string }
+	setsByKey := make(map[setKey]*SnapStructWorkset, len(prev.Worksets))
+	for i := range prev.Worksets {
+		s := &prev.Worksets[i]
+		setsByKey[setKey{s.RuleID, s.IdentityValue}] = s
+	}
+	for i := range res.Worksets {
+		ws := &res.Worksets[i]
+		carried := setsByKey[setKey{ws.RuleID, ws.IdentityValue}]
+		if carried == nil || !carried.SetDescriptionFromNote || carried.SetDescription == "" {
+			continue
+		}
+		ws.SetDescription = carried.SetDescription
+		ws.SetDescriptionFromNote = true
+	}
+}
+
 // snapStructWorksOf 结构匹配产物 → 作品清单分节（nil 产物=空切片——快照序列
 // 化契约：切片字段一律非 nil）。
 func snapStructWorksOf(res *structureMatchResult) []SnapStructWork {
@@ -4197,6 +4297,7 @@ func snapStructWorksOf(res *structureMatchResult) []SnapStructWork {
 		snap := SnapStructWork{
 			Key: w.Key, RuleID: w.RuleID, WorkType: w.WorkType, MainFile: w.MainFile,
 			ThumbnailHasMembers: w.ThumbnailHasMembers,
+			SiteUploadTimeMs:    w.SiteUploadTimeMs, SiteUpdateTimeMs: w.SiteUpdateTimeMs,
 		}
 		if len(w.Tracks) > 0 {
 			snap.Tracks = make([]SnapStructTrack, 0, len(w.Tracks))
@@ -4227,6 +4328,9 @@ func snapStructWorksetsOf(res *structureMatchResult) []SnapStructWorkset {
 		out = append(out, SnapStructWorkset{
 			RuleID: s.RuleID, IdentityValue: s.IdentityValue, Name: s.Name,
 			NameFromFallback: s.NameFromFallback, MemberWorkKeys: s.MemberWorkKeys,
+			SetDescription: s.SetDescription, SetDescriptionFromNote: s.SetDescriptionFromNote,
+			CoverWorkKey: s.CoverWorkKey, CoverHitCount: s.CoverHitCount,
+			NoteFileCount: s.NoteFileCount, ParentValue: s.ParentValue, ParentMissing: s.ParentMissing,
 		})
 	}
 	return out
@@ -4236,13 +4340,15 @@ func snapStructWorksetsOf(res *structureMatchResult) []SnapStructWorkset {
 // 不落键）；nil 输入安全。
 func snapStructFileNoteOf(n structureFileNote) *SnapStructFileNote {
 	if n.RelPath == "" && len(n.WorkKeys) == 0 && n.TrackRole == "" &&
-		!n.InImportScope && len(n.NoteRuleIDs) == 0 && n.NoteTargets == 0 {
+		!n.InImportScope && len(n.NoteRuleIDs) == 0 && n.NoteTargets == 0 &&
+		len(n.WorksetNoteRuleIDs) == 0 && n.WorksetNoteSets == 0 {
 		return nil
 	}
 	return &SnapStructFileNote{
 		WorkKeys: n.WorkKeys, TrackRole: n.TrackRole,
 		InImportScope: n.InImportScope,
 		NoteRuleIDs:   n.NoteRuleIDs, NoteTargets: n.NoteTargets,
+		WorksetNoteRuleIDs: n.WorksetNoteRuleIDs, WorksetNoteSets: n.WorksetNoteSets,
 	}
 }
 

@@ -299,7 +299,7 @@ func TestBuildAggregatedChildResponseCarriesSetName(t *testing.T) {
 			{entry: FileEntry{FullPath: lead, RelPath: "作品集/video.mp4", Hash: "h1"}, role: "videoMain"},
 			{entry: FileEntry{FullPath: sub, RelPath: "作品集/video.srt", Hash: "h2"}, role: "subtitle"},
 		},
-		workAttribution{SiteKey: identity.Local.Key}, nil, nil, "video", nil, "聚合集", false)
+		workAttribution{SiteKey: identity.Local.Key}, nil, nil, "video", nil, workSnapshotCarrier{setName: "聚合集"}, false)
 	if child == nil {
 		t.Fatal("聚合作品子行构造不应失败")
 	}

@@ -2214,30 +2214,101 @@ export const WORKSET_SCOPE_OPTIONS: { value: WorksetGroupingScope; label: string
 // 作品集规则结构表单（✚7/✚19/✚20 编辑态）：memberRows=成员作品区的条件行（单一
 // 成员条件组）；grouping=归集依据（mode 三选一 + seqKey 的成套范围 scope 两档〔✚20
 // 决策24——换选法保留 parts/scope 便于改回，保存只落 manual 的 parts 与 seqKey 的
-// 跨目录 scope〕）；name=集名占位词组合（空数组=留空走兜底）。
+// 跨目录 scope〕）；name=集名占位词组合（空数组=留空走兜底）；CE 四区（方案「作品
+// 集规则产出站点侧元数据」阶段4 编辑面，图 structure-match-target-workset 第
+// 87–174 行）：setNotes=说明文件卡（✚26，可多份）、coverRows=封面条件行（✚27）、
+// parent=父集标识拼接行（✚28）、setMetadata=集的元数据提取项（✚25，产出卡第二张
+// 子卡片）。
 export interface WorksetStructureForm {
   memberRows: CondxRowForm[]
   grouping: { mode: WorksetGroupingMode; scope: WorksetGroupingScope; parts: StructureIdentityPartForm[] }
   name: StructureIdentityPartForm[]
+  setMetadata: WorksetSetMetadataForm[]
+  setNotes: WorksetSetNoteForm[]
+  coverRows: CondxRowForm[]
+  parent: StructureIdentityPartForm[]
 }
 
 // 档案 structure 投影的 workset 形态字段（members 各组 rows 为 v4 条件行数组、
 // grouping.mode 为三选一取值、grouping.scope 为成套范围〔旧档无此键=缺省〕、name
-// 为标识项数组）。
+// 为标识项数组；CE 四区旧档缺键=未配）。
 export interface WorksetStructureInput {
   members?: { rows?: unknown }[] | null
   grouping?: { mode?: string; scope?: string; parts?: unknown } | null
   name?: unknown
+  setMetadata?: { dimension?: string; from?: string; capture?: string; occur?: number }[] | null
+  setNotes?: {
+    name?: string
+    source?: { rows?: unknown } | null
+    link?: { equal?: unknown; sameDirectory?: boolean } | null
+    content?: string[] | null
+  }[] | null
+  cover?: { rows?: unknown } | null
+  parent?: unknown
 }
 
-// 落档形态（阶段1 契约逐键；键序与内核 RuleStructure 的 json 标签一致；parts 只
-// 在 manual 选法且非空时落、scope 只在 seqKey 选法选「跨目录成套」时落〔缺省=
-// 同目录内成套，键省略——omitempty 镜像〕、name 空数组=键省略）。
+// 落档形态（阶段1 契约逐键；键序与内核 RuleStructure 的 json 标签一致：members /
+// grouping / name / setMetadata / setNotes / cover / parent；parts 只在 manual 选法
+// 且非空时落、scope 只在 seqKey 选法选「跨目录成套」时落〔缺省=同目录内成套，键
+// 省略——omitempty 镜像〕；name 与 CE 四区空=键省略）。
 export interface WorksetStructureSave {
   members: { rows: unknown[] }[]
   grouping: { mode: WorksetGroupingMode; parts?: StructureIdentityPartForm[]; scope?: WorksetGroupingScope }
   name?: StructureIdentityPartForm[]
+  setMetadata?: WorksetSetMetadataSave[]
+  setNotes?: WorksetSetNoteSave[]
+  cover?: { rows: unknown[] }
+  parent?: StructureIdentityPartForm[]
 }
+
+// 集的元数据提取项（表单形态，✚25）：编辑面维度固定「简介」（description）、来源
+// 只有占位词（capture）——两项不进表单（后端校验同形同值，构造层恒填）；capture=
+// 成员条件声明面内的占位词基组名（与集名/拼接行同一取值面：只列成员条件里出现过
+// 的占位词），occur=位次（位1 不落档——omitempty 镜像）。
+export interface WorksetSetMetadataForm {
+  capture: string
+  occur?: number
+}
+
+// 说明文件卡（表单形态，✚26；形态借自说明规则的说明项但只有说明文件一边）：
+// sourceRows=说明文件模式（正文从哪个文件读）；link.equal=说明文件侧的拼接行列表
+//（每项一条拼接行，另一边恒为「本集的值」——编辑面按图各卡示一条，装载来的多条
+// 照原样逐条呈现、不合并）；sameDirectory=「还要求与集的成员在同一目录」；content=
+// 内容去向（本批固定作品集简介）。
+export interface WorksetSetNoteForm {
+  name: string
+  sourceRows: CondxRowForm[]
+  link: { equal: NoteLinkPartForm[][]; sameDirectory: boolean }
+  content: string[]
+}
+
+// 集的元数据落档形（键序同内核 StructureSetMetadata 的 json 标签：dimension /
+// from / capture / occur）。
+export interface WorksetSetMetadataSave {
+  dimension: string
+  from: string
+  capture?: string
+  occur?: number
+}
+
+// 说明文件卡落档形（键序同内核 StructureSetNote 的 json 标签：name / source /
+// link / content；source/link/content 空=键省略——omitempty 镜像）。
+export interface WorksetSetNoteSave {
+  name: string
+  source?: { rows: unknown[] }
+  link?: { equal?: NoteLinkPartForm[][]; sameDirectory?: boolean }
+  content?: string[]
+}
+
+// 集的元数据维度（与内核 DimDescription 同值）与图逐字标签「简介」——编辑面不走
+// DIMENSION_OPTIONS 的「描述」：集的站点简介在作品集规则里写作「简介」（图
+// structure-match-target-workset 第 165–174 行）。
+export const WORKSET_SET_METADATA_DIMENSION = 'description'
+export const WORKSET_SET_METADATA_DIMENSION_LABEL = '简介'
+
+// 说明文件的内容去向（与内核 StructureSetNoteContentWorksetDescription 同值）：
+// 本批唯一合法值——说明文件正文整段落为集的站点简介。
+export const WORKSET_SET_NOTE_CONTENT_DESCRIPTION = 'worksetDescription'
 
 // 档案 structure → 表单（装载共用）：members 多组行并入一张清单（行装载走
 // condxNormalizeRows——{键}/{作品} 旧词归一，与保存载荷构造同一归一函数）；
@@ -2264,7 +2335,8 @@ export function worksetStructureFormOf(structure: WorksetStructureInput | null |
       scope,
       parts: structureIdentityPartsOf(structure && structure.grouping ? structure.grouping.parts : null)
     },
-    name: structureIdentityPartsOf(structure && structure.name)
+    name: structureIdentityPartsOf(structure && structure.name),
+    ...worksetCeFormOf(structure)
   }
 }
 
@@ -2273,7 +2345,7 @@ export function worksetStructureFormOf(structure: WorksetStructureInput | null |
 // 拼接项非空才落 parts（其余选法不落档——内核口径）；seqKey 选「跨目录成套」才落
 // scope（✚20 决策24：缺省「同目录内成套」不写 scope 键——与内核往返字节等价，
 // 旧档无此键零扰动；非 seqKey 选法恒不携带——内核 scope 选法专属校验的落档面
-// 保证）；集名非空才落 name。
+// 保证）；集名非空才落 name；CE 四区非空才落键（见 worksetCeSaveOf）。
 export function worksetStructureToSave(form: WorksetStructureForm): WorksetStructureSave {
   const rows = condxNormalizeRows(cloneJSON(form.memberRows || [])) as unknown[]
   const grouping: WorksetStructureSave['grouping'] = { mode: form.grouping.mode }
@@ -2290,7 +2362,233 @@ export function worksetStructureToSave(form: WorksetStructureForm): WorksetStruc
   }
   const name = structureIdentityPartsOf(form.name)
   if (name.length) save.name = name
+  // CE 四区（✚25–✚28）：非空才落键（omitempty 镜像）
+  const ce = worksetCeSaveOf(form)
+  if (ce.setMetadata) save.setMetadata = ce.setMetadata
+  if (ce.setNotes) save.setNotes = ce.setNotes
+  if (ce.cover) save.cover = ce.cover
+  if (ce.parent) save.parent = ce.parent
   return save
+}
+
+// —— 作品集规则 CE 四区（方案「作品集规则产出站点侧元数据」阶段4 编辑面）——
+// 装载/落档/闸门三处的四区部分：集的元数据（✚25）、说明文件（✚26）、封面
+// （✚27）、父集标识（✚28）。落档键序与内核 RuleStructure 的 json 标签一致
+// （setMetadata / setNotes / cover / parent 四键）；说明文件卡的对上条件复用说明
+// 规则的拼接行形态（NoteLinkPartForm）与逐项清洗/落档函数——另一边恒为「本集的
+// 值」，不落档。
+
+// 说明文件卡缺省形态（新建态/旧档无此键）：图「说明文件（1）」口径——一张空卡、
+// 对上条件预置一条空拼接行（从「+ 加一项」拼起）；空卡不落档（见
+// worksetCeSaveOf），脚手架不进档案。
+export function worksetSetNoteBlank(): WorksetSetNoteForm {
+  return {
+    name: '说明文件',
+    sourceRows: [],
+    link: { equal: [[]], sameDirectory: false },
+    content: [WORKSET_SET_NOTE_CONTENT_DESCRIPTION]
+  }
+}
+
+// 说明文件卡的对上条件装载（equal=拼接行列表逐条清洗、空拼接行剔除——脚手架不进
+// 表单；sameDirectory 只认真值）。一条拼接行都没有时补一条空行（图口径：对上条件
+// 恒有一条拼接行可拼——否则「+ 加一项」无落点，只勾「同一目录」的旧档也无处加行）。
+function worksetSetNoteLinkOf(link: { equal?: unknown; sameDirectory?: boolean } | null | undefined): {
+  equal: NoteLinkPartForm[][]
+  sameDirectory: boolean
+} {
+  const raw = link && Array.isArray(link.equal) ? (link.equal as unknown[]) : []
+  const equal: NoteLinkPartForm[][] = []
+  for (const row of raw) {
+    const parts = noteLinkPartsOf(row)
+    if (!parts.length) continue
+    equal.push(parts)
+  }
+  if (!equal.length) equal.push([])
+  return { equal, sameDirectory: !!(link && link.sameDirectory) }
+}
+
+// 档案 structure → CE 四区的表单（装载共用）：旧档缺键=空（该区未配）；说明文件为
+// 空时给一张空卡（图口径：说明文件区恒有一张卡，「+ 加条件」有落点）。
+function worksetCeFormOf(structure: WorksetStructureInput | null | undefined): {
+  setMetadata: WorksetSetMetadataForm[]
+  setNotes: WorksetSetNoteForm[]
+  coverRows: CondxRowForm[]
+  parent: StructureIdentityPartForm[]
+} {
+  const setMetadata: WorksetSetMetadataForm[] = (structure && Array.isArray(structure.setMetadata) ? structure.setMetadata : [])
+    .filter((m): m is NonNullable<NonNullable<WorksetStructureInput['setMetadata']>[number]> => !!m)
+    .map((m) => {
+      const capture = typeof m.capture === 'string' ? m.capture : ''
+      return typeof m.occur === 'number' && m.occur > 1 ? { capture, occur: m.occur } : { capture }
+    })
+  const setNotes: WorksetSetNoteForm[] = (structure && Array.isArray(structure.setNotes) ? structure.setNotes : [])
+    .filter((n): n is NonNullable<NonNullable<WorksetStructureInput['setNotes']>[number]> => !!n)
+    .map((n) => ({
+      name: typeof n.name === 'string' && n.name ? n.name : '说明文件',
+      sourceRows: n.source && Array.isArray(n.source.rows) ? (condxNormalizeRows(cloneJSON(n.source.rows)) as CondxRowForm[]) : [],
+      link: worksetSetNoteLinkOf(n.link),
+      content: Array.isArray(n.content)
+        ? n.content.filter((c): c is string => typeof c === 'string')
+        : [WORKSET_SET_NOTE_CONTENT_DESCRIPTION]
+    }))
+  if (!setNotes.length) setNotes.push(worksetSetNoteBlank())
+  const cover = structure ? structure.cover : null
+  const coverRows = cover && Array.isArray(cover.rows) ? (condxNormalizeRows(cloneJSON(cover.rows)) as CondxRowForm[]) : []
+  return {
+    setMetadata,
+    setNotes,
+    coverRows,
+    parent: structureIdentityPartsOf(structure && structure.parent)
+  }
+}
+
+// 表单 → 落档形（CE 四区）：集的元数据恒填维度（简介）与来源（占位词）、位次位1
+// 不落；说明文件的空卡（说明文件模式无行、对上条件无拼接行也未勾同一目录）不落
+// 档——脚手架不进档案（与 noteStructureToSave 同口径）；封面有行才落、父集标识
+// 非空才落。返回对象按需带键（调用方按键在场与否决定落档）。
+function worksetCeSaveOf(form: WorksetStructureForm): Pick<WorksetStructureSave, 'setMetadata' | 'setNotes' | 'cover' | 'parent'> {
+  const out: Pick<WorksetStructureSave, 'setMetadata' | 'setNotes' | 'cover' | 'parent'> = {}
+  const setMetadata: WorksetSetMetadataSave[] = []
+  for (const item of form.setMetadata || []) {
+    if (!item) continue
+    const entry: WorksetSetMetadataSave = {
+      dimension: WORKSET_SET_METADATA_DIMENSION,
+      from: 'capture',
+      capture: item.capture
+    }
+    if (item.occur && item.occur > 1) entry.occur = item.occur
+    setMetadata.push(entry)
+  }
+  if (setMetadata.length) out.setMetadata = setMetadata
+  const setNotes: WorksetSetNoteSave[] = []
+  for (const note of form.setNotes || []) {
+    if (!note) continue
+    const equal = ((note.link && note.link.equal) || [])
+      .map((row) => (row || []).map(noteLinkPartSaveOf))
+      .filter((row) => row.length > 0)
+    const sameDirectory = !!(note.link && note.link.sameDirectory)
+    const hasSource = note.sourceRows.length > 0
+    if (!hasSource && !equal.length && !sameDirectory) continue
+    const entry: WorksetSetNoteSave = { name: note.name || '说明文件' }
+    if (hasSource) entry.source = { rows: condxNormalizeRows(cloneJSON(note.sourceRows)) as unknown[] }
+    if (equal.length) {
+      const link: { equal: NoteLinkPartForm[][]; sameDirectory?: boolean } = { equal }
+      if (sameDirectory) link.sameDirectory = true
+      entry.link = link
+    } else if (sameDirectory) {
+      entry.link = { sameDirectory: true }
+    }
+    if (note.content.length) entry.content = [...note.content]
+    setNotes.push(entry)
+  }
+  if (setNotes.length) out.setNotes = setNotes
+  if (form.coverRows.length) out.cover = { rows: condxNormalizeRows(cloneJSON(form.coverRows)) as unknown[] }
+  const parent = structureIdentityPartsOf(form.parent)
+  if (parent.length) out.parent = parent
+  return out
+}
+
+// 说明文件卡是否已写（同一形状都没写=空卡脚手架，不落档也不校验——与
+// noteStructureToSave 跳过空卡同口径）。
+function worksetSetNoteFilled(note: WorksetSetNoteForm | null | undefined): boolean {
+  if (!note) return false
+  if (note.sourceRows.length) return true
+  if (note.link && note.link.sameDirectory) return true
+  return ((note.link && note.link.equal) || []).some((row) => (row || []).length > 0)
+}
+
+// CE 四区的保存闸门（镜像内核 validateWorksetSetMetadata / validateWorksetSetNotes
+// 与封面、父集标识两段校验，同序同口径；文案照前端风格去规则名前缀、以区块名起头
+// ——弹窗按区块前缀分头呈现，行级/区块级提示随新增控件落位）：集的元数据（维度
+// 固定简介、来源固定占位词——表单不承载，构造层恒填）只校验占位词声明面；说明
+// 文件卡的模式非空且合法、对上条件非空（拼接行或同一目录）、拼接行占位词在本卡
+// 说明文件模式里声明过且位次不越界、内容去向非空且只认作品集简介；封面出现即须
+// 有行；父集标识逐项形态与占位词声明面（不要求必含占位词——内核只校验形态与
+// 声明面）。
+function worksetCeFormErrors(form: WorksetStructureForm, declared: Set<string>, errs: string[]): void {
+  ;(form.setMetadata || []).forEach((item, i) => {
+    if (!item) return
+    const label = `集的元数据第 ${i + 1} 条`
+    if (!item.capture) {
+      errs.push(`${label}缺少占位词（capture）：值取自成员条件命中行里同名占位词的捕获`)
+      return
+    }
+    if (item.occur !== undefined && item.occur < 0) {
+      errs.push(`${label}占位词 {${structureIdentityWordOf(item.capture)}} 的位次 ${item.occur} 无效（位次从 1 起）`)
+      return
+    }
+    if (!declared.has(item.capture)) {
+      errs.push(`${label}占位词 {${structureIdentityWordOf(item.capture)}} 未在成员条件中声明过（占位词须在成员条件里声明过——与成员作品的元数据提取同一口径）`)
+    }
+  })
+  const allNotes = (form.setNotes || []).filter((n) => !!n)
+  const filled = allNotes.filter((n) => worksetSetNoteFilled(n))
+  const multiple = allNotes.length > 1
+  filled.forEach((note, i) => {
+    const label = multiple ? `说明文件第 ${i + 1} 份` : '说明文件'
+    if (!note.sourceRows.length) {
+      errs.push(`${label}缺少说明文件模式（source.rows）：说明文件=正文来源`)
+    } else {
+      const rowErr = condxRowsError(note.sourceRows)
+      if (rowErr) errs.push(`${label}说明文件模式${rowErr}`)
+      const extErr = condxFileRowInlineExtError(note.sourceRows)
+      if (extErr) errs.push(`${label}说明文件模式${extErr}`)
+    }
+    const equal = ((note.link && note.link.equal) || []).filter((row) => (row || []).length > 0)
+    const sameDirectory = !!(note.link && note.link.sameDirectory)
+    if (!equal.length && !sameDirectory) {
+      errs.push(`${label}缺少对上条件（link）：至少写一条拼接行（说明文件这侧拼出的值＝本集的值），或勾「还要求与集的成员在同一目录」`)
+    } else {
+      const caps = structureRowCaptureCountsOf(note.sourceRows)
+      equal.forEach((parts, ei) => {
+        const sideLabel = `${label}对上条件第 ${ei + 1} 条拼接行`
+        structureIdentityPartFormErrors(sideLabel, parts, errs)
+        parts.forEach((p, pi) => {
+          if (!p || !p.capture) return
+          if (p.occur !== undefined && p.occur < 0) {
+            errs.push(`${sideLabel}第 ${pi + 1} 项占位词 {${structureIdentityWordOf(p.capture)}} 的位次 ${p.occur} 无效（位次从 1 起）`)
+            return
+          }
+          const n = caps.get(p.capture) || 0
+          const occur = p.occur || 1
+          if (n === 0) {
+            errs.push(`${sideLabel}第 ${pi + 1} 项占位词 {${structureIdentityWordOf(p.capture)}} 不在说明文件模式的声明面内（占位词须在该说明文件卡的条件行里声明过）`)
+          } else if (occur > n) {
+            errs.push(`${sideLabel}第 ${pi + 1} 项占位词 {${structureIdentityWordOf(p.capture)}} 的位次 ${occur} 超出该占位词在说明文件模式里的出现次数 ${n}`)
+          }
+        })
+      })
+    }
+    if (!note.content.length) {
+      errs.push(`${label}缺少内容去向（content）：本批只有「作品集简介」`)
+    } else {
+      const seen = new Set<string>()
+      for (const content of note.content) {
+        if (content !== WORKSET_SET_NOTE_CONTENT_DESCRIPTION) {
+          errs.push(`${label}内容去向非法：${content}（本批只有 worksetDescription＝作品集简介）`)
+        }
+        if (seen.has(content)) errs.push(`${label}内容去向重复：${content}（同一去向至多一项）`)
+        seen.add(content)
+      }
+    }
+  })
+  const coverRows = form.coverRows || []
+  if (coverRows.length) {
+    const coverRowErr = condxRowsError(coverRows)
+    if (coverRowErr) errs.push(`封面卡${coverRowErr}`)
+    const coverExtErr = condxFileRowInlineExtError(coverRows)
+    if (coverExtErr) errs.push(`封面卡${coverExtErr}`)
+  }
+  const parent = form.parent || []
+  if (parent.length) {
+    structureIdentityPartFormErrors('父集标识', parent, errs)
+    for (const p of parent) {
+      if (p && p.capture && !declared.has(p.capture)) {
+        errs.push(`父集标识占位词 {${structureIdentityWordOf(p.capture)}} 未在成员条件中声明过（父集标识只认成员条件里的占位词）`)
+      }
+    }
+  }
 }
 
 // 作品集结构保存闸门（纯函数；阶段9 前端第一道闸，与内核 validateWorksetStructure
@@ -2303,7 +2601,9 @@ export function worksetStructureToSave(form: WorksetStructureForm): WorksetStruc
 // 且占位词都在成员条件里声明过——候选项只列成员条件里出现过的占位词）；集名可
 // 空（留空走兜底——决策13），非空时逐项形态合法、至少含一个占位词项且占位词都
 // 在成员条件里声明过（集名只认占位词，不设手打名字——自决细化）。相邻占位项
-// 不拦（决策21③——提示归拼接行）。返回错误清单（空=通过）。
+// 不拦（决策21③——提示归拼接行）。CE 四区（✚25–✚28）另走 worksetCeFormErrors
+// （同序镜像 validateWorksetSetMetadata / validateWorksetSetNotes 与封面、父集
+// 标识两段）。返回错误清单（空=通过）。
 export function worksetStructureFormErrors(form: WorksetStructureForm): string[] {
   const errs: string[] = []
   const rows = form.memberRows || []
@@ -2367,6 +2667,9 @@ export function worksetStructureFormErrors(form: WorksetStructureForm): string[]
       }
     }
   }
+  // CE 四区（✚25–✚28）：集的元数据 / 说明文件 / 封面 / 父集标识——同序镜像内核
+  // validateWorksetSetMetadata / validateWorksetSetNotes 与封面、父集标识两段
+  worksetCeFormErrors(form, declared, errs)
   return errs
 }
 
