@@ -607,7 +607,8 @@ func TestCreateWorkInfoCompanionContentMerge(t *testing.T) {
 
 // TestBuildChildResponsesSiteKeyAndSingleParent 混归属子行构造与单父行形态：
 // 子行归属键与 FilePluginData 归属字段同构——真实域子行携 siteKey 与页级作品
-// ID 身份、local 回退子行键留空（继承父应答站点键）与哈希身份；父行为纯容器
+// ID 身份、local 回退子行键留空（继承父应答站点键）与创建期确定的本地身份
+// （测试固定假 ID）；身份同值固化进载荷（fp.WorkID）；父行为纯容器
 // （DirRelPath 空、无含义链），PluginTaskId=local-batch-<毫秒>（无组间后缀）、
 // 站点键=创建域 identity.Local.Key；单子行亦为父行（一次创建恒为一个父任务）。
 func TestBuildChildResponsesSiteKeyAndSingleParent(t *testing.T) {
@@ -616,17 +617,24 @@ func TestBuildChildResponsesSiteKeyAndSingleParent(t *testing.T) {
 	f2 := writeFile(t, filepath.Join(dir, "11111111_p0.jpg"), "b")
 	f3 := writeFile(t, filepath.Join(dir, "11111111_p1.jpg"), "c")
 	items := []batchFileItem{
-		{af: attributedFile{entry: FileEntry{FullPath: f1, RelPath: "sub/photo.png", Hash: "h0"}}},
-		{af: attributedFile{entry: FileEntry{FullPath: f2, RelPath: "sub/11111111_p0.jpg", Hash: "h1"}, attr: workAttribution{SiteKey: identity.Pixiv.Key, PageWorkID: "11111111_p0"}}},
-		{af: attributedFile{entry: FileEntry{FullPath: f3, RelPath: "sub/11111111_p1.jpg", Hash: "h2"}, attr: workAttribution{SiteKey: identity.Pixiv.Key, PageWorkID: "11111111_p1"}}},
+		{af: attributedFile{entry: FileEntry{FullPath: f1, RelPath: "sub/photo.png", Hash: "h0"}}, workID: "id-photo"},
+		{af: attributedFile{entry: FileEntry{FullPath: f2, RelPath: "sub/11111111_p0.jpg", Hash: "h1"}, attr: workAttribution{SiteKey: identity.Pixiv.Key, PageWorkID: "11111111_p0"}}, workID: "id-p0"},
+		{af: attributedFile{entry: FileEntry{FullPath: f3, RelPath: "sub/11111111_p1.jpg", Hash: "h2"}, attr: workAttribution{SiteKey: identity.Pixiv.Key, PageWorkID: "11111111_p1"}}, workID: "id-p1"},
 	}
 	children := buildChildResponses(items, nil)
 	if len(children) != 3 {
 		t.Fatalf("应产出 3 子行，实得 %d", len(children))
 	}
-	// 子行键分布：local 回退首行键空+哈希身份，真实域子行键=pixiv+页级 ID 身份
-	if children[0].SiteKey != "" || children[0].SiteWorkId != "h0" {
-		t.Fatalf("local 回退子行应键空+哈希身份，实际 %q/%q", children[0].SiteKey, children[0].SiteWorkId)
+	// 子行键分布：local 回退首行键空+创建期本地身份，真实域子行键=pixiv+页级 ID 身份
+	if children[0].SiteKey != "" || children[0].SiteWorkId != "id-photo" {
+		t.Fatalf("local 回退子行应键空+本地身份，实际 %q/%q", children[0].SiteKey, children[0].SiteWorkId)
+	}
+	var localFP FilePluginData
+	if err := json.Unmarshal([]byte(children[0].PluginData), &localFP); err != nil {
+		t.Fatalf("解析 local 子行 PluginData 失败: %v", err)
+	}
+	if localFP.WorkID != "id-photo" || localFP.Hash != "h0" {
+		t.Fatalf("local 子行载荷应固化作品 ID 与保留内容哈希（校验面），实际 workID=%q hash=%q", localFP.WorkID, localFP.Hash)
 	}
 	for _, child := range children[1:] {
 		if child.SiteKey != identity.Pixiv.Key {
@@ -636,8 +644,8 @@ func TestBuildChildResponsesSiteKeyAndSingleParent(t *testing.T) {
 		if err := json.Unmarshal([]byte(child.PluginData), &fp); err != nil {
 			t.Fatalf("解析子任务 PluginData 失败: %v", err)
 		}
-		if !fp.hasRealAttribution() || fp.SiteKey != child.SiteKey || fp.SiteWorkId != child.SiteWorkId {
-			t.Fatalf("子任务 PluginData 归属字段应与子行键同构，实得 child=%q fp=%+v", child.SiteWorkId, fp)
+		if !fp.hasRealAttribution() || fp.SiteKey != child.SiteKey || fp.SiteWorkId != child.SiteWorkId || fp.WorkID != child.SiteWorkId {
+			t.Fatalf("子任务 PluginData 归属与作品 ID 应与子行键同构，实得 child=%q fp=%+v", child.SiteWorkId, fp)
 		}
 	}
 	resp := buildBatchParentResponse("local-batch-1700000000000", "批次", "local://root", identity.Local.Key, children)
@@ -907,7 +915,8 @@ func aggEmitFixtureWithCtx(t *testing.T, snap *RecognitionSnapshot, ctx sdkdto.P
 // 规则声明值——video/article，不做推断）；PluginData v4 携带成员轨道清单（各
 // 文件路径/哈希/角色，首位=主导文件=顶层字段结论），文件数与角色构成（确认呈
 // 现「N 个文件」「视频 + 字幕×N」的数据面）由清单直接可得；作品身份 local 回退
-// =主导文件内容哈希。
+// =创建期一次确定的 lp1- 本地身份（主导文件路径推导），同值固化进载荷
+// （fp.WorkID），内容哈希保留为校验面。
 func TestCreateAggregatedWorksSingleChildAndTracks(t *testing.T) {
 	videoKey := "f:剧集/ep01.mp4"
 	articleKey := "f:图文/手记.txt"
@@ -982,8 +991,20 @@ func TestCreateAggregatedWorksSingleChildAndTracks(t *testing.T) {
 			t.Fatalf("轨道 %d 应为 %s/%s（哈希=文件内容哈希），实际 %s/%s", i, want.rel, want.role, track.RelPath, track.Role)
 		}
 	}
-	if video.SiteKey != "" || video.SiteWorkId != hashOf("剧集/ep01.mp4") {
-		t.Fatalf("local 回退聚合子行应键空+主导文件哈希身份，实际 %q/%q", video.SiteKey, video.SiteWorkId)
+	// 作品身份：local 回退=创建期一次确定的 lp1- 本地身份（主导文件路径推导，
+	// 与内容哈希解耦）；同值固化进载荷（fp.WorkID），内容哈希仍保留作校验面
+	wantVideoID, err := resolveLocalWorkID(filepath.Join(root, filepath.FromSlash("剧集/ep01.mp4")))
+	if err != nil {
+		t.Fatalf("计算主导文件本地身份失败: %v", err)
+	}
+	if video.SiteKey != "" || video.SiteWorkId != wantVideoID {
+		t.Fatalf("local 回退聚合子行应键空+主导文件本地身份，实际 %q/%q（期望 %q）", video.SiteKey, video.SiteWorkId, wantVideoID)
+	}
+	if vfp.WorkID != wantVideoID || vfp.Hash != hashOf("剧集/ep01.mp4") {
+		t.Fatalf("聚合子行载荷应固化作品 ID 并保留内容哈希，实际 workID=%q hash 有无=%v", vfp.WorkID, vfp.Hash == hashOf("剧集/ep01.mp4"))
+	}
+	if !strings.HasPrefix(wantVideoID, workIdentityPrefix) || wantVideoID == hashOf("剧集/ep01.mp4") {
+		t.Fatalf("本地身份应为 lp1- 前缀且不等于内容哈希，实际 %q", wantVideoID)
 	}
 
 	// 子行二：图文聚合作品（主导 txt+内嵌图）→ ResourceType=article
@@ -1525,7 +1546,8 @@ func TestEmitSelectedWorksChildOrderFollowsGroupSeq(t *testing.T) {
 		t.Fatalf("子行应按集内序（序号数值序 1,2,06,10）排列，实际 %v", responseChildNames(resps[0]))
 	}
 
-	// 集序记录随批次落库：作答全序=集内序、身份键与子行身份键（内容哈希）逐位一致
+	// 集序记录随批次落库：作答全序=集内序、身份键与子行身份键（创建期确定的
+	// lp1- 本地身份）逐位一致
 	entries, err := h.QueryWorkSetOrder(0, "workSet:集名")
 	if err != nil {
 		t.Fatalf("查询集序作答失败: %v", err)

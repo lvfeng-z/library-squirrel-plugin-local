@@ -18,6 +18,8 @@ import (
 
 // ceDeclare 以创建时点快照取值构造子行 PluginData 并执行 CreateWorkInfo：
 // 走生产同一载体写入（applyWorkSnapshotCarrier）与同一应答构造，断言面=声明。
+// hash 形参兼任载荷作品 ID（v8 起新载荷必须携带 workId——测试固定假值形态，
+// 生产链=创建时确定的 lp1- 本地身份或页级作品 ID）。
 func ceDeclare(t *testing.T, rel, hash string, sw *SnapStructWork, ws *SnapStructWorkset) *sdkdto.WorkResponse {
 	t.Helper()
 	fp := &FilePluginData{
@@ -25,6 +27,7 @@ func ceDeclare(t *testing.T, rel, hash string, sw *SnapStructWork, ws *SnapStruc
 		FullPath:      "C:/lib/" + rel,
 		RelPath:       rel,
 		Hash:          hash,
+		WorkID:        hash,
 	}
 	applyWorkSnapshotCarrier(fp, workSnapshotCarrierOf(sw, ws, "f:"+rel))
 	data, err := json.Marshal(fp)
@@ -64,8 +67,9 @@ func ceWorkOf(t *testing.T, res *structureMatchResult, key string) SnapStructWor
 }
 
 // TestCECoverDeclarationSingleAndMulti 场景5/场景6（声明面）：封面命中一件→该件
-// 的集声明带 CoverSiteWorkId＝该件的站点作品标识（local 回退=文件内容哈希，与
-// resp.Work.SiteWorkId 同值）；命中多件→识别期已按成员序取第一件，只有第一件
+// 的集声明带 CoverSiteWorkId＝该件的站点作品标识（local 回退=创建时确定的作品
+// ID〔lp1- 本地身份〕，与 resp.Work.SiteWorkId 同值——测试载荷携假 ID 形态）；
+// 命中多件→识别期已按成员序取第一件，只有第一件
 // 带封面声明，其余成员不带。识别期求值直接复用（CoverWorkKey/CoverHitCount）。
 func TestCECoverDeclarationSingleAndMulti(t *testing.T) {
 	makeRule := func(coverRows []CondxRow) RuleEntry {

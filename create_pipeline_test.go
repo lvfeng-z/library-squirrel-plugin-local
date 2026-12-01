@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,8 +64,9 @@ func newParallelEmitFixture(t *testing.T, dirs, files int, cfg emitDirectCfg) (s
 		}
 	}
 	m := NewSessionManagerWithStore(ctx, nil, store)
-	// 内容基线：决策16 身份相撞护栏要求同批主文件内容哈希互异——按目录+文件
-	// 序号派生异内容（公式确定，跨夹具同式等值：串行/并行指纹比对不受影响）。
+	// 内容基线：按目录+文件序号派生异内容（公式确定，跨夹具同式等值：串行/
+	// 并行指纹比对不受影响）——路径型身份（lp1-）下内容不再参与相撞判据，
+	// 保留派生仅为指纹公式确定。
 	base := "parallel-fixture-content"
 	if cfg.fileBytes > 0 {
 		base = strings.Repeat("b", cfg.fileBytes)
@@ -114,9 +116,14 @@ func runEmitDirect(t *testing.T, h *LocalImportWorkFetcher, root string, sess *W
 	return items, reason, cancelled
 }
 
+// workIdentityIDRe 指纹归一用的 lp1- 本地身份形态（64 位小写十六进制摘要）。
+var workIdentityIDRe = regexp.MustCompile(`lp1-[0-9a-f]{64}`)
+
 // itemFingerprint 发射条目序列的逐字节指纹（父块取内联子行 JSON——父身份含
 // 毫秒时间戳跨运行必不同，不参与比对；批次块取子行 JSON+last 位；库根绝对路径
-// 归一为 ROOT 占位——跨夹具仅根不同，相对结构与哈希应逐字节全等）。
+// 归一为 ROOT 占位、lp1- 本地身份按首见序归一为 lp1-#N——跨夹具仅根不同，而
+// 身份摘要含根路径成分且不可逆，按两夹具一致的域序做首见映射后逐位等值，身份
+// 等值关系〔同文件同 ID、异文件异 ID〕仍被逐位保留）。
 func itemFingerprint(t *testing.T, root string, items []*sdkdto.CreateStreamItem) []string {
 	t.Helper()
 	normalize := func(s string) string {
@@ -125,6 +132,20 @@ func itemFingerprint(t *testing.T, root string, items []*sdkdto.CreateStreamItem
 		s = strings.ReplaceAll(s, esc2, "ROOT")
 		return strings.ReplaceAll(s, esc1, "ROOT")
 	}
+	// lp1- 本地身份按首见序编号归一（不可逆摘要不能按根替换，映射序=域序保证跨夹具对齐）
+	idSeq := 0
+	ids := map[string]string{}
+	canon := func(s string) string {
+		return workIdentityIDRe.ReplaceAllStringFunc(s, func(m string) string {
+			if alias, ok := ids[m]; ok {
+				return alias
+			}
+			alias := fmt.Sprintf("%s#%d", workIdentityPrefix, idSeq)
+			idSeq++
+			ids[m] = alias
+			return alias
+		})
+	}
 	out := make([]string, 0, len(items))
 	for _, it := range items {
 		if task := it.Task(); task != nil {
@@ -132,7 +153,7 @@ func itemFingerprint(t *testing.T, root string, items []*sdkdto.CreateStreamItem
 			if err != nil {
 				t.Fatalf("序列化父块子行失败: %v", err)
 			}
-			out = append(out, "T:"+normalize(string(b)))
+			out = append(out, "T:"+canon(normalize(string(b))))
 			continue
 		}
 		if batch := it.ChildrenBatch(); batch != nil {
@@ -143,7 +164,7 @@ func itemFingerprint(t *testing.T, root string, items []*sdkdto.CreateStreamItem
 			if err != nil {
 				t.Fatalf("序列化批次块失败: %v", err)
 			}
-			out = append(out, "B:"+normalize(string(b)))
+			out = append(out, "B:"+canon(normalize(string(b))))
 		}
 	}
 	return out
@@ -805,8 +826,8 @@ func TestHashFailureWarningAggregated(t *testing.T) {
 				t.Fatalf("构造不可读轨道失败: %v", err)
 			}
 		} else {
-			// 异内容（决策16）：可读作品间主文件内容哈希必须互异，否则身份相撞
-			// 护栏会拒绝整批——本测试锚定的是哈希失败聚合告警，不该撞护栏。
+			// 异内容：路径型身份（lp1-）下内容不参与相撞判据，路径互异即身份
+			// 互异——本测试锚定的是哈希失败聚合告警，不该撞护栏。
 			writeTestFile(t, root+"/"+rel, fmt.Sprintf("ok-%02d", d))
 		}
 		works = append(works, &SelectableWork{
@@ -901,40 +922,37 @@ func TestCreateAggregatedReconcileFailureAbortsBatch(t *testing.T) {
 }
 
 // TestCreateRejectsIdentityCollision 决策16 身份相撞拦截（创建前护栏的正向锚）：
-// 同批两件规则作品的主文件内容相同（local 回退身份=主文件内容哈希——同哈希即
-// 同身份）时创建整体拒绝，对账式文案点名两件的主文件相对路径、非取消收尾、
-// 不落簿记——用户取消勾选其中一件后再创建（work_fetch.go rejectIdentityCollision
-// 在各单元主文件哈希算完后的放行时点逐件进行）。
+// 同批两个创建单元指向同一实际文件（同一路径→同一 lp1- 本地身份——同 ID 即同
+// 身份）时创建整体拒绝，对账式文案点名两件的主文件相对路径、聚焦作品身份相同、
+// 非取消收尾、不落簿记——用户取消勾选其中一件后再创建（work_fetch.go
+// rejectIdentityCollision 在各单元身份算完后的放行时点逐件进行）。路径型身份下
+// 「同内容不同路径」不再相撞（两件同内容成员各有独立 ID、照常同批创建——验收1
+// 由 work_identity_test.go 锚定）。
 func TestCreateRejectsIdentityCollision(t *testing.T) {
-	root, h, m, sess, works := aggEmitFixture(t, &RecognitionSnapshot{
+	root, h, m, sess, _ := aggEmitFixture(t, &RecognitionSnapshot{
 		Works: []SnapStructWork{
 			{Key: "f:剧集甲/ep01.mp4", RuleID: "work-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集甲/ep01.mp4", Tracks: []SnapStructTrack{
 				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集甲/ep01.mp4"}},
 			}},
-			{Key: "f:剧集乙/ep02.mp4", RuleID: "work-b", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集乙/ep02.mp4", Tracks: []SnapStructTrack{
-				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集乙/ep02.mp4"}},
-			}},
 		},
 		Files: []SnapFile{
 			{RelPath: "剧集甲/ep01.mp4", FileName: "ep01.mp4", DirRelKey: "剧集甲", State: snapStateIdentified},
-			{RelPath: "剧集乙/ep02.mp4", FileName: "ep02.mp4", DirRelKey: "剧集乙", State: snapStateIdentified},
 		},
 	})
-	// 把第二件的主文件内容改成与第一件逐字节相同：两件 local 身份（主文件内容
-	// 哈希）相撞
-	same, err := os.ReadFile(root + "/剧集甲/ep01.mp4")
-	if err != nil {
-		t.Fatalf("读取首件主文件失败: %v", err)
+	// 两个创建单元携带同一主文件条目（同一实际路径→同一本地身份）：确指同一
+	// 作品 ID 的相撞形态（异常快照/重复选择的容忍面）
+	works := []*SelectableWork{
+		{WorkID: "f:剧集甲/ep01.mp4", DirRelKey: "剧集甲", Files: []string{"剧集甲/ep01.mp4"}},
+		{WorkID: "f:剧集甲/ep01.mp4", DirRelKey: "剧集甲", Files: []string{"剧集甲/ep01.mp4"}},
 	}
-	writeTestFile(t, root+"/剧集乙/ep02.mp4", string(same))
 
 	_, reason, cancelled := runEmitDirect(t, h, root, sess, works, sdkdto.NoopHeartbeat{})
 	if cancelled {
 		t.Fatalf("身份相撞拒绝是失败收尾而非取消收尾")
 	}
-	for _, want := range []string{"同批存在身份相同的两件作品", "剧集甲/ep01.mp4", "剧集乙/ep02.mp4", "取消勾选其中一件"} {
+	for _, want := range []string{"同批存在身份相同的两件作品", "剧集甲/ep01.mp4", "指向同一作品 ID", "取消勾选其中一件"} {
 		if !strings.Contains(reason, want) {
-			t.Fatalf("拒绝文案应含 %q（点名两件主文件并指路），实际 %q", want, reason)
+			t.Fatalf("拒绝文案应含 %q（点名两件主文件并聚焦身份相同），实际 %q", want, reason)
 		}
 	}
 	// 拒绝路径不落簿记（批次摘要是成功收尾专属）

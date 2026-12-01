@@ -34,11 +34,14 @@ import (
 // v7：FilePluginData 增加作品级站点时间与集侧声明载体（siteUploadTimeMs /
 // siteUpdateTimeMs / setDescription / setCover，工作台创建时固化识别快照的
 // 作品时间与集的简介/封面归属，执行期创建应答据此填站点侧元数据——不重读盘）；
-// v0/v1/v2/v3/v4/v5/v6 旧数据无对应字段，读侧按零值走既有路径
+// v8：FilePluginData 增加作品 ID（workId，创建时点一次确定的站点作品 ID——
+// 真实域=页级作品 ID、local=lp1- 本地身份〔卷 GUID/UNC/规范化路径+主导文件路径〕，
+// 执行期作品应答与封面归属从载荷读取该 ID；缺失按无效载荷拒绝）；v0/v1/v2/v3/v4/
+// v5/v6/v7 旧数据无对应字段，读侧按零值走既有路径
 // （无归属=local 回退、无赋值快照=纯档案求值、无轨道清单=单文件作品、无集名
 // 快照=集名只来自匹配层模板声明、无标记=照常生成缩略图、无载体=不填站点侧
-// 时间与集的简介/封面）
-const currentPluginDataVersion = 7
+// 时间与集的简介/封面、无作品 ID=旧规则解释〔真实域=siteWorkId、local=hash〕）
+const currentPluginDataVersion = 8
 
 // checkPluginDataVersion 校验 task PluginData 格式版本：
 // 0(旧数据，引入版本约定前写入)与当前支持版本走现有逻辑；高于当前=由更新版本插件写入，拒绝执行防静默数据损坏。
@@ -115,6 +118,13 @@ type FilePluginData struct {
 	// 作品（快照 CoverWorkKey 与本作品键相等——识别期已按成员序取第一件）；
 	// 执行期创建应答在该集声明上带 CoverSiteWorkId＝本作品的站点作品标识。
 	SetCover bool `json:"setCover,omitempty"`
+	// WorkID 作品 ID（v8，插件自有、零契约）：创建时点一次确定的站点作品 ID
+	//（真实域=解析出的页级作品 ID；local=lp1- 本地身份——卷 GUID/UNC/规范化
+	// 路径+主导文件路径的 SHA-256 摘要，与子行应答 SiteWorkId 同源同值）。
+	// 执行期作品应答与封面归属从本字段读取该 ID——重试、恢复与重算沿用创建时
+	// 取值，不重算盘上路径。当前版本载荷缺失本字段=无效载荷（拒绝执行）；
+	// 旧版本载荷无此字段，按旧规则解释（真实域=SiteWorkId、local=Hash）。
+	WorkID string `json:"workId,omitempty"`
 }
 
 // hasRealAttribution PluginData 是否携带真实域归属（裁决出真实站点与页级作品 ID）
@@ -354,11 +364,14 @@ func (h *LocalImportWorkFetcher) createWorkbenchFiltered(url, root string, repor
 
 // batchFileItem 批次应答的子行素材：带归属裁决的文件与其所属目录的含义链。
 // 批次父行纯容器（目录含义链不呈现于父行），含义链随子行各自的目录走。
-// contentDecls 为该子行承载的作品内容来源声明快照（扇出归属作品的元数据源
-// 内容产出——映射单用作品经目标子行固化；聚合作品子行走显式参数不经本位）。
 type batchFileItem struct {
-	af           attributedFile
-	metadata     []PathMeaning
+	af       attributedFile
+	metadata []PathMeaning
+	// workID 该作品创建时一次确定的作品 ID（真实域=页级作品 ID、local=lp1-
+	// 本地身份）——子行应答、载荷固化与集序记录同源同值
+	workID string
+	// contentDecls 为该子行承载的作品内容来源声明快照（扇出归属作品的元数据源
+	// 内容产出——映射单用作品经目标子行固化；聚合作品子行走显式参数不经本位）。
 	contentDecls []SnapDecl
 	// carrier 作品级/集侧声明载体（创建时点识别快照取值；空=不携带任何站点侧
 	// 元数据——旧行为零漂移），逐字段口径见 workSnapshotCarrier。
@@ -523,6 +536,10 @@ type unitHashOutcome struct {
 	files   []FileEntry
 	ok      bool
 	dropErr error
+	// fileIDs 作品身份 ID（ok=true 时与 files 对位——规则作品恰一条=主导文件
+	// 身份，逐文件作品逐文件一条）：创建期一次确定（workIdentityIDsOf），供
+	// 同批相撞检查、子行应答、载荷固化与集序记录共用。
+	fileIDs []string
 	// err 非 nil=整次创建中止：轨道 Stat 失败=所选文件已不存在（磁盘对账未
 	// 通过——对账拆分·甲2 刀4 的逐文件存在性核对在本循环，文案经 err 由调用
 	// 方收流），或取消位（errCreateCancelled/context.Canceled）。
@@ -973,6 +990,17 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 					!errors.Is(outcome.err, errCreateCancelled) && !errors.Is(outcome.err, context.Canceled) {
 					outcome = unitHashOutcome{dropErr: outcome.err}
 				}
+				// 作品身份确定（技术方案1：创建期一次/件）：身份不可识别=整件
+				// 放弃（错误定位源文件，不产生盘符/哈希备用 ID）——规则作品取
+				// 主导文件身份，逐文件作品逐文件身份（与发射序对位）
+				if outcome.err == nil && outcome.ok {
+					ids, idErr := workIdentityIDsOf(unit.ruleWork, outcome.files)
+					if idErr != nil {
+						outcome = unitHashOutcome{dropErr: idErr}
+					} else {
+						outcome.fileIDs = ids
+					}
+				}
 				select {
 				case results <- indexedUnitOutcome{idx: idx, unitHashOutcome: outcome}:
 				case <-runCtx.Done():
@@ -1028,23 +1056,23 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	// 构造、流水线发射与核对相进度都在此单线程串行（确定性锚定）；心跳按 20s
 	// 节拍上报（甲4，SDK 上报器内置 20s 限频）
 	//
-	// 决策16 身份相撞检查（创建前）：子行作品身份=真实域页级作品 ID 或 local
-	// 回退的主文件内容哈希（与作品拉取器的 SiteWorkId 同源同值）。同批有两件
-	// 作品身份相同（主文件内容相同、或归属同一站点同一页级作品）时并发导入会
-	// 写进同一存储行——本批创建整体拒绝并点名两件的主文件，用户取消勾选其中
-	// 一件后再创建。检查在各单元主文件哈希算完后的放行时点逐件进行（单线程
-	// 放行序=域序，首见者记名、再见者即撞）；识别阶段不读文件内容，此处是
-	// 唯一能以内容哈希裁决的收口点。
+	// 决策16 身份相撞检查（创建前）：子行作品身份=创建期一次确定的站点作品 ID
+	//（真实域=页级作品 ID；local=lp1- 本地身份——卷 GUID/UNC/规范化路径+主导
+	// 文件路径，与作品拉取器的 SiteWorkId 同源同值）。同批有两件作品身份相同
+	//（指向同一作品 ID、或归属同一站点同一页级作品）时并发导入会写进同一存储
+	// 行——本批创建整体拒绝并点名两件的主文件，用户取消勾选其中一件后再创建。
+	// 检查在各单元身份算完后的放行时点逐件进行（单线程放行序=域序，首见者记
+	// 名、再见者即撞）。
 	identityOwner := make(map[string]string) // 作品身份键 → 首见作品主文件相对路径
-	rejectIdentityCollision := func(attr workAttribution, main FileEntry) string {
-		idKey := "hash\x00" + main.Hash
+	rejectIdentityCollision := func(attr workAttribution, workID, relPath string) string {
+		idKey := "id\x00" + workID
 		if attr.isReal() {
 			idKey = "site\x00" + attr.SiteKey + "\x00" + attr.PageWorkID
 		}
 		if prev, seen := identityOwner[idKey]; seen {
-			return fmt.Sprintf("同批存在身份相同的两件作品：%s 与 %s。两件作品的身份相同（主文件内容相同或归属同一页级作品），并发导入会写进同一存储位，本次创建已拒绝——请取消勾选其中一件后再创建", prev, main.RelPath)
+			return fmt.Sprintf("同批存在身份相同的两件作品：%s 与 %s。两件作品的身份相同（指向同一作品 ID 或归属同一页级作品），并发导入会写进同一存储位，本次创建已拒绝——请取消勾选其中一件后再创建", prev, relPath)
 		}
-		identityOwner[idKey] = main.RelPath
+		identityOwner[idKey] = relPath
 		return ""
 	}
 	releaseOne := func(out indexedUnitOutcome) (string, bool) {
@@ -1105,10 +1133,11 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 					members = append(members, aggTrackMember{entry: f, role: roleByPath[f.RelPath]})
 				}
 				attr := resolveWorkAttribution(filepath.Base(out.files[0].FullPath), unit.classifiedSiteKey)
-				if reason := rejectIdentityCollision(attr, out.files[0]); reason != "" {
+				workID := workIDFinalOf(attr, out.fileIDs[0])
+				if reason := rejectIdentityCollision(attr, workID, out.files[0].RelPath); reason != "" {
 					return reason, false
 				}
-				child := buildAggregatedChildResponse(members, attr, unit.metadata, sess.Assignments, workType, payloadContentDecls[unit.work.WorkID], unit.carrier, thumbHasMembers)
+				child := buildAggregatedChildResponse(members, attr, workID, unit.metadata, sess.Assignments, workType, payloadContentDecls[unit.work.WorkID], unit.carrier, thumbHasMembers)
 				if child == nil {
 					// 构造期成员 Stat 失败（哈希刚完成的窄窗竞态）——同整件放弃半径
 					plannedTotal -= rowsOfUnit
@@ -1116,7 +1145,8 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				} else {
 					// 集序记录面按作品身份落一条（主文件条目——身份键与子行同源同值）
 					allItems = append(allItems, batchFileItem{
-						af: attributedFile{entry: out.files[0], attr: attr}, metadata: unit.metadata, carrier: unit.carrier,
+						af: attributedFile{entry: out.files[0], attr: attr}, metadata: unit.metadata,
+						workID: workID, carrier: unit.carrier,
 					})
 					totalBuilt++
 					if child.SiteKey != "" {
@@ -1140,12 +1170,13 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 			unitItems := make([]batchFileItem, 0, len(out.files))
 			for i, f := range out.files {
 				attr := resolveWorkAttribution(filepath.Base(f.FullPath), unit.classifiedSiteKey)
-				if reason := rejectIdentityCollision(attr, f); reason != "" {
+				workID := workIDFinalOf(attr, out.fileIDs[i])
+				if reason := rejectIdentityCollision(attr, workID, f.RelPath); reason != "" {
 					return reason, false
 				}
 				item := batchFileItem{
 					af: attributedFile{entry: f, attr: attr}, metadata: unit.metadata,
-					carrier: unit.carrier,
+					workID: workID, carrier: unit.carrier,
 				}
 				if i == 0 {
 					item.contentDecls = payloadContentDecls[unit.work.WorkID]
@@ -1397,8 +1428,9 @@ func groupEntriesByDir(files []FileEntry) []scanFileGroup {
 	return groups
 }
 
-// buildChildResponses 批次应答的子行构造（逐文件形态）：作品身份真实域=解析
-// 出的页级作品 ID、local 回退=文件内容哈希；子行归属键与 FilePluginData 归属
+// buildChildResponses 批次应答的子行构造（逐文件形态）：作品身份=创建期一次
+// 确定的 ID（item.workID——真实域=页级作品 ID、local=lp1- 本地身份），同值固化
+// 进载荷（fp.WorkID）；子行归属键与 FilePluginData 归属
 // 字段同构——真实域归属子行携 siteKey（作品身份落库域），local 回退子行留空
 // （继承父应答站点键）；FilePluginData 携带该文件所属目录的含义链
 // （item.metadata）与任务级赋值快照（assigns——工作台创建固化进任务载荷，
@@ -1412,8 +1444,10 @@ func buildChildResponses(items []batchFileItem, assigns map[string]SessionAssign
 			continue
 		}
 
-		// 作品身份：真实域=解析出的页级作品 ID，local 回退=文件内容哈希
-		workID := af.entry.Hash
+		// 作品身份：创建期一次确定的本地身份（item.workID，lp1-）；真实域归属
+		// 压制为解析出的页级作品 ID（与既有归属语义一致）。同值固化进载荷
+		//（fp.WorkID，v8 起执行期从载荷读取）
+		workID := item.workID
 		childSiteKey := ""
 		fp := &FilePluginData{
 			SchemaVersion: currentPluginDataVersion,
@@ -1429,6 +1463,7 @@ func buildChildResponses(items []batchFileItem, assigns map[string]SessionAssign
 			fp.SiteKey = af.attr.SiteKey
 			fp.SiteWorkId = af.attr.PageWorkID
 		}
+		fp.WorkID = workID
 		// 任务级赋值快照：所选文件依赖的会话赋值就近解析（文件例外+目录条目
 		// 供值，与识别求值同口径）后固化进任务载荷（执行期重算优先消费，任务
 		// 自包含——会话删除不影响在途任务）；解析非空才固化（空赋值对合并
@@ -1527,10 +1562,11 @@ func structWorkHashFaceOf(sw *SnapStructWork, work *SelectableWork) *SelectableW
 // 载荷供执行期作品级并入）；thumbHasMembers=作品清单的缩略图轨有成员标记
 // （固化进载荷，执行期据此跳过缩略图生成）；carrier=站点侧声明载体（作品级
 // 时间 + 所属集简介/封面归属，随子行固化；封面作品可能是多文件作品——成员
-// 序第一件的裁决已在识别期完成，此处只按作品键等值判定）；作品身份/归属键与
-// 单文件子行同构（真实域=页级作品 ID、local 回退=主文件内容哈希）。成员 Stat
+// 序第一件的裁决已在识别期完成，此处只按作品键等值判定）；workID=创建期一次
+// 确定的主导文件本地身份（lp1-，真实域归属压制为页级作品 ID），与单文件子行
+// 同构并同值固化进载荷（fp.WorkID）。成员 Stat
 // 失败（构造期窄窗竞态）返回 nil，调用方按整件放弃处理。
-func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution, metadata []PathMeaning, assigns map[string]SessionAssignment, workType string, contentDecls []SnapDecl, carrier workSnapshotCarrier, thumbHasMembers bool) *sdkdto.TaskCreateChildResponse {
+func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution, localWorkID string, metadata []PathMeaning, assigns map[string]SessionAssignment, workType string, contentDecls []SnapDecl, carrier workSnapshotCarrier, thumbHasMembers bool) *sdkdto.TaskCreateChildResponse {
 	if len(members) == 0 {
 		return nil
 	}
@@ -1562,8 +1598,9 @@ func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution
 	}
 	// 站点侧声明载体（作品级时间 + 集侧简介/封面归属）随子行固化
 	applyWorkSnapshotCarrier(fp, carrier)
-	// 作品身份：真实域=解析出的页级作品 ID，local 回退=主导文件内容哈希
-	workID := lead.entry.Hash
+	// 作品身份：真实域=解析出的页级作品 ID，local 回退=创建期确定的本地身份
+	//（lp1-）；同值固化进载荷（fp.WorkID，v8 起执行期从载荷读取）
+	workID := localWorkID
 	childSiteKey := ""
 	if attr.isReal() {
 		workID = attr.PageWorkID
@@ -1571,6 +1608,7 @@ func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution
 		fp.SiteKey = attr.SiteKey
 		fp.SiteWorkId = attr.PageWorkID
 	}
+	fp.WorkID = workID
 	// 任务级赋值快照：主导文件的会话赋值就近解析后固化（作品级元数据=主导
 	// 文件结论——伴随文件不单独产结论）
 	if assign := resolveFileAssignment(assigns, lead.entry.RelPath); len(assign.coveredDimensions()) > 0 {
@@ -1701,7 +1739,7 @@ func (h *LocalImportWorkFetcher) logPendingSynthesis(fullPath string, pending []
 // 快照落到本入口）；路径含义（PathMeaning）的 workSet 项同批退役、不再产集名。
 // 归属裁决按内置 pixiv 规则重算：命中即真实域键
 // （捕获值=页级作品 ID），未命中走非 pixiv 路径（PluginData 携带的创建期归属，
-// 无归属=文件内容哈希）。
+// 无归属=载荷作品 ID——v8 起为创建时确定的本地身份；旧载荷=文件内容哈希）。
 func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.WorkResponse, error) {
 	if task.PluginData == nil {
 		return nil, fmt.Errorf("pluginData 为空")
@@ -1794,12 +1832,12 @@ func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.W
 		}
 	}
 
-	// 作品身份：创建期归属（真实域页级作品 ID）或 local 回退的文件内容哈希
-	//（v4 起内置 pixiv 页级规则退休为例子模板、不参与求值——页级域键形态
-	// 经用户档案规则覆盖，未配置时走哈希回退）。
-	siteWorkID := fp.Hash
-	if fp.hasRealAttribution() {
-		siteWorkID = fp.SiteWorkId
+	// 作品身份：v8 起新载荷携带创建时确定的站点作品 ID（缺失=无效载荷拒绝）；
+	// 旧版本载荷按原规则解释（真实域=页级作品 ID、local=文件内容哈希）——重试、
+	// 恢复与重算沿用创建时取值，不重算盘上路径。
+	siteWorkID, err := workIDOfPayload(&fp)
+	if err != nil {
+		return nil, err
 	}
 	resp.Work.SiteWorkId = new(siteWorkID)
 	resp.Work.SiteWorkName = new(workName)
@@ -1876,8 +1914,9 @@ func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.W
 // applyWorkSetSideMetadata 给本作品所属集（载荷集名快照对应的那条集声明）填集的
 // 站点侧元数据：简介非空才填（空=不写列，optional 语义）；本作品是封面作品时
 // 该条再带 CoverSiteWorkId＝本作品的站点作品标识（与 resp.Work.SiteWorkId 同一
-// 取值口径——local 回退=文件内容哈希、真实域=页级作品 ID；多文件作品的标识=
-// 主导文件结论）。作品集声明的作者与上传/更新时间本地导入不填（决策7/决策8）。
+// 取值口径——v8 起从载荷读取创建时确定的 ID：local 回退=lp1- 本地身份、真实域=
+// 页级作品 ID；旧载荷=旧规则取值；多文件作品的标识=主导文件结论）。作品集声明
+// 的作者与上传/更新时间本地导入不填（决策7/决策8）。
 func applyWorkSetSideMetadata(resp *sdkdto.WorkResponse, fp *FilePluginData, siteWorkID string) {
 	if resp == nil || fp.SetName == "" || len(resp.WorkSets) == 0 {
 		return

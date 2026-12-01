@@ -71,7 +71,8 @@ func buildGroupSeqIndex(snap *RecognitionSnapshot) map[string]worksetGroupSeq {
 // 成员的集内序号以群卡反查为主、文件行群组序兜底（buildGroupSeqIndex 统一口
 // 径；序号原文只存于群卡，兜底路径为空）。无群组身份（无集内序）的成员不落
 // 记录：作答不含该成员，宿主侧其原站序保持空、由本地续排兜底。作品身份键与
-// 批次子行同源同值（真实域页级作品 ID 或文件内容哈希）。
+// 批次子行同源同值（创建时确定的站点作品 ID——真实域页级作品 ID 或 lp1- 本地
+// 身份，即 item.workID）。
 func collectWorkSetOrderUpdates(snap *RecognitionSnapshot, items []batchFileItem) map[string][]worksetOrderMember {
 	updates := make(map[string][]worksetOrderMember)
 	if snap == nil {
@@ -134,10 +135,9 @@ func collectWorkSetOrderUpdates(snap *RecognitionSnapshot, items []batchFileItem
 		}
 		seq, seqText := gs.seq, gs.seqText
 
-		workID := item.af.entry.Hash
-		if item.af.attr.isReal() {
-			workID = item.af.attr.PageWorkID
-		}
+		// 作品身份键=创建时确定的作品 ID（batchFileItem.workID，与子行应答
+		// SiteWorkId 同源同值——真实域页级作品 ID 或 lp1- 本地身份）
+		workID := item.workID
 		dirKey := dirRelKeyOf(rel)
 		if rec != nil {
 			dirKey = rec.DirRelKey
@@ -153,7 +153,8 @@ func collectWorkSetOrderUpdates(snap *RecognitionSnapshot, items []batchFileItem
 }
 
 // worksetOrderMember 集序记录的单个成员条目：SiteWorkId 为作品身份键（与批次
-// 子行同源同值——真实域页级作品 ID 或文件内容哈希）；Seq/SeqText 为集内序号的
+// 子行同源同值——创建时确定的站点作品 ID：真实域页级作品 ID 或 lp1- 本地身份）；
+// Seq/SeqText 为集内序号的
 // 数值与原文；DirKey 为成员所在目录键（库根内相对键——跨库根同相对路径并入
 // 同一目录块，语义一致降级）；Batch 为首见批次号（批次创建时刻的毫秒时间戳，
 // 观测与追溯用，不参与排序比较）；Ord 为记录内单调递增的插入序号，承载「并列

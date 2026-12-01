@@ -61,8 +61,9 @@ func orderRulesProfileKV(t *testing.T, rules ...RuleEntry) map[string]string {
 	return map[string]string{RuleProfileKVKey: string(data)}
 }
 
-// buildOrderItems 从快照文件行构造批次子行素材：local 回退归属、作品身份键=
-// 「hash-相对路径」的稳定假哈希（与子行身份键同源同值的测试投影）。
+// buildOrderItems 从快照文件行构造批次子行素材：local 回退归属、作品身份键
+// （batchFileItem.workID）=「hash-相对路径」的稳定假值（与子行身份键同源同值的
+// 测试投影——生产链该值=创建时确定的 lp1- 本地身份或页级作品 ID）。
 func buildOrderItems(snap *RecognitionSnapshot, metadata []PathMeaning) []batchFileItem {
 	items := make([]batchFileItem, 0, len(snap.Files))
 	for i := range snap.Files {
@@ -71,13 +72,14 @@ func buildOrderItems(snap *RecognitionSnapshot, metadata []PathMeaning) []batchF
 			af: attributedFile{entry: FileEntry{
 				FullPath: "root/" + f.RelPath, RelPath: f.RelPath, Hash: "hash-" + f.RelPath,
 			}},
+			workID:   "hash-" + f.RelPath,
 			metadata: metadata,
 		})
 	}
 	return items
 }
 
-// orderWorkIDOf 测试素材的期望作品身份键（local 回退=假哈希形态）。
+// orderWorkIDOf 测试素材的期望作品身份键（测试投影的假 ID 形态）。
 func orderWorkIDOf(dir, rel string) string {
 	return "hash-" + dir + "/" + rel
 }
@@ -332,19 +334,19 @@ func TestCollectWorkSetOrderUpdatesSourcesAndGuards(t *testing.T) {
 		{af: attributedFile{
 			entry: FileEntry{FullPath: "root/" + retiredRel, RelPath: retiredRel, Hash: "hash-retired"},
 			attr:  workAttribution{SiteKey: identity.Local.Key},
-		}, metadata: metadata},
+		}, workID: "hash-retired", metadata: metadata},
 		{af: attributedFile{
 			entry: FileEntry{FullPath: "root/" + assignedRel, RelPath: assignedRel, Hash: "hash-assigned"},
 			attr:  workAttribution{SiteKey: identity.Local.Key},
-		}, metadata: metadata},
+		}, workID: "hash-assigned", metadata: metadata},
 		{af: attributedFile{
 			entry: FileEntry{FullPath: "root/" + seqRel, RelPath: seqRel, Hash: "hash-seq"},
 			attr:  workAttribution{SiteKey: identity.Local.Key},
-		}, metadata: metadata},
+		}, workID: "hash-seq", metadata: metadata},
 		{af: attributedFile{
 			entry: FileEntry{FullPath: "root/" + loneRel, RelPath: loneRel, Hash: "hash-lone"},
 			attr:  workAttribution{SiteKey: identity.Local.Key},
-		}, metadata: metadata},
+		}, workID: "hash-lone", metadata: metadata},
 	}
 
 	updates := collectWorkSetOrderUpdates(snap, items)
