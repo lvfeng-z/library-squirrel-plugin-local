@@ -2229,6 +2229,80 @@ export interface WorksetStructureForm {
   parent: StructureIdentityPartForm[]
 }
 
+// 本集的值（归集依据取值的呈现，✚29/✚30·2026-12-01 用户实测反馈）：归集依据取值
+// 是「集的说明文件」对上条件的比较对象，但它的形态随选法变，用户在序列群键档
+// 只能靠猜——故此把值写成看得见的拼法。口径与内核逐档一致：
+// - seqKey＝成员序列行里全部「必选非序号捕获」按模板顺序直接拼接、无分隔符
+//   （内核 `SeqSubjectPattern.KeyParts`：{序号}〔含位次变体〕与可选词位不参与；
+//   {任意} 非捕获；重复段词序列模板禁写，防御性跳过）；{公共段} 参与（它是键段）。
+//   多行成员条件（OR 备选）拼法不同时以「 / 」并列，供作者对照后自己取舍。
+// - directory＝成员主文件所在目录（从库根算起的路径，不是占位词能拼出的串）。
+// - manual＝上方拼接行的结果（占位词显示词＋字面原样）。
+// expressible=能否用占位词/字面写出来：真时「对上条件」右侧直接显示该拼法，作者
+// 照抄即可；假时（目录档、纯序列的目录名）只能保留「本集的值」抽象措辞。
+export interface WorksetGroupingValueText {
+  // text 为本集的值呈现文案（如 {作者}{作品标识}{标题}）
+  text: string
+  // expressible 为能否用占位词/字面写出来
+  expressible: boolean
+}
+
+export function worksetGroupingValueOf(form: WorksetStructureForm | null | undefined): WorksetGroupingValueText {
+  const mode: WorksetGroupingMode = form?.grouping?.mode || 'seqKey'
+  if (mode === 'manual') {
+    const parts = form?.grouping?.parts || []
+    const text = parts
+      .map((p) => (p.capture ? `{${structureIdentityWordOf(p.capture)}}` : p.literal || ''))
+      .join('')
+    return text ? { text, expressible: true } : { text: '（拼接行为空）', expressible: false }
+  }
+  if (mode === 'directory') {
+    return { text: '成员主文件所在目录（从库根算起）', expressible: false }
+  }
+  // seqKey：成员条件里的序列行逐行取成套键写法
+  const exprs = seqKeyExpressionsOf(form?.memberRows || [])
+  if (exprs.length === 0) {
+    return { text: '（成员条件里还没有序列行）', expressible: false }
+  }
+  const distinct: string[] = []
+  for (const e of exprs) {
+    if (e && distinct.indexOf(e) < 0) distinct.push(e)
+  }
+  if (distinct.length === 0) {
+    // 纯序列（模板只有 {序号}）：群键为空，内核取目录名承载（一目录一集）
+    return { text: '目录名（纯序列）', expressible: false }
+  }
+  return { text: distinct.join(' / '), expressible: true }
+}
+
+// seqKeyExpressionsOf 成员条件各序列行的成套键写法（占位词按模板序、无分隔符）。
+// 与内核 KeyParts 同口径：跳过 {序号}（含位次变体）、可选词位 {词?}、吞位词
+// {任意} 与重复段量词词（序列模板禁写，防御跳过）；{公共段} 参与。行解析失败
+// 落空串（该行不贡献拼法，行级错误另有红字承担）。
+function seqKeyExpressionsOf(rows: CondxRowForm[]): string[] {
+  const out: string[] = []
+  for (const f of condxFlatRows(rows || [])) {
+    const c = f.condx
+    if (!c || c.target !== 'seq' || !c.format || c.format.mode !== 'template') continue
+    const parsed = condxTemplateChips(c.format.tpl || '')
+    if (parsed.error || !parsed.chips) {
+      out.push('')
+      continue
+    }
+    const words: string[] = []
+    for (const chip of parsed.chips) {
+      if (!chip.ph) continue
+      if (chip.opt) continue
+      if (condxHasVariantMark(chip.text)) continue
+      const vocab = condxVocabOf(chip.text)
+      if (!vocab || !vocab.refable || vocab.group === 'seq') continue
+      words.push(`{${vocab.word}}`)
+    }
+    out.push(words.join(''))
+  }
+  return out
+}
+
 // 档案 structure 投影的 workset 形态字段（members 各组 rows 为 v4 条件行数组、
 // grouping.mode 为三选一取值、grouping.scope 为成套范围〔旧档无此键=缺省〕、name
 // 为标识项数组；CE 四区旧档缺键=未配）。

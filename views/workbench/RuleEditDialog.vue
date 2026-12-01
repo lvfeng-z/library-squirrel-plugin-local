@@ -143,6 +143,10 @@
             <el-select v-model="worksetForm.grouping.mode" class="li-wstruct-type">
               <el-option v-for="g in WORKSET_GROUPING_OPTIONS" :key="g.value" :label="g.label" :value="g.value" />
             </el-select>
+            <!-- ✚29 本集的值：归集依据取值长什么样（序列群键档＝成员序列行的必选
+                 非序号占位词按模板序拼接，如 {作者}{作品标识}{标题}）——「说明文件」
+                 的对上条件要拼出同一个串，所以先把值摆出来给作者照抄 -->
+            <span class="li-wstruct-value-note">本集的值：{{ worksetGroupingValue.text }}</span>
           </div>
           <!-- ✚20 成套范围行（✚20 图：灰字行首＋下拉「同目录内成套」，几何同选法行）。
                placeholder=缺省档显示词：scope 以空串承载「同目录内成套」（落档键省略，
@@ -273,7 +277,9 @@
                   <el-button size="small" text type="danger" @click="removeNoteLinkPart(equalRow, pi)">删</el-button>
                 </template>
                 <el-button size="small" text class="li-wstruct-id-add" @click="addNoteLinkPart(equalRow, setNote.sourceRows)">+ 加一项</el-button>
-                <span class="li-wstruct-id-label">＝ 本集的值</span>
+                <!-- ✚30 等号右侧：能写成占位词拼法时直接显示本集的值（如
+                     {作者}{作品标识}{标题}），写不出来时保留抽象措辞并注明原因 -->
+                <span class="li-wstruct-id-label">＝ {{ worksetGroupingLinkText }}</span>
                 <span class="li-wstruct-spacer"></span>
                 <el-checkbox v-if="ei === 0" v-model="setNote.link.sameDirectory">还要求与集的成员在同一目录</el-checkbox>
               </div>
@@ -1057,6 +1063,7 @@ import {
   worksetStructureToSave,
   worksetStructureFormErrors,
   worksetSetNoteBlank,
+  worksetGroupingValueOf,
   noteStructureFormOf,
   noteStructureToSave,
   noteStructureFormErrors,
@@ -1311,6 +1318,19 @@ const noteForm = ref<NoteStructureForm>(noteStructureFormOf(null))
 // 成员条件组）；grouping=归集依据（✚19 三选一 + 手动拼接的拼接项）；name=集名
 // 占位词组合（空=留空走兜底——决策13）。
 const worksetForm = ref<WorksetStructureForm>(worksetStructureFormOf(null))
+
+// ✚29 本集的值（2026-12-01 用户实测反馈）：归集依据取值的呈现——序列群键档＝
+// 成员序列行里全部必选非序号占位词按模板序直接拼接（如 {作者}{作品标识}{标题}），
+// 所属目录档＝成员主文件所在目录，手动拼接档＝上方拼接结果。成员条件或归集选法
+// 一变即重算（纯函数在 ruleFormModel，口径与内核 KeyParts 一致）。
+const worksetGroupingValue = computed(() => worksetGroupingValueOf(worksetForm.value))
+// ✚30 对上条件右侧的等号文案：本集的值能写成占位词拼法时直接给拼法（作者照抄即
+// 可对上），写不出来时（目录档/纯序列的目录名）保留抽象措辞并注明原因。
+const worksetGroupingLinkText = computed(() =>
+  worksetGroupingValue.value.expressible
+    ? worksetGroupingValue.value.text
+    : '本集的值（路径无法用占位词拼出）'
+)
 
 // 留空轨的展开态（「填匹配模式」展开行编辑器；已填轨恒展开）
 const workExpandedRoles = ref<Set<string>>(new Set())
@@ -3661,6 +3681,18 @@ function previewSampleLine(s: RulePreviewSampleView): string {
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+/* ✚29 本集的值：归集依据行右侧的取值拼法（可换行——多行成员条件的两种拼法以
+   「 / 」并列时会变长；等宽字体便于与占位词模板对照） */
+.li-wstruct-value-note {
+  min-width: 0;
+  flex: 1;
+  color: var(--app-text-secondary);
+  font-family: var(--app-font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-all;
 }
 
 .li-wstruct-type {
