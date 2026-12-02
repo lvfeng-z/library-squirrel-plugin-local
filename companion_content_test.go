@@ -248,7 +248,7 @@ func TestCompanionContentHitSetSupplyStructNote(t *testing.T) {
 	applyCompanionContent(files, map[string]CompanionContent{
 		"p/a.nfo": {Text: "本字幕由个人制作", Truncated: true},
 	})
-	structs := runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, nil)
+	structs := runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, nil, nil)
 	applyNoteContentConclusions(conclusions, structs, rules, nil)
 	lead := aggConclusionOf(t, conclusions, "p/a.txt")
 	if !finalHasDecl2(lead.Final, DimDescription, "本字幕由个人制作", SourceContent) ||
@@ -280,7 +280,7 @@ func TestCompanionContentHitSetSupplyStructNote(t *testing.T) {
 	applyCompanionContent(files, map[string]CompanionContent{
 		"p/a.nfo": {Text: "本字幕由个人制作", Truncated: true},
 	})
-	structs = runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, nil)
+	structs = runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, nil, nil)
 	applyNoteContentConclusions(conclusions, structs, rules, assigns)
 	lead = aggConclusionOf(t, conclusions, "p/a.txt")
 	if !finalHasDecl2(lead.Final, DimTitle, "手工标题", SourceAssignment) {

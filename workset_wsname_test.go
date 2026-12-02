@@ -54,9 +54,9 @@ func TestWorksetPureSeqDefaultScopeDirectoryAnchor(t *testing.T) {
 		t.Fatalf("集名应为目录行捕获的标题: %+v", *s1)
 	}
 	if !reflect.DeepEqual(s1.MemberWorkKeys, []string{
-		"f:普通/Artist[よーさい]/[よーさい] キアラ×主人公/001.jpg",
-		"f:普通/Artist[よーさい]/[よーさい] キアラ×主人公/002.jpg",
-		"f:普通/Artist[よーさい]/[よーさい] キアラ×主人公/003.jpg"}) {
+		"fs:普通/Artist[よーさい]/[よーさい] キアラ×主人公/001.jpg",
+		"fs:普通/Artist[よーさい]/[よーさい] キアラ×主人公/002.jpg",
+		"fs:普通/Artist[よーさい]/[よーさい] キアラ×主人公/003.jpg"}) {
 		t.Fatalf("集成员不符: %v", s1.MemberWorkKeys)
 	}
 	s2 := smWorksetOf(t, res, "ws-pure-seq", "[よーさい] 第二作品")
@@ -100,9 +100,9 @@ func TestWorksetSameShapeDirectoryGroupingNamed(t *testing.T) {
 		t.Fatalf("集名应为目录行捕获的标题: %+v", *s1)
 	}
 	if !reflect.DeepEqual(s1.MemberWorkKeys, []string{
-		"f:普通/Artist[よーさい]/[よーさい] キアラ×主人公/001.jpg",
-		"f:普通/Artist[よーさい]/[よーさい] キアラ×主人公/002.jpg",
-		"f:普通/Artist[よーさい]/[よーさい] キアラ×主人公/003.jpg"}) {
+		"fs:普通/Artist[よーさい]/[よーさい] キアラ×主人公/001.jpg",
+		"fs:普通/Artist[よーさい]/[よーさい] キアラ×主人公/002.jpg",
+		"fs:普通/Artist[よーさい]/[よーさい] キアラ×主人公/003.jpg"}) {
 		t.Fatalf("集成员不符: %v", s1.MemberWorkKeys)
 	}
 	s2 := smWorksetOf(t, res, "ws-dir", "普通/Artist[よーさい]/[よーさい] 第二作品")

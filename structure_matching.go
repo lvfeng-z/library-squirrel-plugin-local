@@ -23,6 +23,21 @@ import (
 
 // —— 输出数据形态（方案「数据模型」：两张清单为唯一来源 + 文件行展示用派生信息）——
 
+// —— 候选稳定键（识别清单、选择索引与裁决的寻址面）——
+
+// structureRuleWorkKey 规则候选稳定键＝规则 ID＋主导文件相对路径：同一字面路径
+// 经不同规则成件时各自保留候选。键按「f:规则ID:相对路径」串接，消费面不按键反
+// 解成分（作品清单条目自带 RuleID 与 MainFile），分隔符仅作域标记。
+func structureRuleWorkKey(ruleID, mainRel string) string {
+	return "f:" + ruleID + ":" + mainRel
+}
+
+// structureSingleFileWorkKey 默认单文件候选键：独立命名空间（fs: 前缀域，与
+// 规则候选键域不相交——单文件候选不受规则 ID 语义影响）。
+func structureSingleFileWorkKey(mainRel string) string {
+	return "fs:" + mainRel
+}
+
 // structureWorkIncomplete 作品的完整性缺口：越上界（over）或缺下界（missing）。
 // 数量口径与主程序类型规约同一（决策9：不另立约束、不拦截、照常成件）。
 type structureWorkIncomplete struct {
@@ -64,7 +79,9 @@ type structureTrackMembers struct {
 // structureWork 作品清单条目：规则、类型、主文件、各轨成员、不完整原因，另附
 // 缩略图轨有无成员的派生标记（技术要点四：创建链据此跳过缩略图生成）。
 type structureWork struct {
-	// Key 为作品键（"f:"+主文件相对路径，与选择域的作品键同形）。
+	// Key 为候选稳定键（structureRuleWorkKey——规则 ID＋主导文件相对路径；
+	// 单文件作品为 structureSingleFileWorkKey 独立命名空间，与选择域的作品键
+	// 同形）。同一字面路径经不同规则成件时各自保留候选、按键寻址。
 	Key string
 	// RuleID 为产出本作品的规则 ID；单文件作品为空串（非规则产物）。
 	RuleID string
@@ -182,6 +199,37 @@ type structureMatchResult struct {
 	// 结构匹配已算出的各卡命中上下文、不重求值；与求值输入按下标对位）。进程
 	// 内求值产物：不进快照投影（snapStructWorksOf 等转换只取清单字段）。
 	hits *structureHitLedger
+	// WorkDecls 为每候选提取声明（跨规则隔离面）：候选稳定键 → 本规则对该候选
+	// 各成员文件按所引用卡产出的声明序列（动作序×成员序）。同一共享轨文件被
+	// 多条规则各自提取时，各候选只取本规则的值。
+	WorkDecls map[string][]MetadataDeclaration
+	// Conflicts 为冲突组（按规范化主导文件身份归组）：解析步骤对规则候选的主导
+	// 文件生成与本地作品 ID 同源的比较键，同键候选汇集一组（组序=身份键首见序，
+	// 组内候选按作品清单序）。
+	Conflicts []structureConflictGroup
+	// Unresolved 为身份不可识别的规则候选（保留具体源路径的数据面；展示归呈现
+	// 层）。产出序=作品清单序。
+	Unresolved []structureUnresolvedCandidate
+}
+
+// structureConflictGroup 冲突组：按规范化主导文件身份归组的候选集合。同一实际
+// 文件（符号链接入口、盘符别名）解析出同一身份键，共享轨不构成冲突——只有
+// 主导文件同键的候选进同组。
+type structureConflictGroup struct {
+	// IdentityKey 为规范化主导文件身份比较键（与本地作品 ID 同源的预摘要形态）。
+	IdentityKey string
+	// CandidateKeys 为组内候选稳定键（作品清单序）。
+	CandidateKeys []string
+}
+
+// structureUnresolvedCandidate 身份不可识别的候选：候选稳定键、主导文件相对
+// 路径与具体源路径（扫描入口的完整路径）随候选保留，供处理面定位；Reason 为
+// 解析失败原因。
+type structureUnresolvedCandidate struct {
+	CandidateKey string
+	MainFile     string
+	SourcePath   string
+	Reason       string
 }
 
 // structureCardHit 一张卡对一份文件的命中事实（决策22 取值基座）：命中求值
@@ -414,9 +462,13 @@ type structureMatcher struct {
 	// hits 为各卡命中上下文的登记面（提取求值一步的取值基座，决策22——结构
 	// 匹配已算出的各卡命中上下文在此留账，提取求值复用、不重求值）。
 	hits *structureHitLedger
-	// claimed 为跨规则的认领面（先到先得：已被在先规则纳入的文件不再参与
-	// 后续作品规则——与聚合段同一取向）。
-	claimed []bool
+	// workClaimed 为已被规则作品纳入的文件（主导或任一轨成员）：默认单文件成件
+	// 的排除面。作品规则之间不互斥——各规则独立求命中，同一文件可同时是多条
+	// 规则的成员或不同规则的候选主导（冲突归组裁决）。
+	workClaimed []bool
+	// noteClaimed 为说明来源/作品集说明文件命中的文件：只排除默认单文件成件
+	//——显式作品规则照常可将其用作资源轨或候选主导，并照常查主导冲突。
+	noteClaimed []bool
 	// fileIdx 为相对路径 → 输入下标（作品集成员条件按作品主文件回取求值面）。
 	fileIdx map[string]int
 	// workKeys 为作品键 → 作品清单下标。
@@ -443,7 +495,8 @@ func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *Librar
 		groupKeys:       groupKeys,
 		res:             &structureMatchResult{Files: make([]structureFileNote, len(files))},
 		hits:            &structureHitLedger{work: make(map[string]*structureWorkHits), workset: make(map[string]*structureWorksetHits)},
-		claimed:         make([]bool, len(files)),
+		workClaimed:     make([]bool, len(files)),
+		noteClaimed:     make([]bool, len(files)),
 		fileIdx:         make(map[string]int, len(files)),
 		workKeys:        make(map[string]int, len(files)),
 		workMembers:     make(map[int]map[string][]string),
@@ -540,12 +593,10 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 	if mainIdx < 0 {
 		return // 主文件轨声明缺失，无从成件（锚定停用的双保险）
 	}
-	// 逐轨求命中（先前规则已认领的文件不参与本规则）。
+	// 逐轨求命中（作品规则之间不互斥——各规则独立求命中，同一文件可在多条
+	// 规则下各归其位；规则内的轨位先后由下方 takenRole 裁）。
 	trackCtx := make([][]*ParseContext, len(m.files))
 	for i := range m.files {
-		if m.claimed[i] {
-			continue
-		}
 		in := structureMatchInputOf(m.surface, m.files[i])
 		trackCtx[i] = make([]*ParseContext, len(s.Tracks))
 		for t := range tracks {
@@ -582,7 +633,7 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 	var groupOrder []string
 	groups := make(map[string]*workGroup)
 	for i := range m.files {
-		if m.claimed[i] || trackCtx[i][mainIdx] == nil {
+		if trackCtx[i][mainIdx] == nil {
 			continue
 		}
 		key, value, ok := structureIdentityValue(tracks[mainIdx].decl.Identity, trackCtx[i][mainIdx], tracks[mainIdx].decl.Rows, &m.files[i])
@@ -597,12 +648,14 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 		}
 		g.mains = append(g.mains, i)
 	}
-	// 每份主文件各成一件作品；同组的其余轨的文件随后挂到这几件上。
+	// 每份主文件各成一件作品；同组的其余轨的文件随后挂到这几件上。主文件在本
+	// 规则内独占主文件位（takenRole 先占——不再参与本规则其余轨）。
+	takenRole := make([]bool, len(m.files))
 	for _, key := range groupOrder {
 		g := groups[key]
 		for _, mi := range g.mains {
 			w := structureWork{
-				Key:      "f:" + m.files[mi].RelPath,
+				Key:      structureRuleWorkKey(rule.ID, m.files[mi].RelPath),
 				RuleID:   rule.ID,
 				WorkType: s.WorkType,
 				MainFile: m.files[mi].RelPath,
@@ -612,22 +665,21 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 			m.workKeys[w.Key] = wi
 			g.works = append(g.works, wi)
 			m.workMembers[wi] = map[string][]string{mainRole: {m.files[mi].RelPath}}
-			m.claimed[mi] = true
+			takenRole[mi] = true
+			m.workClaimed[mi] = true
 			m.fileAttachMain(mi, w.Key, mainRole)
 			putTrack(mi, mainRole, mainIdx)
 		}
 	}
 	// 其余轨按标识值挂到同组作品（轨在声明序内先到先得——一文件一轨角色）；
-	// 组缺席的命中不挂（CG：未成件注记退役）。主文件轨在本规则内独占：主文件
-	// 命中不再参与其余轨。
-	takenRole := make([]bool, len(m.files))
+	// 组缺席的命中不挂（CG：未成件注记退役）。
 	for t := range tracks {
 		if t == mainIdx || tracks[t].pattern == nil {
 			continue
 		}
 		role := tracks[t].decl.Role
 		for i := range m.files {
-			if m.claimed[i] || takenRole[i] || trackCtx[i][t] == nil {
+			if takenRole[i] || trackCtx[i][t] == nil {
 				continue
 			}
 			// 本轨各算各的标识（决策17）：值落在某组主文件的标识值上即挂到
@@ -641,7 +693,7 @@ func (m *structureMatcher) applyWorkRule(rule *RuleEntry) {
 				continue
 			}
 			takenRole[i] = true
-			m.claimed[i] = true
+			m.workClaimed[i] = true
 			for _, wi := range g.works {
 				m.workMembers[wi][role] = append(m.workMembers[wi][role], m.files[i].RelPath)
 			}
@@ -731,8 +783,10 @@ func (m *structureMatcher) applyNoteRules(rules []RuleEntry) {
 				if sourcePat.Evaluate(in, m.lib, sctx) {
 					sources = append(sources, sideHit{idx: i, ctx: sctx})
 					touch[i] = true
-					// 说明文件记认领（不导入）与行注记登记（规则 ID，档案序去重）。
-					m.claimed[i] = true
+					// 说明文件记认领（只排除默认单文件成件——显式作品规则仍可
+					// 将其用作资源轨或候选主导）与行注记登记（规则 ID，档案序
+					// 去重）。
+					m.noteClaimed[i] = true
 					n := &m.res.Files[i]
 					if !slices.Contains(n.NoteRuleIDs, rule.ID) {
 						n.NoteRuleIDs = append(n.NoteRuleIDs, rule.ID)
@@ -844,12 +898,13 @@ func structureNoteCapture(ctx *ParseContext, rows []CondxRow, name string, occur
 	return "", false
 }
 
-// applySingleFileScope 单文件作品段：没被任何规则认领且扩展名在单文件作品范围
-// 表内的文件各自成单文件作品（类型与主角色取自范围表）；范围外文件不在此成件
-// （行注记维持不在导入范围）。
+// applySingleFileScope 单文件作品段：没被任何规则作品纳入、也不是说明来源命中
+// （两类命中只排除默认单文件成件——显式作品规则仍可使用这些文件）且扩展名在
+// 单文件作品范围表内的文件各自成单文件作品（类型与主角色取自范围表）；范围外
+// 文件不在此成件（行注记维持不在导入范围）。
 func (m *structureMatcher) applySingleFileScope() {
 	for i := range m.files {
-		if m.claimed[i] {
+		if m.workClaimed[i] || m.noteClaimed[i] {
 			continue
 		}
 		row, ok := singleFileScopeOfName(m.files[i].FileName)
@@ -857,14 +912,13 @@ func (m *structureMatcher) applySingleFileScope() {
 			continue
 		}
 		w := structureWork{
-			Key:      "f:" + m.files[i].RelPath,
+			Key:      structureSingleFileWorkKey(m.files[i].RelPath),
 			WorkType: row.resourceType,
 			MainFile: m.files[i].RelPath,
 			Tracks:   []structureTrackMembers{{Role: row.mainRole, Files: []string{m.files[i].RelPath}}},
 		}
 		m.res.Works = append(m.res.Works, w)
 		m.workKeys[w.Key] = len(m.res.Works) - 1
-		m.claimed[i] = true
 		m.fileAttachMain(i, w.Key, row.mainRole)
 	}
 }
@@ -1107,7 +1161,7 @@ func (m *structureMatcher) applyWorksetNoteClaims(rules []RuleEntry) {
 				if !sources[ni].Evaluate(in, m.lib, ctx) {
 					continue
 				}
-				m.claimed[i] = true
+				m.noteClaimed[i] = true
 				if !slices.Contains(m.res.Files[i].WorksetNoteRuleIDs, rule.ID) {
 					m.res.Files[i].WorksetNoteRuleIDs = append(m.res.Files[i].WorksetNoteRuleIDs, rule.ID)
 				}
@@ -1468,6 +1522,124 @@ func structureExtractionDeclarations(res *structureMatchResult, files []ScanFile
 		return nil
 	}
 	return out
+}
+
+// applyWorkDeclarations 每候选提取声明（跨规则隔离面）：同一共享轨文件被多条
+// 规则各自成件时，各候选只收本规则提取动作产出的声明——按候选稳定键归集（
+// 作品清单序×动作序×轨序×轨内文件序），与本文件级归集（structureExtraction-
+// Declarations——逐文件接线面）并存，识别清单按候选键寻址各自的值。结果写入
+// res.WorkDecls。
+func (res *structureMatchResult) applyWorkDeclarations(files []ScanFile, rules []RuleEntry) {
+	if res == nil || res.hits == nil {
+		return
+	}
+	idxByRel := make(map[string]int, len(files))
+	for i := range files {
+		idxByRel[files[i].RelPath] = i
+	}
+	for wi := range res.Works {
+		w := &res.Works[wi]
+		if w.RuleID == "" {
+			continue // 单文件作品无规则提取动作
+		}
+		wh := res.hits.work[w.RuleID]
+		if wh == nil {
+			continue
+		}
+		for ri := range rules {
+			rule := &rules[ri]
+			if rule.ID != w.RuleID || !rule.Enabled || rule.Structure == nil {
+				continue
+			}
+			for _, action := range rule.Extractions {
+				if action.From != FromCapture || action.Card == nil || action.Card.TrackRole == "" {
+					continue
+				}
+				for _, t := range w.Tracks {
+					if t.Role != action.Card.TrackRole {
+						continue
+					}
+					for _, rel := range t.Files {
+						fi, ok := idxByRel[rel]
+						if !ok {
+							continue
+						}
+						hit, ok := wh.track[fi][action.Card.TrackRole]
+						if !ok {
+							continue
+						}
+						for _, v := range structureHitCapture(hit, action.CaptureName) {
+							if res.WorkDecls == nil {
+								res.WorkDecls = make(map[string][]MetadataDeclaration)
+							}
+							res.WorkDecls[w.Key] = append(res.WorkDecls[w.Key], MetadataDeclaration{
+								Dimension: action.Dimension, Value: v, Source: SourceFilename,
+								RoleName: action.RoleName, RuleID: rule.ID,
+							})
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// resolveStructConflicts 冲突归组（按规范化主导文件身份）：对规则候选的主导文件
+// 逐个经 resolve 生成与本地作品 ID 同源的实际身份比较键，同键候选汇集一组
+// （组序=身份键首见序、组内候选按作品清单序）；解析失败的候选记入未识别清单
+// 并保留具体源路径（数据面——单文件候选与规则候选无共享主导的可能〔范围表
+// 排除面〕，不参与归组）。files 为匹配面（与文件行注记同序，主导文件按相对
+// 路径回取扫描完整路径）。
+func (res *structureMatchResult) resolveStructConflicts(files []ScanFile, resolve func(fullPath string) (string, error)) {
+	if res == nil || resolve == nil {
+		return
+	}
+	idxByRel := make(map[string]int, len(files))
+	for i := range files {
+		idxByRel[files[i].RelPath] = i
+	}
+	type group struct {
+		key    string
+		cands  []string
+		placed bool
+	}
+	var order []string
+	groups := make(map[string]*group)
+	for wi := range res.Works {
+		w := &res.Works[wi]
+		if w.RuleID == "" {
+			continue
+		}
+		fi, ok := idxByRel[w.MainFile]
+		if !ok {
+			continue
+		}
+		full := files[fi].Path
+		if full == "" {
+			continue // 匹配面无扫描完整路径（无定位面的防御形态），不归组
+		}
+		key, err := resolve(full)
+		if err != nil {
+			res.Unresolved = append(res.Unresolved, structureUnresolvedCandidate{
+				CandidateKey: w.Key, MainFile: w.MainFile, SourcePath: full, Reason: err.Error(),
+			})
+			continue
+		}
+		g := groups[key]
+		if g == nil {
+			g = &group{key: key}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.cands = append(g.cands, w.Key)
+	}
+	for _, key := range order {
+		g := groups[key]
+		if len(g.cands) < 2 {
+			continue // 组内唯一候选无争用，不落冲突组
+		}
+		res.Conflicts = append(res.Conflicts, structureConflictGroup{IdentityKey: key, CandidateKeys: g.cands})
+	}
 }
 
 // structureRuleHitFileSets 结构规则命中件集的纯函数投影（决策23 预览命中数的

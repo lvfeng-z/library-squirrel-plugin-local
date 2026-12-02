@@ -322,6 +322,10 @@ func TestCollectWorkSetOrderUpdatesSourcesAndGuards(t *testing.T) {
 		RuleID: "ws-seq", IdentityValue: "序列", Name: "集甲",
 		MemberWorkKeys: []string{workKeyPrefixFile + seqRel, workKeyPrefixFile + loneRel},
 	})
+	// 集名快照按主文件相对路径反查作品键寻址（作品清单的 MainFile 面）。
+	snap.Works = append(snap.Works,
+		SnapStructWork{Key: workKeyPrefixFile + seqRel, MainFile: seqRel},
+		SnapStructWork{Key: workKeyPrefixFile + loneRel, MainFile: loneRel})
 	snap.Groups = append(snap.Groups, SnapGroup{DirRelKey: "混合", Key: "序列", Members: []SnapGroupMember{
 		{RelPath: retiredRel, Seq: 1, SeqText: "1"},
 		{RelPath: assignedRel, Seq: 2, SeqText: "02"},

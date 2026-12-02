@@ -29,7 +29,7 @@ func ceDeclare(t *testing.T, rel, hash string, sw *SnapStructWork, ws *SnapStruc
 		Hash:          hash,
 		WorkID:        hash,
 	}
-	applyWorkSnapshotCarrier(fp, workSnapshotCarrierOf(sw, ws, "f:"+rel))
+	applyWorkSnapshotCarrier(fp, workSnapshotCarrierOf(sw, ws, sw.Key))
 	data, err := json.Marshal(fp)
 	if err != nil {
 		t.Fatalf("序列化测试 PluginData 失败: %v", err)
@@ -84,10 +84,10 @@ func TestCECoverDeclarationSingleAndMulti(t *testing.T) {
 		files := []ScanFile{smFile("画集/甲.jpg"), smFile("画集/封面.jpg")}
 		res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
 		ws := ceWorksetOf(t, res, "画集")
-		if ws.CoverWorkKey != "f:画集/封面.jpg" || ws.CoverHitCount != 1 {
+		if ws.CoverWorkKey != "fs:画集/封面.jpg" || ws.CoverHitCount != 1 {
 			t.Fatalf("识别期封面应命中一件（复用的求值结论）: %+v", ws)
 		}
-		cover := ceDeclare(t, "画集/封面.jpg", "hash-封面", ptrWork(ceWorkOf(t, res, "f:画集/封面.jpg")), &ws)
+		cover := ceDeclare(t, "画集/封面.jpg", "hash-封面", ptrWork(ceWorkOf(t, res, "fs:画集/封面.jpg")), &ws)
 		if len(cover.WorkSets) != 1 {
 			t.Fatalf("封面作品应声明一条集: %+v", cover.WorkSets)
 		}
@@ -100,7 +100,7 @@ func TestCECoverDeclarationSingleAndMulti(t *testing.T) {
 				cover.Work.SiteWorkId, cover.WorkSets[0].CoverSiteWorkId)
 		}
 		// 非封面成员同属该集，但不带封面声明（仍带集简介等集侧元数据）。
-		other := ceDeclare(t, "画集/甲.jpg", "hash-甲", ptrWork(ceWorkOf(t, res, "f:画集/甲.jpg")), &ws)
+		other := ceDeclare(t, "画集/甲.jpg", "hash-甲", ptrWork(ceWorkOf(t, res, "fs:画集/甲.jpg")), &ws)
 		if other.WorkSets[0].CoverSiteWorkId != nil {
 			t.Fatalf("非封面成员不得带 CoverSiteWorkId: %+v", other.WorkSets[0])
 		}
@@ -111,11 +111,11 @@ func TestCECoverDeclarationSingleAndMulti(t *testing.T) {
 		res := matchStructures(files, files, []RuleEntry{makeRule([]CondxRow{smFileExtRow(`{任意}`, ".jpg")})},
 			nil, smTypeIndex(), nil)
 		ws := ceWorksetOf(t, res, "画集")
-		if ws.CoverWorkKey != "f:画集/b.jpg" || ws.CoverHitCount != 3 {
+		if ws.CoverWorkKey != "fs:画集/b.jpg" || ws.CoverHitCount != 3 {
 			t.Fatalf("多件命中应取成员序第一件并记命中 3 件: %+v", ws)
 		}
 		for _, rel := range []string{"画集/b.jpg", "画集/a.jpg", "画集/c.jpg"} {
-			resp := ceDeclare(t, rel, "hash-"+rel, ptrWork(ceWorkOf(t, res, "f:"+rel)), &ws)
+			resp := ceDeclare(t, rel, "hash-"+rel, ptrWork(ceWorkOf(t, res, structureSingleFileWorkKey(rel))), &ws)
 			got := resp.WorkSets[0].CoverSiteWorkId
 			if rel == "画集/b.jpg" {
 				if got == nil || *got != "hash-"+rel {
@@ -154,7 +154,7 @@ func TestCESetDescriptionDeclarationNotePriority(t *testing.T) {
 		t.Fatalf("识别期简介应来自说明文件正文（复用的求值结论）: %+v", ws)
 	}
 	for _, rel := range []string{"无题 第1话.mp4", "无题 第2话.mp4"} {
-		resp := ceDeclare(t, rel, "hash-"+rel, ptrWork(ceWorkOf(t, res, "f:"+rel)), &ws)
+		resp := ceDeclare(t, rel, "hash-"+rel, ptrWork(ceWorkOf(t, res, structureSingleFileWorkKey(rel))), &ws)
 		got := resp.WorkSets[0].SiteWorkSetDescription
 		if got == nil || *got != "说明文件正文" {
 			t.Fatalf("%s 的集声明应带说明文件正文（优先于提取值「无题」），实得 %v", rel, got)
@@ -165,7 +165,7 @@ func TestCESetDescriptionDeclarationNotePriority(t *testing.T) {
 	blank[2].CompanionText = "   "
 	res = matchStructures(blank, blank, []RuleEntry{rule}, nil, smTypeIndex(), nil)
 	ws = ceWorksetOf(t, res, "无题")
-	resp := ceDeclare(t, "无题 第1话.mp4", "hash-b1", ptrWork(ceWorkOf(t, res, "f:无题 第1话.mp4")), &ws)
+	resp := ceDeclare(t, "无题 第1话.mp4", "hash-b1", ptrWork(ceWorkOf(t, res, "fs:无题 第1话.mp4")), &ws)
 	if got := resp.WorkSets[0].SiteWorkSetDescription; got == nil || *got != "无题" {
 		t.Fatalf("正文缺席时应声明提取值「无题」，实得 %v", got)
 	}
@@ -356,8 +356,8 @@ func TestCEWorkSiteTimesDeclarationZeroOmitted(t *testing.T) {
 // 的两时间仍填——时间对象是作品不是集。
 func TestCEWorksetDeclarationNoAuthorNoTimes(t *testing.T) {
 	resp := ceDeclare(t, "画集/封面.jpg", "hash-封面",
-		&SnapStructWork{SiteUploadTimeMs: 111, SiteUpdateTimeMs: 222},
-		&SnapStructWorkset{Name: "画集", SetDescription: "画集简介", CoverWorkKey: "f:画集/封面.jpg", CoverHitCount: 1})
+		&SnapStructWork{Key: "fs:画集/封面.jpg", SiteUploadTimeMs: 111, SiteUpdateTimeMs: 222},
+		&SnapStructWorkset{Name: "画集", SetDescription: "画集简介", CoverWorkKey: "fs:画集/封面.jpg", CoverHitCount: 1})
 	if len(resp.WorkSets) != 1 {
 		t.Fatalf("应声明一条集: %+v", resp.WorkSets)
 	}

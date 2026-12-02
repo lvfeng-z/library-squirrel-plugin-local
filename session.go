@@ -147,6 +147,11 @@ type WorkbenchSession struct {
 	// 集为默认聚合单元（集聚合由前端按选择域展开为成员作品键）。创建成功后清空，
 	// 赋值与快照保留。
 	Selection []string `json:"selection,omitempty"`
+	// Arbitrations 主导文件冲突组的裁决（一文件多作品归属方案·阶段2）：冲突组
+	// 身份键 → 裁决记录（保留候选作品键 + 裁决时点组内候选集）。裁决在当前导入
+	// 会话内保存（不跨会话）；重识别落快照时按组是否变化对账沿用
+	//（CompleteRecognitionWithDiff → reconcileArbitrations）。
+	Arbitrations map[string]WorkbenchArbitration `json:"arbitrations,omitempty"`
 	// IgnoredCandidates 已忽略的集名候选目标键（Source+Dir+Key 稳定串，阶段5）：
 	// 忽略=会话态，重识别时对应候选移出快照主清单进 ignoredCandidates 分仓。
 	IgnoredCandidates []string `json:"ignoredCandidates,omitempty"`
@@ -1281,6 +1286,9 @@ func (m *SessionManager) CompleteRecognitionWithDiff(root string, snapshot *Reco
 		sess.Snapshot = snapshot
 		sess.ProfileDigest = snapshot.ProfileDigest
 		sess.LastDiff = diff
+		// 冲突裁决对账（随快照换代单次写原子完成）：组身份键与候选集均不变的
+		// 裁决沿用，其余丢弃重新待裁（只剩一件候选=冲突自然解除）
+		sess.Arbitrations = reconcileArbitrations(sess.Arbitrations, snapshot.Conflicts)
 		return nil
 	})
 }
@@ -1626,6 +1634,7 @@ const (
 	workbenchActionSetSelection        = "setSelection"        // 全量替换资源选择集（作品键）
 	workbenchActionCreateTasks         = "createTasks"         // 创建编排（异步：对账→置标记→goroutine 创建；立即应答 started，进度与终态经 createProgress/createDone 事件推送）
 	workbenchActionCancelCreate        = "cancelCreate"        // 取消在途创建（甲3/决策3：置取消位→verify/发射循环收流→宿主未收批回滚；应答 cancelState=cancelling/completed/idle）
+	workbenchActionArbitrateConflict   = "arbitrateConflict"   // 冲突组裁决/改选确认（target=组身份键、keptWork=保留候选；改选联动从勾选移除失去资格的原保留候选）
 
 	// —— 集名候选族（作品集识别强化 批次三阶段5）——
 	workbenchActionIgnoreCandidate  = "ignoreCandidate"         // 集名候选忽略（会话态分仓；target 寻址）
@@ -1753,6 +1762,13 @@ type workbenchFrontendRequest struct {
 	// TaskName createTasks 的自定义任务名（可选，空/全空白=后端默认名兜底；
 	// 前端阶段2 的名称确认对话框接入，本阶段先通后端链路）。
 	TaskName string `json:"taskName,omitempty"`
+	// SkipConflicts createTasks 的「跳过有冲突组」方向：创建前复核发现所选作品
+	// 涉及未裁决冲突组时，缺省（假）回告冲突提示数据面不发起创建；真=跳过未
+	// 裁决组，仅以其余已选且可创建的作品产出任务（跳过不写入裁决；余下为空=
+	// 不产出任务）。
+	SkipConflicts bool `json:"skipConflicts,omitempty"`
+	// KeptWork arbitrateConflict 的保留候选作品稳定键（target=组身份键）。
+	KeptWork string `json:"keptWork,omitempty"`
 
 	// —— 规则管理族载荷（规则子页）——
 	// Rule saveRule 的完整规则条目 JSON 与 previewRule 的规则草稿 JSON
@@ -1822,6 +1838,10 @@ type workbenchFrontendResponse struct {
 	// 器（动作已生效而应答丢失、UI 误报失败），2026-10-31 收口：变更类动作
 	// 应答一律不再携带 decisions 全量投影，选择族以本轻量回执供前端回读。
 	Selection []string `json:"selection,omitempty"`
+	// CreateConflicts createTasks 动作的未裁决冲突提示数据面（回告时未发起创建，
+	// started 缺省假）：涉及组清单与将跳过的作品键，供「取消创建/跳过有冲突组」
+	// 确认（弹窗呈现归阶段3）；跳过=以 skipConflicts 重发 createTasks。
+	CreateConflicts *createConflictPrompt `json:"createConflicts,omitempty"`
 	// Assignment assign/clearAssignment 后该文件的赋值呈现（清除后为空）。
 	Assignment *workbenchAssignmentView `json:"assignment,omitempty"`
 	// Affected assignDir/clearDirAssignments 的生效文件计数（目录赋值合并写
@@ -1891,9 +1911,11 @@ type workbenchSessionDecisionsView struct {
 	// 条目数（决策①A）。
 	Assignments []workbenchAssignmentView `json:"assignments,omitempty"`
 	// Ignored 已忽略项；Selection 已选定为任务的作品键集合（两类前缀见
-	// selection.go——作品原子，半作品不可表达）。
-	Ignored   []string `json:"ignored,omitempty"`
-	Selection []string `json:"selection,omitempty"`
+	// selection.go——作品原子，半作品不可表达）；Arbitrations 冲突组裁决表
+	//（组身份键 → 保留候选，已裁决项呈现与改选寻址的数据面）。
+	Ignored      []string                        `json:"ignored,omitempty"`
+	Selection    []string                        `json:"selection,omitempty"`
+	Arbitrations map[string]WorkbenchArbitration `json:"arbitrations,omitempty"`
 }
 
 // workbenchAssignmentView 会话赋值的前端呈现形态。
@@ -1932,6 +1954,7 @@ func decisionsViewOf(sess *WorkbenchSession) *workbenchSessionDecisionsView {
 	}
 	view.Ignored = append(view.Ignored, sess.Ignored...)
 	view.Selection = append(view.Selection, sess.Selection...)
+	view.Arbitrations = sess.Arbitrations
 	return view
 }
 
@@ -2474,7 +2497,9 @@ func (m *SessionManager) panoramaPageOf(sess *WorkbenchSession, req workbenchFro
 			pan.Dirs, pan.Groups, pan.Candidates, pan.IgnoredCandidates, pan.ConfirmedCandidates, pan.Pending, pan.Works, pan.Worksets =
 				nil, nil, nil, nil, nil, nil, nil, nil
 			page.panorama = &pan
-			page.decisions = &workbenchSessionDecisionsView{}
+			// 决策态容器每页随答：三清单页片由装配器按区间落页；裁决表（已裁决项
+			// 呈现与改选寻址的数据面）随容器整答
+			page.decisions = &workbenchSessionDecisionsView{Arbitrations: dec.Arbitrations}
 			if hasDiff {
 				page.diff = &SnapDiff{Changed: []SnapDiffEntry{}, Added: []SnapDiffEntry{}, Removed: []SnapDiffEntry{}}
 			} else {
@@ -2499,11 +2524,12 @@ func (m *SessionManager) panoramaPageOf(sess *WorkbenchSession, req workbenchFro
 		// 聚合作品级并入索引一次建齐（页内逐条投影与全量投影 panoramaViewOf
 		// 同一实现与同一索引，逐条全等）
 		contentDecls := workContentDeclsByWork(snap)
+		mainKeyByRel := workMainKeyByRel(snap)
 		projected := make([]SnapFile, 0, 64)
 		projectAt := func(i int) SnapFile {
 			f := snap.Files[i]
 			f.StructClues = StructCluesOf(snap.RootPath, f.RelPath, f.FileName)
-			f = projectWorkMergedFile(f, contentDecls)
+			f = projectWorkMergedFile(f, contentDecls, mainKeyByRel)
 			return f
 		}
 		end := panoramaPackEnd(func(i int) int {
@@ -2881,18 +2907,32 @@ func (m *SessionManager) HandleFrontendRequest(data []byte) {
 	case workbenchActionCreateTasks:
 		// 异步化（设计 C）：守卫链通过后立即应答「已开始创建」，创建 RPC 在独立
 		// goroutine 执行（订阅循环不再被长创建阻塞），进度与终态经
-		// createProgress/createDone 事件推送
-		started, err := m.ApplyCreateTasks(req.Root, req.TaskName)
+		// createProgress/createDone 事件推送；所选作品涉及未裁决冲突组且未带
+		// skipConflicts 时回告冲突提示数据面、不发起创建（取消=前端不再发起，
+		// 跳过=带 skipConflicts 重发）
+		started, conflicts, err := m.ApplyCreateTasks(req.Root, req.TaskName, req.SkipConflicts)
 		if err != nil {
 			resp.OK, resp.Error = false, err.Error()
 			break
 		}
 		resp.Started = started
+		resp.CreateConflicts = conflicts
 		// 轻量回执：立即应答时创建在途、选择集尚未清空——前端凭本回执回读
 		// 选择态（此刻的真值）；清空随 createDone 成功态发生
 		if sess, err := m.SessionOf(req.Root); err == nil {
 			resp.Selection = sess.Selection
 		}
+	case workbenchActionArbitrateConflict:
+		// 冲突组裁决/改选确认（逐组）：target=组身份键、keptWork=保留候选；
+		// 改选联动从当前勾选移除失去创建资格的原保留候选（轻量回执供前端回读
+		// 勾选态——取消改选=前端不发起本动作，原裁决与勾选保持不变）
+		sess, err := m.ArbitrateConflict(req.Root, req.Target, req.KeptWork)
+		if err != nil {
+			resp.OK, resp.Error = false, err.Error()
+			break
+		}
+		resp.Session = summarizeSession(sess)
+		resp.Selection = sess.Selection
 	case workbenchActionCancelCreate:
 		// 取消在途创建（甲3/决策3）：创建在独立 goroutine，请求循环可自由应答——
 		// 受理结论三态：cancelling=取消已受理（终态经 createDone 事件）、completed=

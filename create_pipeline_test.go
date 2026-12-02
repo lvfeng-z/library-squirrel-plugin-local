@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -619,8 +620,8 @@ func newCreateChainFixture(t *testing.T, onItem func(int), preConsume func(), on
 func selectAllFive(t *testing.T, m *SessionManager, root string) {
 	t.Helper()
 	if _, err := m.SetSelection(root, []string{
-		"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg", "f:已识别/【作者A】标题1.jpg",
-		"f:序列/前缀名_001.jpg", "f:序列/前缀名_002.jpg", "f:序列/前缀名_003.jpg",
+		"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg", "fs:已识别/【作者A】标题1.jpg",
+		"fs:序列/前缀名_001.jpg", "fs:序列/前缀名_002.jpg", "fs:序列/前缀名_003.jpg",
 	}); err != nil {
 		t.Fatalf("写入选择集失败: %v", err)
 	}
@@ -632,7 +633,7 @@ func waitForRunGateOpen(t *testing.T, m *SessionManager, root string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := m.ApplyCreateTasks(root, ""); err == nil || !strings.Contains(err.Error(), "创建进行中") {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "创建进行中") {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -653,7 +654,7 @@ func TestCancelCreateMidEmission(t *testing.T) {
 	ctx.fetcher.childrenBatchCountLimit = 1 // 单子行成批：首批尽早发射
 	selectAllFive(t, m, root)
 
-	started, err := m.ApplyCreateTasks(root, "取消批次")
+	started, _, err := m.ApplyCreateTasks(root, "取消批次", false)
 	if err != nil || !started {
 		t.Fatalf("创建编排应立即应答已开始: started=%v err=%v", started, err)
 	}
@@ -704,7 +705,7 @@ func TestCancelCreateZeroEmission(t *testing.T) {
 		var ctx *hookedHostCtx
 		root, m, ctx := newCreateChainFixture(t, nil, func() { ctx.cancelNow() }, nil)
 		selectAllFive(t, m, root)
-		if started, err := m.ApplyCreateTasks(root, ""); err != nil || !started {
+		if started, _, err := m.ApplyCreateTasks(root, "", false); err != nil || !started {
 			t.Fatalf("创建编排应立即应答已开始: %v / %v", started, err)
 		}
 		done := waitForWorkbenchEvent(t, ctx, workbenchEventCreateDone)
@@ -746,7 +747,7 @@ func TestCancelAfterCommitPointAnswerCompleted(t *testing.T) {
 	var ctx *hookedHostCtx
 	root, m, ctx := newCreateChainFixture(t, nil, nil, func() { ctx.cancelNow() }) // 流收完=末批 last 已发后
 	selectAllFive(t, m, root)
-	if started, err := m.ApplyCreateTasks(root, "竞态批次"); err != nil || !started {
+	if started, _, err := m.ApplyCreateTasks(root, "竞态批次", false); err != nil || !started {
 		t.Fatalf("创建编排应立即应答已开始: %v / %v", started, err)
 	}
 	done := waitForWorkbenchEvent(t, ctx, workbenchEventCreateDone)
@@ -1020,5 +1021,452 @@ func TestEmitHeartbeatSurvivesChannelBackpressure(t *testing.T) {
 	}
 	if items != 25 || reason != "" || cancelled {
 		t.Fatalf("背压解除后发射应完整收尾：items=%d reason=%q cancelled=%v", items, reason, cancelled)
+	}
+}
+
+// —— 冲突裁决与创建校验（一文件多作品归属方案·阶段2）——
+
+// conflictSessionKeys 冲突裁决夹具的寻址键集（两规则候选共享同一主导文件 + 一件
+// 独立单文件作品）。
+type conflictSessionKeys struct {
+	groupIdentity string
+	keyA          string // rule-a 候选（共享主导文件）
+	keyB          string // rule-b 候选（共享主导文件）
+	lone          string // 独立单文件作品（无冲突）
+	mainRel       string
+}
+
+// conflictSessionSnapshot 冲突裁决夹具的快照（expanded 真=组内含第三规则候选
+// rule-c——组变化的「候选新增」形态）：候选各带本规则的标题提取声明（同维度
+// 互异值——跨规则隔离面的快照侧数据）。
+func conflictSessionSnapshot(root string, expanded bool) (*RecognitionSnapshot, conflictSessionKeys) {
+	keys := conflictSessionKeys{
+		groupIdentity: "identity-共享/main.mp4",
+		keyA:          "f:rule-a:共享/main.mp4",
+		keyB:          "f:rule-b:共享/main.mp4",
+		lone:          "fs:独立/单件.jpg",
+		mainRel:       "共享/main.mp4",
+	}
+	titleDecl := func(ruleID, value string) []SnapDecl {
+		return []SnapDecl{{Dimension: string(DimTitle), Value: value, Source: string(SourceFilename), RuleID: ruleID}}
+	}
+	snap := &RecognitionSnapshot{
+		SchemaVersion: recognitionSnapshotSchemaVersion, GeneratedAtMs: 1000, RootPath: root,
+		Works: []SnapStructWork{
+			{Key: keys.keyA, RuleID: "rule-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: keys.mainRel,
+				Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleVideoMain, Files: []string{keys.mainRel}}},
+				Decls:  titleDecl("rule-a", "甲规则标题")},
+			{Key: keys.keyB, RuleID: "rule-b", WorkType: sdkdto.ResourceTypeVideo, MainFile: keys.mainRel,
+				Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleVideoMain, Files: []string{keys.mainRel}}},
+				Decls:  titleDecl("rule-b", "乙规则标题")},
+			{Key: keys.lone, WorkType: sdkdto.ResourceTypeImage, MainFile: "独立/单件.jpg",
+				Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleImage, Files: []string{"独立/单件.jpg"}}}},
+		},
+		Conflicts: []SnapStructConflict{{IdentityKey: keys.groupIdentity, CandidateKeys: []string{keys.keyA, keys.keyB}}},
+		Files: []SnapFile{
+			{RelPath: keys.mainRel, FileName: "main.mp4", DirRelKey: "共享", State: snapStateIdentified},
+			{RelPath: "独立/单件.jpg", FileName: "单件.jpg", DirRelKey: "独立", State: snapStateIdentified},
+		},
+	}
+	if expanded {
+		keyC := "f:rule-c:共享/main.mp4"
+		snap.Works = append(snap.Works, SnapStructWork{
+			Key: keyC, RuleID: "rule-c", WorkType: sdkdto.ResourceTypeVideo, MainFile: keys.mainRel,
+			Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleVideoMain, Files: []string{keys.mainRel}}},
+			Decls:  titleDecl("rule-c", "丙规则标题"),
+		})
+		snap.Conflicts = []SnapStructConflict{{IdentityKey: keys.groupIdentity, CandidateKeys: []string{keys.keyA, keys.keyB, keyC}}}
+	}
+	return snap, keys
+}
+
+// conflictSessionFixture 冲突裁决与创建校验的真会话夹具：临时库根落盘实际文件，
+// 快照经 CreateSession+CompleteRecognition 真会话落库（裁决与创建复核走同一
+// 生产通路）。
+func conflictSessionFixture(t *testing.T, expanded bool) (string, *SessionManager, *workbenchTestCtx, conflictSessionKeys) {
+	t.Helper()
+	root := t.TempDir()
+	writeTestFile(t, root+"/共享/main.mp4", "v")
+	writeTestFile(t, root+"/独立/单件.jpg", "i")
+	ctx := &workbenchTestCtx{store: newFakeSessionStore()}
+	m := NewSessionManagerWithStore(ctx, nil, ctx.store)
+	snap, keys := conflictSessionSnapshot(root, expanded)
+	if _, err := m.CreateSession(root); err != nil {
+		t.Fatalf("建立会话失败: %v", err)
+	}
+	if _, err := m.CompleteRecognition(root, snap); err != nil {
+		t.Fatalf("注入冲突快照失败: %v", err)
+	}
+	return root, m, ctx, keys
+}
+
+// TestCreateConflictArbitrationGateAndSkip 创建前的冲突与裁决复核（退出标准①②③）：
+// 裁决未提交的候选选择写入即拒（该组两件均不可创建）；过期勾选（仲裁后重识别
+// 使候选组变化、裁决失效）触发未裁决提示——「取消创建」=提示应答后不再发起，
+// 零任务零标记零运行态残留；「跳过有冲突组」=仅以其余已选且可创建作品产出任务
+// （发射面复核同一推导源）；跳过后余下为空=不产出任务（运行态不残留）。
+func TestCreateConflictArbitrationGateAndSkip(t *testing.T) {
+	t.Run("未裁决候选勾选即拒与过期勾选触发提示", func(t *testing.T) {
+		root, m, ctx, keys := conflictSessionFixture(t, false)
+		// 裁决未提交：两件候选均不可创建（选择写入即拒，不部分落库）
+		if _, err := m.SetSelection(root, []string{keys.keyA}); err == nil || !strings.Contains(err.Error(), "冲突组") {
+			t.Fatalf("未裁决候选的勾选应被拒，实际 %v", err)
+		}
+		// 裁决 A 后可勾选 A；重识别组内新增第三候选 → 裁决失效（重新待裁），
+		// 已落库勾选成为过期勾选
+		if _, err := m.ArbitrateConflict(root, keys.groupIdentity, keys.keyA); err != nil {
+			t.Fatalf("裁决失败: %v", err)
+		}
+		if _, err := m.SetSelection(root, []string{keys.keyA, keys.lone}); err != nil {
+			t.Fatalf("保留候选勾选应放行: %v", err)
+		}
+		snap, _ := conflictSessionSnapshot(root, true)
+		snap.GeneratedAtMs = 2000
+		if _, err := m.CompleteRecognition(root, snap); err != nil {
+			t.Fatalf("重识别落库失败: %v", err)
+		}
+		sess, err := m.SessionOf(root)
+		if err != nil {
+			t.Fatalf("读取会话失败: %v", err)
+		}
+		if len(sess.Arbitrations) != 0 {
+			t.Fatalf("候选新增后裁决应失效（重新待裁），实际 %+v", sess.Arbitrations)
+		}
+		if strings.Join(sess.Selection, "|") != keys.keyA+"|"+keys.lone {
+			t.Fatalf("过期勾选在会话内保持原样（复核发生在创建前），实际 %v", sess.Selection)
+		}
+
+		// ① 取消创建：createTasks 回告未裁决提示、不发起（零任务零标记），勾选不动
+		started, prompt, err := m.ApplyCreateTasks(root, "", false)
+		if err != nil || started || prompt == nil {
+			t.Fatalf("未裁决组应回告提示且不发起: started=%v prompt=%+v err=%v", started, prompt, err)
+		}
+		if len(prompt.Groups) != 1 || prompt.Groups[0].IdentityKey != keys.groupIdentity ||
+			len(prompt.Groups[0].Candidates) != 3 {
+			t.Fatalf("提示应携带涉及冲突组（组内 3 候选），实际 %+v", prompt.Groups)
+		}
+		if prompt.Groups[0].Candidates[0].MainFile != keys.mainRel || prompt.Groups[0].Candidates[0].RuleID != "rule-a" {
+			t.Fatalf("提示候选应携带主导文件与规则 ID 的呈现数据面，实际 %+v", prompt.Groups[0].Candidates[0])
+		}
+		if strings.Join(prompt.Skipped, "|") != keys.keyA {
+			t.Fatalf("将跳过的作品应只含过期勾选的候选，实际 %v", prompt.Skipped)
+		}
+		if sess2, _ := m.SessionOf(root); strings.Join(sess2.Selection, "|") != keys.keyA+"|"+keys.lone {
+			t.Fatalf("取消路径不动勾选，实际 %v", sess2.Selection)
+		}
+		if ctx.createTaskCalls() != 0 || m.ConsumeWorkbenchCreateMarker(root) {
+			t.Fatalf("提示应答不得发起创建（零任务零标记），calls=%d", ctx.createTaskCalls())
+		}
+		// 分派面同语义：原始 JSON 请求回告 createConflicts 且 started 缺省假
+		m.HandleFrontendRequest([]byte(`{"seq":71,"action":"createTasks","root":` + jsonQuote(root) + `}`))
+		if resp := ctx.lastResponse(t); !resp.OK || resp.Started || resp.CreateConflicts == nil ||
+			len(resp.CreateConflicts.Groups) != 1 {
+			t.Fatalf("createTasks 应回告冲突提示数据面，实际 %+v", resp)
+		}
+	})
+	t.Run("跳过有冲突组仅产出可创建作品", func(t *testing.T) {
+		// 编排侧：跳过发起（仅可创建子集计数）
+		root, m, ctx, keys := conflictSessionFixture(t, false)
+		if _, err := m.ArbitrateConflict(root, keys.groupIdentity, keys.keyA); err != nil {
+			t.Fatalf("裁决失败: %v", err)
+		}
+		if _, err := m.SetSelection(root, []string{keys.keyA, keys.lone}); err != nil {
+			t.Fatalf("写入选择集失败: %v", err)
+		}
+		snap, _ := conflictSessionSnapshot(root, true)
+		snap.GeneratedAtMs = 2000
+		if _, err := m.CompleteRecognition(root, snap); err != nil {
+			t.Fatalf("重识别落库失败: %v", err)
+		}
+		started, prompt, err := m.ApplyCreateTasks(root, "跳过批次", true)
+		if err != nil || !started || prompt != nil {
+			t.Fatalf("跳过应发起创建: started=%v prompt=%+v err=%v", started, prompt, err)
+		}
+		if done := waitForWorkbenchEvent(t, ctx, workbenchEventCreateDone); !done.Success ||
+			!strings.Contains(done.Message, "1 件作品") {
+			t.Fatalf("跳过后应只按可创建子集计数收尾，实际 %+v", done)
+		}
+		// 发射面（同一推导源，独立夹具——编排成功会清理选择集）：过滤产出分支
+		// 只产出独立单件作品，过期勾选的候选被覆盖
+		root2, m2, ctx2, keys2 := conflictSessionFixture(t, false)
+		if _, err := m2.ArbitrateConflict(root2, keys2.groupIdentity, keys2.keyA); err != nil {
+			t.Fatalf("裁决失败: %v", err)
+		}
+		if _, err := m2.SetSelection(root2, []string{keys2.keyA, keys2.lone}); err != nil {
+			t.Fatalf("写入选择集失败: %v", err)
+		}
+		snap2, _ := conflictSessionSnapshot(root2, true)
+		snap2.GeneratedAtMs = 2000
+		if _, err := m2.CompleteRecognition(root2, snap2); err != nil {
+			t.Fatalf("重识别落库失败: %v", err)
+		}
+		resps := collectWorkbenchCreate(t, m2, ctx2, root2, "")
+		if len(resps) != 1 || strings.Join(responseChildNames(resps[0]), ",") != "单件.jpg" {
+			t.Fatalf("跳过语义的发射面应只含可创建作品，实际 %v", responseChildNames(resps[0]))
+		}
+		if want := fmt.Sprintf("本地导入 · %s · 1 件作品", filepath.Base(root2)); resps[0].TaskName != want {
+			t.Fatalf("发射面任务名应按可创建子集计数兜底 %q，实际 %q", want, resps[0].TaskName)
+		}
+	})
+	t.Run("跳过后无剩余不产出任务", func(t *testing.T) {
+		root, m, ctx, keys := conflictSessionFixture(t, false)
+		if _, err := m.ArbitrateConflict(root, keys.groupIdentity, keys.keyA); err != nil {
+			t.Fatalf("裁决失败: %v", err)
+		}
+		if _, err := m.SetSelection(root, []string{keys.keyA}); err != nil {
+			t.Fatalf("写入选择集失败: %v", err)
+		}
+		snap, _ := conflictSessionSnapshot(root, true)
+		snap.GeneratedAtMs = 2000
+		if _, err := m.CompleteRecognition(root, snap); err != nil {
+			t.Fatalf("重识别落库失败: %v", err)
+		}
+		// ③ 无剩余：跳过后余下为空 → 不生成任务（错误应答、零标记零调用）
+		started, prompt, err := m.ApplyCreateTasks(root, "", true)
+		if err == nil || started || prompt != nil || !strings.Contains(err.Error(), "无剩余") {
+			t.Fatalf("跳过后无剩余应错误应答不发起: started=%v prompt=%+v err=%v", started, prompt, err)
+		}
+		if ctx.createTaskCalls() != 0 || m.ConsumeWorkbenchCreateMarker(root) {
+			t.Fatalf("无剩余路径零任务零标记，calls=%d", ctx.createTaskCalls())
+		}
+		// 发起失败不残留运行态：随后不带跳过的发起应回到提示面（而非创建进行中拒绝）
+		if _, prompt, err := m.ApplyCreateTasks(root, "", false); err != nil || prompt == nil {
+			t.Fatalf("运行态应已释放（回到未裁决提示面）: prompt=%+v err=%v", prompt, err)
+		}
+	})
+}
+
+// TestCreateArbitrationSurvivalOnReRecognize 重识别的裁决沿用对账（退出标准④）：
+// 组身份键与候选集均不变→沿用（保留候选照常可创建）；候选新增/删除→不沿用
+// （重新待裁，过期勾选不可创建）；只剩一件候选→冲突自然解除（裁决随组消失）；
+// 主导身份改变（组身份键换代）→旧裁决丢弃、新组重新待裁。
+func TestCreateArbitrationSurvivalOnReRecognize(t *testing.T) {
+	root, m, _, keys := conflictSessionFixture(t, false)
+	arbitrate := func(kept string) {
+		t.Helper()
+		if _, err := m.ArbitrateConflict(root, keys.groupIdentity, kept); err != nil {
+			t.Fatalf("裁决失败: %v", err)
+		}
+	}
+	expectSurvived := func(want string) {
+		t.Helper()
+		sess, err := m.SessionOf(root)
+		if err != nil {
+			t.Fatalf("读取会话失败: %v", err)
+		}
+		arb, ok := sess.Arbitrations[keys.groupIdentity]
+		if !ok || arb.KeptWork != want {
+			t.Fatalf("裁决应沿用（保留 %s），实际 %+v", want, arb)
+		}
+		if _, err := m.SetSelection(root, []string{arb.KeptWork, keys.lone}); err != nil {
+			t.Fatalf("沿用的保留候选应可创建: %v", err)
+		}
+	}
+	expectDropped := func(label string, stillGrouped string) {
+		t.Helper()
+		sess, err := m.SessionOf(root)
+		if err != nil {
+			t.Fatalf("读取会话失败: %v", err)
+		}
+		if len(sess.Arbitrations) != 0 {
+			t.Fatalf("%s：裁决应丢弃重新待裁，实际 %+v", label, sess.Arbitrations)
+		}
+		if stillGrouped == "" {
+			return // 组已不在册（无未裁决组），无「仍属组」候选可断言
+		}
+		// 仍属未裁决组的候选过期勾选应经复核失效（被删候选已不在任何组，恢复可选）
+		if _, err := m.SetSelection(root, []string{stillGrouped}); err == nil || !strings.Contains(err.Error(), "冲突组") {
+			t.Fatalf("%s：过期勾选应经复核失效，实际 %v", label, err)
+		}
+	}
+	reRecognize := func(mutate func(snap *RecognitionSnapshot)) {
+		t.Helper()
+		snap, _ := conflictSessionSnapshot(root, false)
+		if mutate != nil {
+			mutate(snap)
+		}
+		snap.GeneratedAtMs++
+		if _, err := m.CompleteRecognition(root, snap); err != nil {
+			t.Fatalf("重识别落库失败: %v", err)
+		}
+	}
+
+	// 沿用：候选集不变（含组内序漂移——规则重排不改成员的等值形态）
+	arbitrate(keys.keyA)
+	reRecognize(func(snap *RecognitionSnapshot) {
+		snap.Conflicts[0].CandidateKeys = []string{keys.keyB, keys.keyA}
+	})
+	expectSurvived(keys.keyA)
+
+	// 候选新增 → 重新待裁（A 仍在组内未裁决，勾选应失效）
+	reRecognize(func(snap *RecognitionSnapshot) {
+		snap.Conflicts[0].CandidateKeys = append(snap.Conflicts[0].CandidateKeys, "f:rule-c:共享/main.mp4")
+	})
+	expectDropped("候选新增", keys.keyA)
+
+	// 候选删除（A 被移出、仍剩两件）→ 重新待裁（组内候选 B 未裁决，勾选应失效）
+	arbitrate(keys.keyA)
+	reRecognize(func(snap *RecognitionSnapshot) {
+		snap.Conflicts[0].CandidateKeys = []string{keys.keyB, "f:rule-c:共享/main.mp4"}
+	})
+	expectDropped("候选删除", keys.keyB)
+
+	// 只剩一件候选 → 冲突自然解除（组不在册，裁决随之消失，候选恢复可选）
+	arbitrate(keys.keyB)
+	reRecognize(func(snap *RecognitionSnapshot) {
+		snap.Conflicts = nil
+	})
+	expectDropped("冲突自然解除", "")
+	if _, err := m.SetSelection(root, []string{keys.keyB}); err != nil {
+		t.Fatalf("冲突自然解除后候选应恢复可选: %v", err)
+	}
+
+	// 主导身份改变（组身份键换代）→ 旧裁决丢弃、新组未裁决
+	reRecognize(nil) // 恢复基础冲突组（上轮自然解除后组不在册）
+	arbitrate(keys.keyA)
+	reRecognize(func(snap *RecognitionSnapshot) {
+		snap.Conflicts[0].IdentityKey = "identity-换代后的主导文件"
+	})
+	expectDropped("身份改变", keys.keyA)
+}
+
+// TestCreateArbitrationReselectInvalidatesStaleChecks 改选与勾选失效（退出标准⑤）：
+// 确认改选→失去创建资格的原保留候选从当前勾选移除、新保留候选不代勾（由用户
+// 勾选）；取消改选（不发起动作）→原裁决与勾选保持不变；非法寻址（组不在册/
+// 保留候选不属组）拒绝零改动；决策态投影携带裁决表（已裁决项呈现与改选寻址
+// 的数据面）。
+func TestCreateArbitrationReselectInvalidatesStaleChecks(t *testing.T) {
+	root, m, ctx, keys := conflictSessionFixture(t, false)
+	if _, err := m.ArbitrateConflict(root, keys.groupIdentity, keys.keyA); err != nil {
+		t.Fatalf("初裁失败: %v", err)
+	}
+	if _, err := m.SetSelection(root, []string{keys.keyA, keys.lone}); err != nil {
+		t.Fatalf("保留候选勾选应放行: %v", err)
+	}
+	// 确认改选（分派面）：kept=B → A 失去创建资格被移出勾选，B 不代勾
+	m.HandleFrontendRequest(mustJSON(t, workbenchFrontendRequest{
+		Seq: 81, Action: workbenchActionArbitrateConflict, Root: root,
+		Target: keys.groupIdentity, KeptWork: keys.keyB,
+	}))
+	resp := ctx.lastResponse(t)
+	if !resp.OK || strings.Join(resp.Selection, "|") != keys.lone {
+		t.Fatalf("改选确认应回告移除后的勾选（A 移除、B 不代勾），实际 %+v", resp)
+	}
+	if sess, _ := m.SessionOf(root); sess.Arbitrations[keys.groupIdentity].KeptWork != keys.keyB {
+		t.Fatalf("改选后裁决应指向新保留候选，实际 %+v", sess.Arbitrations)
+	}
+	// 新保留候选由用户勾选（B 现可创建）
+	if _, err := m.SetSelection(root, []string{keys.keyB, keys.lone}); err != nil {
+		t.Fatalf("新保留候选应可勾选: %v", err)
+	}
+	// 再改选回 A：B 被移出勾选
+	if _, err := m.ArbitrateConflict(root, keys.groupIdentity, keys.keyA); err != nil {
+		t.Fatalf("改选失败: %v", err)
+	}
+	if sess, _ := m.SessionOf(root); strings.Join(sess.Selection, "|") != keys.lone {
+		t.Fatalf("改选回 A 后 B 应移出勾选，实际 %v", sess.Selection)
+	}
+	// 非法寻址拒绝零改动
+	if _, err := m.ArbitrateConflict(root, "无此冲突组", keys.keyA); err == nil {
+		t.Fatalf("组不在册应拒绝")
+	}
+	if _, err := m.ArbitrateConflict(root, keys.groupIdentity, keys.lone); err == nil {
+		t.Fatalf("保留候选不属组应拒绝")
+	}
+	// 取消改选=不发起动作：裁决与勾选保持原样
+	sess, err := m.SessionOf(root)
+	if err != nil {
+		t.Fatalf("读取会话失败: %v", err)
+	}
+	if sess.Arbitrations[keys.groupIdentity].KeptWork != keys.keyA || strings.Join(sess.Selection, "|") != keys.lone {
+		t.Fatalf("取消改选应保持原裁决与勾选，实际 arb=%+v sel=%v", sess.Arbitrations, sess.Selection)
+	}
+	// 决策态投影数据面：裁决表随 decisions 携带
+	if dec := decisionsViewOf(sess); dec.Arbitrations[keys.groupIdentity].KeptWork != keys.keyA {
+		t.Fatalf("决策态投影应携带裁决表（已裁决项数据面），实际 %+v", dec.Arbitrations)
+	}
+}
+
+// TestCreateRuleWorkPayloadDeclIsolation 候选隔离与任务载荷元数据（退出标准⑥）：
+// 两条规则对同一主导文件各成候选（冲突组），裁决保留 A 后创建——A 的子行载荷
+// 只固化本规则的提取声明（执行期元数据各取本规则的值：覆盖重算结论同维度、
+// 赋值来源声明优先、无载荷声明重算照常直用）。
+func TestCreateRuleWorkPayloadDeclIsolation(t *testing.T) {
+	conflictSnap, keys := conflictSessionSnapshot("C:/lib", false)
+	root, h, _, sess, works := aggEmitFixture(t, conflictSnap)
+	// 裁决 A（直驱会话记账——发射面只消费会话裁决字段；动作面由真会话用例锚定）
+	sess.Arbitrations = map[string]WorkbenchArbitration{keys.groupIdentity: {
+		KeptWork: keys.keyA, CandidateKeys: []string{keys.keyA, keys.keyB},
+	}}
+	var kept []*SelectableWork
+	face := conflictArbitrationFaceOf(sess.Snapshot, sess.Arbitrations)
+	for _, w := range works {
+		if face.creatable(w.WorkID) {
+			kept = append(kept, w)
+		}
+	}
+	if len(kept) != 2 || kept[0].WorkID != keys.keyA {
+		t.Fatalf("资格过滤应保留裁决候选与无组作品（A+独立单件），实际 %d 件: %+v", len(kept), kept)
+	}
+	items := collectEmitted(t, h, root, sess, kept, "隔离批次")
+	tasks := emittedTasks(items)
+	if len(tasks) != 1 || len(tasks[0].Children) != 2 {
+		t.Fatalf("应单批两子行（裁决候选+独立单件），实际 %+v", tasks)
+	}
+	var emittedFp FilePluginData
+	for _, child := range tasks[0].Children {
+		if child.TaskName != "main.mp4" {
+			continue // 只断言裁决候选（规则作品）的子行
+		}
+		if err := json.Unmarshal([]byte(child.PluginData), &emittedFp); err != nil {
+			t.Fatalf("解析子行 PluginData 失败: %v", err)
+		}
+	}
+	if emittedFp.RelPath == "" {
+		t.Fatalf("缺少裁决候选子行（main.mp4）")
+	}
+	if emittedFp.SchemaVersion != currentPluginDataVersion || len(emittedFp.WorkDecls) != 1 ||
+		emittedFp.WorkDecls[0].Value != "甲规则标题" || emittedFp.WorkDecls[0].RuleID != "rule-a" {
+		t.Fatalf("子行载荷应只固化本规则候选的提取声明（v%d），实际 %+v", currentPluginDataVersion, emittedFp.WorkDecls)
+	}
+
+	// 执行期消费：重算结论含文件名标题（title-rule 对 main.mp4 命中「main」），
+	// 载荷候选声明覆盖同维度 → 元数据取本规则值；赋值来源优先；无载荷声明零漂移
+	rule := descWireFileRule(t, "title-rule", "{标题}",
+		ExtractionAction{Dimension: DimTitle, From: FromCapture, CaptureName: condxVocab["标题"], Row: 1})
+	profileData, err := json.Marshal(RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{rule}})
+	if err != nil {
+		t.Fatalf("构造测试档案失败: %v", err)
+	}
+	consumer := &LocalImportWorkFetcher{ctx: descWireCtx{
+		stubPluginCtx: stubPluginCtx{kv: map[string]string{RuleProfileKVKey: string(profileData)}},
+	}}
+	create := func(workDecls []SnapDecl, assign *SessionAssignment) *sdkdto.WorkResponse {
+		t.Helper()
+		fp := FilePluginData{
+			SchemaVersion: currentPluginDataVersion,
+			FullPath:      root + "/" + emittedFp.RelPath, RelPath: emittedFp.RelPath,
+			Hash: "h1", Size: 1, WorkDecls: workDecls, Assignment: assign,
+			WorkID: emittedFp.WorkID,
+		}
+		data, err := json.Marshal(fp)
+		if err != nil {
+			t.Fatalf("构造 PluginData 失败: %v", err)
+		}
+		pd := string(data)
+		resp, err := consumer.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+		if err != nil {
+			t.Fatalf("CreateWorkInfo 不应报错: %v", err)
+		}
+		return resp
+	}
+	if resp := create(emittedFp.WorkDecls, nil); resp.Work.SiteWorkName == nil || *resp.Work.SiteWorkName != "甲规则标题" {
+		t.Fatalf("候选声明应按维度覆盖重算结论（各取本规则的值），实得 %+v", resp.Work.SiteWorkName)
+	}
+	if resp := create(emittedFp.WorkDecls, &SessionAssignment{Title: "手工标题"}); resp.Work.SiteWorkName == nil || *resp.Work.SiteWorkName != "手工标题" {
+		t.Fatalf("赋值来源声明应压过候选提取声明，实得 %+v", resp.Work.SiteWorkName)
+	}
+	if resp := create(nil, nil); resp.Work.SiteWorkName == nil || *resp.Work.SiteWorkName != "main" {
+		t.Fatalf("无载荷声明时重算结论应照常直用（既有载荷零漂移），实得 %+v", resp.Work.SiteWorkName)
 	}
 }

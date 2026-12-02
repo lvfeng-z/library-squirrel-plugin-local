@@ -91,6 +91,22 @@ func resolveLocalWorkID(fullPath string) (string, error) {
 	return id, nil
 }
 
+// workIdentityCompareKey 主导文件的实际身份比较键：与本地作品 ID 同源——同一
+// 平台身份解析（卷 GUID＋卷内实际路径 / 规范化 UNC / 平台绝对路径）的预摘要
+// 形态（来源类型与身份字段按固定 UTF-8 编码、NUL 分隔串接，不散列）。同一实际
+// 文件（符号链接入口、盘符别名）解析出同一比较键，供识别层按实际主导文件归组
+// 冲突；解析失败返回错误（调用方保留候选的具体源路径，不造备用键）。
+func workIdentityCompareKey(fullPath string) (string, error) {
+	origin, fields, err := localWorkIdentityFields(fullPath)
+	if err != nil {
+		return "", err
+	}
+	parts := make([]string, 0, len(fields)+1)
+	parts = append(parts, origin)
+	parts = append(parts, fields...)
+	return strings.Join(parts, "\x00"), nil
+}
+
 // workIdentityIDsOf 创建链一次/件的身份确定面：规则作品只取主导文件（files 首位）
 // 一个身份；逐文件作品逐文件身份（每个文件各自成为一件作品，与发射序对位）。
 // 任一必需文件身份不可识别即整件失败（错误定位源文件）。

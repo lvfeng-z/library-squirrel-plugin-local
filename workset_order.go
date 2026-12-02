@@ -79,7 +79,8 @@ func collectWorkSetOrderUpdates(snap *RecognitionSnapshot, items []batchFileItem
 		return updates
 	}
 	// 作品集清单：作品键 → 集名（成员作品按清单序遍历；同一作品被多条集条目
-	// 收录的异常形态按首条落名——正常求值里先到先得保证至多一条）
+	// 收录的异常形态按首条落名——正常求值里先到先得保证至多一条）；成员寻址
+	// 经主文件相对路径反查作品键（候选稳定键的 MainFile 面）
 	setNamesByWork := make(map[string]string)
 	for i := range snap.Worksets {
 		ws := &snap.Worksets[i]
@@ -89,6 +90,7 @@ func collectWorkSetOrderUpdates(snap *RecognitionSnapshot, items []batchFileItem
 			}
 		}
 	}
+	mainKeyByRel := workMainKeyByRel(snap)
 	fileByPath := make(map[string]*SnapFile, len(snap.Files))
 	for i := range snap.Files {
 		fileByPath[snap.Files[i].RelPath] = &snap.Files[i]
@@ -117,11 +119,13 @@ func collectWorkSetOrderUpdates(snap *RecognitionSnapshot, items []batchFileItem
 			}
 		}
 		// 目录含义链的 workSet 项已退役（旧「归属同源」通路）：不再作集名来源。
-		if name := setNamesByWork[workKeyPrefixFile+rel]; name != "" && !seenSet[name] {
-			// 作品集清单成员可能未在其主文件复现集名声明（集名取自同组其他
-			// 成员）：集归属事实的集名快照补位，供集内序记录
-			seenSet[name] = true
-			setNames = append(setNames, name)
+		if key := mainKeyByRel[rel]; key != "" {
+			if name := setNamesByWork[key]; name != "" && !seenSet[name] {
+				// 作品集清单成员可能未在其主文件复现集名声明（集名取自同组其他
+				// 成员）：集归属事实的集名快照补位，供集内序记录
+				seenSet[name] = true
+				setNames = append(setNames, name)
+			}
 		}
 		if len(setNames) == 0 {
 			continue

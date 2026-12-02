@@ -188,12 +188,12 @@ func TestDeriveWorkDomain(t *testing.T) {
 		t.Fatalf("样例树 10 文件应各成一件单文件作品，实际 %d 件（works: %+v）", len(domain.Works), domain.Works)
 	}
 	// 同目录落单文件互不捆绑：多轨目录两文件为两件独立单文件作品
-	for _, id := range []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"} {
+	for _, id := range []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"} {
 		work := byID[id]
 		if work == nil {
 			t.Fatalf("缺少单文件作品 %s（works: %+v）", id, domain.Works)
 		}
-		if len(work.Files) != 1 || work.Files[0] != strings.TrimPrefix(id, "f:") || work.SetKey != "" {
+		if len(work.Files) != 1 || work.Files[0] != strings.TrimPrefix(id, "fs:") || work.SetKey != "" {
 			t.Fatalf("%s 应为无集单文件作品，实际 %+v", id, work)
 		}
 		if !work.Selectable || work.State != workStateIdentified {
@@ -219,7 +219,7 @@ func TestDeriveWorkDomain(t *testing.T) {
 		if !member.Selectable {
 			t.Fatalf("集成员 %s 应可选（集名声明已识别）", memberID)
 		}
-		want := "f:序列/前缀名_00" + string(rune('0'+i+1)) + ".jpg"
+		want := "fs:序列/前缀名_00" + string(rune('0'+i+1)) + ".jpg"
 		if member.WorkID != want {
 			t.Fatalf("集内序 %d 成员应为 %s，实际 %s", i+1, want, member.WorkID)
 		}
@@ -227,11 +227,11 @@ func TestDeriveWorkDomain(t *testing.T) {
 
 	// 可选性按文件：未识别/待裁决仅自身不可选，不连坐同目录其他文件
 	for id, wantSelectable := range map[string]bool{
-		"f:未识别/随便.txt":       false,
-		"f:序列/落单_009.jpg":    false,
-		"f:冲突/AB.jpg":        false,
-		"f:库内作者名.jpg":        true,
-		"f:已识别/【作者A】标题1.jpg": true,
+		"fs:未识别/随便.txt":       false,
+		"fs:序列/落单_009.jpg":    false,
+		"fs:冲突/AB.jpg":        false,
+		"fs:库内作者名.jpg":        true,
+		"fs:已识别/【作者A】标题1.jpg": true,
 	} {
 		work := byID[id]
 		if work == nil {
@@ -242,8 +242,8 @@ func TestDeriveWorkDomain(t *testing.T) {
 		}
 	}
 	// 待裁决呈现态
-	if byID["f:冲突/AB.jpg"].State != workStatePending {
-		t.Fatalf("f:冲突/AB.jpg 呈现态应为 pending，实际 %s", byID["f:冲突/AB.jpg"].State)
+	if byID["fs:冲突/AB.jpg"].State != workStatePending {
+		t.Fatalf("fs:冲突/AB.jpg 呈现态应为 pending，实际 %s", byID["fs:冲突/AB.jpg"].State)
 	}
 }
 
@@ -254,7 +254,7 @@ func TestDeriveWorkDomain(t *testing.T) {
 // 作品（纯轨道伴随恒 plain，若连坐则聚合作品结构性不可选）；聚合作品整体入集、
 // 整件为一集成员。无聚合归属的文件维持每文件一件单文件作品。
 func TestDeriveWorkDomainAggregatedWorksMerge(t *testing.T) {
-	aggKey := "f:剧集/ep01.mp4"
+	aggKey := "fs:剧集/ep01.mp4"
 	snap := &RecognitionSnapshot{
 		// 阶段6 机械修复：旧文件行聚合字段已删除，成员关系改由作品清单承载
 		Works: []SnapStructWork{{
@@ -266,7 +266,7 @@ func TestDeriveWorkDomainAggregatedWorksMerge(t *testing.T) {
 		}, {
 			// 落单文件按单文件作品范围表各自成件（作品清单为唯一来源——阶段5
 			// 消费面口径：选择域不再从文件行派生单文件作品）
-			Key: "f:落单/readme.txt", WorkType: sdkdto.ResourceTypeDocument, MainFile: "落单/readme.txt",
+			Key: "fs:落单/readme.txt", WorkType: sdkdto.ResourceTypeDocument, MainFile: "落单/readme.txt",
 			Tracks: []SnapStructTrack{
 				{Role: sdkdto.StoreRoleDocument, Files: []string{"落单/readme.txt"}},
 			},
@@ -286,7 +286,7 @@ func TestDeriveWorkDomainAggregatedWorksMerge(t *testing.T) {
 	if len(domain.Works) != 2 {
 		t.Fatalf("三聚合成员并一件+落单一件应共 2 件作品（伴随成员不各自成件），实际 %d: %+v", len(domain.Works), domain.Works)
 	}
-	agg := domain.Work("f:剧集/ep01.mp4")
+	agg := domain.Work("fs:剧集/ep01.mp4")
 	if agg == nil {
 		t.Fatalf("缺少聚合作品 f:剧集/ep01.mp4（works: %+v）", domain.Works)
 	}
@@ -310,7 +310,7 @@ func TestDeriveWorkDomainAggregatedWorksMerge(t *testing.T) {
 		t.Fatalf("集视图应以聚合作品为单成员，实际 sets: %+v", domain.Sets)
 	}
 	// 落单文件：每文件一件单文件作品的既有路径零变化
-	lone := domain.Work("f:落单/readme.txt")
+	lone := domain.Work("fs:落单/readme.txt")
 	if lone == nil || len(lone.Files) != 1 || lone.Selectable || lone.SetKey != "" {
 		t.Fatalf("落单文件应为不可选的无集单文件作品，实际 %+v", lone)
 	}
@@ -322,7 +322,7 @@ func TestDeriveWorkDomainAggregatedWorksMerge(t *testing.T) {
 // 不参与作品可选性（作品级结论=主导文件，纯说明文件恒 plain 不拉低作品——
 // 否则带说明的作品结构性不可选）；轨道成员与单文件作品计数零值省略。
 func TestDeriveWorkDomainCompanionMembersAndCount(t *testing.T) {
-	aggKey := "f:inner/ep01.mp4"
+	aggKey := "fs:inner/ep01.mp4"
 	snap := &RecognitionSnapshot{
 		// 阶段6 机械修复：旧文件行聚合字段已删除，成员关系改由作品清单承载
 		Works: []SnapStructWork{{
@@ -338,7 +338,7 @@ func TestDeriveWorkDomainCompanionMembersAndCount(t *testing.T) {
 		}, {
 			// 落单文件按单文件作品范围表各自成件（作品清单为唯一来源——阶段5
 			// 消费面口径：选择域不再从文件行派生单文件作品）
-			Key: "f:落单/readme.txt", WorkType: sdkdto.ResourceTypeDocument, MainFile: "落单/readme.txt",
+			Key: "fs:落单/readme.txt", WorkType: sdkdto.ResourceTypeDocument, MainFile: "落单/readme.txt",
 			Tracks: []SnapStructTrack{
 				{Role: sdkdto.StoreRoleDocument, Files: []string{"落单/readme.txt"}},
 			},
@@ -373,7 +373,7 @@ func TestDeriveWorkDomainCompanionMembersAndCount(t *testing.T) {
 		t.Fatalf("带说明成员的作品应按主导文件可选（identified），实际 selectable=%v state=%s", agg.Selectable, agg.State)
 	}
 	// 轨道成员与单文件作品计数零值省略（旧前端载荷兼容）
-	if lone := domain.Work("f:落单/readme.txt"); lone == nil || lone.CompanionCount != 0 {
+	if lone := domain.Work("fs:落单/readme.txt"); lone == nil || lone.CompanionCount != 0 {
 		t.Fatalf("单文件作品说明成员计数应零值，实际 %+v", lone)
 	}
 }
@@ -386,11 +386,11 @@ func TestDeriveWorkDomainCompanionMembersAndCount(t *testing.T) {
 func TestDeriveWorkDomainSharedFileInMultipleWorks(t *testing.T) {
 	snap := &RecognitionSnapshot{
 		Works: []SnapStructWork{
-			{Key: "f:剧集甲/ep01.mp4", RuleID: "work-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集甲/ep01.mp4", Tracks: []SnapStructTrack{
+			{Key: "fs:剧集甲/ep01.mp4", RuleID: "work-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集甲/ep01.mp4", Tracks: []SnapStructTrack{
 				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集甲/ep01.mp4"}},
 				{Role: contract.StoreTypeSubtitle, Files: []string{"共享/字幕.srt"}},
 			}},
-			{Key: "f:剧集乙/ep02.mp4", RuleID: "work-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集乙/ep02.mp4", Tracks: []SnapStructTrack{
+			{Key: "fs:剧集乙/ep02.mp4", RuleID: "work-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: "剧集乙/ep02.mp4", Tracks: []SnapStructTrack{
 				{Role: sdkdto.StoreRoleVideoMain, Files: []string{"剧集乙/ep02.mp4"}},
 				{Role: contract.StoreTypeSubtitle, Files: []string{"共享/字幕.srt"}},
 			}},
@@ -405,7 +405,7 @@ func TestDeriveWorkDomainSharedFileInMultipleWorks(t *testing.T) {
 	if len(domain.Works) != 2 {
 		t.Fatalf("两件共用字幕的作品应恰 2 件（共用成员不各自成件），实际 %d: %+v", len(domain.Works), domain.Works)
 	}
-	for _, key := range []string{"f:剧集甲/ep01.mp4", "f:剧集乙/ep02.mp4"} {
+	for _, key := range []string{"fs:剧集甲/ep01.mp4", "fs:剧集乙/ep02.mp4"} {
 		w := domain.Work(key)
 		if w == nil {
 			t.Fatalf("缺少作品 %s（works: %+v）", key, domain.Works)
@@ -431,7 +431,7 @@ func TestDeriveWorkDomainOutOfScopeNotListed(t *testing.T) {
 	snap := &RecognitionSnapshot{
 		Works: []SnapStructWork{
 			// 唯一作品=范围表内的单文件图片；压缩包（范围外扩展名）无作品条目
-			{Key: "f:库内/封面.jpg", WorkType: sdkdto.ResourceTypeImage, MainFile: "库内/封面.jpg", Tracks: []SnapStructTrack{
+			{Key: "fs:库内/封面.jpg", WorkType: sdkdto.ResourceTypeImage, MainFile: "库内/封面.jpg", Tracks: []SnapStructTrack{
 				{Role: sdkdto.StoreRoleImage, Files: []string{"库内/封面.jpg"}},
 			}},
 		},
@@ -442,10 +442,10 @@ func TestDeriveWorkDomainOutOfScopeNotListed(t *testing.T) {
 		},
 	}
 	domain := DeriveWorkDomain(snap, nil)
-	if len(domain.Works) != 1 || domain.Work("f:库内/封面.jpg") == nil {
+	if len(domain.Works) != 1 || domain.Work("fs:库内/封面.jpg") == nil {
 		t.Fatalf("范围外文件不应成作品（仅范围表内 1 件），实际 %d: %+v", len(domain.Works), domain.Works)
 	}
-	if out := domain.Work("f:库内/打包.zip"); out != nil {
+	if out := domain.Work("fs:库内/打包.zip"); out != nil {
 		t.Fatalf("范围外文件不应出现在选择域（不可选=不列出），实际 %+v", out)
 	}
 }
@@ -472,7 +472,7 @@ func TestCreateReconcileAggregatedMemberDirs(t *testing.T) {
 		},
 		DirMtimes: mtimes,
 	}
-	work := &SelectableWork{WorkID: "f:甲/lead.mp4", DirRelKey: "甲", Files: []string{"甲/lead.mp4", "乙/sub.zh.srt"}}
+	work := &SelectableWork{WorkID: "fs:甲/lead.mp4", DirRelKey: "甲", Files: []string{"甲/lead.mp4", "乙/sub.zh.srt"}}
 	if err := ReconcileSelectionDisk(root, snap, []*SelectableWork{work}); err != nil {
 		t.Fatalf("成员目录无漂移时对账应通过，实际 %v", err)
 	}
@@ -503,17 +503,17 @@ func TestSetSelectionValidatesSelectability(t *testing.T) {
 	if _, err := m.SetSelection(root, []string{"多轨/【作者B】标题2.jpg"}); err == nil {
 		t.Fatalf("裸相对路径不应是合法作品键")
 	}
-	if _, err := m.SetSelection(root, []string{"f:不存在.jpg"}); err == nil {
+	if _, err := m.SetSelection(root, []string{"fs:不存在.jpg"}); err == nil {
 		t.Fatalf("未知作品键应拒绝")
 	}
 	// 未识别/待裁决文件不可选
-	if _, err := m.SetSelection(root, []string{"f:未识别/随便.txt"}); err == nil {
+	if _, err := m.SetSelection(root, []string{"fs:未识别/随便.txt"}); err == nil {
 		t.Fatalf("未识别文件的作品不可选")
 	}
-	if _, err := m.SetSelection(root, []string{"f:序列/落单_009.jpg"}); err == nil {
+	if _, err := m.SetSelection(root, []string{"fs:序列/落单_009.jpg"}); err == nil {
 		t.Fatalf("未识别落单文件的作品不可选（不因同目录集成员已识别而放行）")
 	}
-	if _, err := m.SetSelection(root, []string{"f:冲突/AB.jpg"}); err == nil {
+	if _, err := m.SetSelection(root, []string{"fs:冲突/AB.jpg"}); err == nil {
 		t.Fatalf("待裁决作品不可选（未定论）")
 	}
 	// 拒绝后零残留
@@ -527,15 +527,15 @@ func TestSetSelectionValidatesSelectability(t *testing.T) {
 
 	// 合法写入：去重 + 稳定序
 	sess, err = m.SetSelection(root, []string{
-		"f:多轨/【作者B】标题2.jpg",
-		"f:多轨/【作者B】标题2.jpg",
-		"f:已识别/【作者A】标题1.jpg",
-		"f:库内作者名.jpg",
+		"fs:多轨/【作者B】标题2.jpg",
+		"fs:多轨/【作者B】标题2.jpg",
+		"fs:已识别/【作者A】标题1.jpg",
+		"fs:库内作者名.jpg",
 	})
 	if err != nil {
 		t.Fatalf("合法选择集写入失败: %v", err)
 	}
-	if strings.Join(sess.Selection, "|") != "f:多轨/【作者B】标题2.jpg|f:已识别/【作者A】标题1.jpg|f:库内作者名.jpg" {
+	if strings.Join(sess.Selection, "|") != "fs:多轨/【作者B】标题2.jpg|fs:已识别/【作者A】标题1.jpg|fs:库内作者名.jpg" {
 		t.Fatalf("选择集应去重按稳定序落库，实际 %v", sess.Selection)
 	}
 }
@@ -604,8 +604,8 @@ func TestCreateWorkbenchFilteredEmitsSelectedWorksOnly(t *testing.T) {
 		"多轨/【作者C】标题3.jpg": {Title: "手工标题", UpdatedAtMs: 1},
 	})
 	if _, err := m.SetSelection(root, []string{
-		"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg",
-		"f:序列/前缀名_001.jpg", "f:序列/前缀名_002.jpg",
+		"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg",
+		"fs:序列/前缀名_001.jpg", "fs:序列/前缀名_002.jpg",
 	}); err != nil {
 		t.Fatalf("写入选择集失败: %v", err)
 	}
@@ -678,7 +678,7 @@ func TestCreateWorkbenchFilteredEmitsSelectedWorksOnly(t *testing.T) {
 // 子行身份=内容哈希（local 回退）。
 func TestCreateWorkbenchFilteredLoneSetMemberSingleChild(t *testing.T) {
 	root, m, ctx := recognizedSelectionFixture(t, nil)
-	if _, err := m.SetSelection(root, []string{"f:序列/前缀名_003.jpg"}); err != nil {
+	if _, err := m.SetSelection(root, []string{"fs:序列/前缀名_003.jpg"}); err != nil {
 		t.Fatalf("写入选择集失败: %v", err)
 	}
 	resps := collectWorkbenchCreate(t, m, ctx, root, "单件批次")
@@ -771,10 +771,10 @@ func TestEmitSelectedWorksPureLocalSingleParent(t *testing.T) {
 		"乙/集名_002.jpg",
 	})
 	works := []*SelectableWork{
-		{WorkID: "f:甲/【作者A】标题1.jpg", DirRelKey: "甲", Files: []string{"甲/【作者A】标题1.jpg"}},
-		{WorkID: "f:甲/【作者A】标题2.jpg", DirRelKey: "甲", Files: []string{"甲/【作者A】标题2.jpg"}},
-		{WorkID: "f:乙/集名_001.jpg", DirRelKey: "乙", Files: []string{"乙/集名_001.jpg"}, SetKey: workSetKey("乙", "集名")},
-		{WorkID: "f:乙/集名_002.jpg", DirRelKey: "乙", Files: []string{"乙/集名_002.jpg"}, SetKey: workSetKey("乙", "集名")},
+		{WorkID: "fs:甲/【作者A】标题1.jpg", DirRelKey: "甲", Files: []string{"甲/【作者A】标题1.jpg"}},
+		{WorkID: "fs:甲/【作者A】标题2.jpg", DirRelKey: "甲", Files: []string{"甲/【作者A】标题2.jpg"}},
+		{WorkID: "fs:乙/集名_001.jpg", DirRelKey: "乙", Files: []string{"乙/集名_001.jpg"}, SetKey: workSetKey("乙", "集名")},
+		{WorkID: "fs:乙/集名_002.jpg", DirRelKey: "乙", Files: []string{"乙/集名_002.jpg"}, SetKey: workSetKey("乙", "集名")},
 	}
 	resps := emittedTasks(collectEmitted(t, h, root, sess, works, "整批导入"))
 	if len(resps) != 1 || resps[0].TaskName != "整批导入" {
@@ -808,8 +808,8 @@ func TestEmitSelectedWorksMixedAttributionSingleParent(t *testing.T) {
 		"混合/11111111_p0.jpg",
 	})
 	works := []*SelectableWork{
-		{WorkID: "f:混合/【作者A】标题1.jpg", DirRelKey: "混合", Files: []string{"混合/【作者A】标题1.jpg"}},
-		{WorkID: "f:混合/11111111_p0.jpg", DirRelKey: "混合", Files: []string{"混合/11111111_p0.jpg"}},
+		{WorkID: "fs:混合/【作者A】标题1.jpg", DirRelKey: "混合", Files: []string{"混合/【作者A】标题1.jpg"}},
+		{WorkID: "fs:混合/11111111_p0.jpg", DirRelKey: "混合", Files: []string{"混合/11111111_p0.jpg"}},
 	}
 	resps := emittedTasks(collectEmitted(t, h, root, sess, works, "混归属批次"))
 	if len(resps) != 1 {
@@ -865,7 +865,7 @@ func TestEmitSelectedWorksMixedAttributionSingleParent(t *testing.T) {
 func TestApplyCreateTasksGuards(t *testing.T) {
 	t.Run("空选择集", func(t *testing.T) {
 		root, m, ctx := recognizedSelectionFixture(t, nil)
-		if _, err := m.ApplyCreateTasks(root, ""); err == nil || !strings.Contains(err.Error(), "未选择") {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "未选择") {
 			t.Fatalf("空选择集应阻断，实际: %v", err)
 		}
 		if ctx.createTaskCalls() != 0 {
@@ -874,11 +874,11 @@ func TestApplyCreateTasksGuards(t *testing.T) {
 	})
 	t.Run("识别后目录新增文件", func(t *testing.T) {
 		root, m, ctx := recognizedSelectionFixture(t, nil)
-		if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
 		writeTestFile(t, root+"/多轨/新文件.jpg", "x")
-		if _, err := m.ApplyCreateTasks(root, ""); err == nil || !strings.Contains(err.Error(), "磁盘对账未通过") {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "磁盘对账未通过") {
 			t.Fatalf("识别后目录新增文件应对账阻断，实际: %v", err)
 		}
 		if ctx.createTaskCalls() != 0 {
@@ -887,7 +887,7 @@ func TestApplyCreateTasksGuards(t *testing.T) {
 	})
 	t.Run("仅目录 mtime 漂移（无文件变化）", func(t *testing.T) {
 		root, m, ctx := recognizedSelectionFixture(t, nil)
-		if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
 		dir := root + "/多轨"
@@ -899,7 +899,7 @@ func TestApplyCreateTasksGuards(t *testing.T) {
 		if err := os.Chtimes(dir, shifted, shifted); err != nil {
 			t.Fatalf("推移目录 mtime 失败: %v", err)
 		}
-		if _, err := m.ApplyCreateTasks(root, ""); err == nil ||
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil ||
 			!strings.Contains(err.Error(), "磁盘对账未通过") || !strings.Contains(err.Error(), "在识别后有变动") {
 			t.Fatalf("目录 mtime 游标漂移应对账阻断（对账拆分后守卫链仍拒绝），实际: %v", err)
 		}
@@ -909,13 +909,13 @@ func TestApplyCreateTasksGuards(t *testing.T) {
 	})
 	t.Run("所选文件被删除（目录 mtime 随之漂移，目录级对账拦截）", func(t *testing.T) {
 		root, m, ctx := recognizedSelectionFixture(t, nil)
-		if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
 		if err := removeFile(t, root+"/多轨/【作者B】标题2.jpg"); err != nil {
 			t.Fatalf("删除所选文件失败: %v", err)
 		}
-		if _, err := m.ApplyCreateTasks(root, ""); err == nil || !strings.Contains(err.Error(), "磁盘对账未通过") {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "磁盘对账未通过") {
 			t.Fatalf("所选文件被删除应阻断（其目录 mtime 漂移由目录级对账拦截），实际: %v", err)
 		}
 		if ctx.createTaskCalls() != 0 {
@@ -924,13 +924,13 @@ func TestApplyCreateTasksGuards(t *testing.T) {
 	})
 	t.Run("赋值修订漂移", func(t *testing.T) {
 		root, m, ctx := recognizedSelectionFixture(t, nil)
-		if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
 		if _, err := m.SetAssignment(root, "多轨/【作者B】标题2.jpg", SessionAssignment{Title: "识别后新赋值"}); err != nil {
 			t.Fatalf("识别后写入赋值失败: %v", err)
 		}
-		if _, err := m.ApplyCreateTasks(root, ""); err == nil || !strings.Contains(err.Error(), "重新识别") {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "重新识别") {
 			t.Fatalf("赋值修订漂移应阻断并提示重新识别，实际: %v", err)
 		}
 		if ctx.createTaskCalls() != 0 {
@@ -956,8 +956,8 @@ func TestReconcileSplitFileGoneAbortsInVerify(t *testing.T) {
 	t.Run("直驱 emitSelectedWorks：对账文案收流且零发射", func(t *testing.T) {
 		root, h, m, sess := emitFixture(t, []string{"对账甲/x1.jpg", "对账甲/x2.jpg"})
 		works := []*SelectableWork{
-			{WorkID: "f:对账甲/x1.jpg", DirRelKey: "对账甲", Files: []string{"对账甲/x1.jpg"}},
-			{WorkID: "f:对账甲/x2.jpg", DirRelKey: "对账甲", Files: []string{"对账甲/x2.jpg"}},
+			{WorkID: "fs:对账甲/x1.jpg", DirRelKey: "对账甲", Files: []string{"对账甲/x1.jpg"}},
+			{WorkID: "fs:对账甲/x2.jpg", DirRelKey: "对账甲", Files: []string{"对账甲/x2.jpg"}},
 		}
 		if err := removeFile(t, root+"/对账甲/x2.jpg"); err != nil {
 			t.Fatalf("删除所选文件失败: %v", err)
@@ -979,7 +979,7 @@ func TestReconcileSplitFileGoneAbortsInVerify(t *testing.T) {
 	})
 	t.Run("全链：守卫放行 → verify 中断 → 失败终态且选择集保留", func(t *testing.T) {
 		root, m, ctx := recursiveCreateFixture(t, nil)
-		if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
 		// 删除所选一轨并复原目录 mtime 至识别时值：目录级游标对账不动（隔离
@@ -995,7 +995,7 @@ func TestReconcileSplitFileGoneAbortsInVerify(t *testing.T) {
 		if err := os.Chtimes(dir, fi.ModTime(), fi.ModTime()); err != nil {
 			t.Fatalf("复原目录 mtime 失败: %v", err)
 		}
-		started, err := m.ApplyCreateTasks(root, "")
+		started, _, err := m.ApplyCreateTasks(root, "", false)
 		if err != nil || !started {
 			t.Fatalf("目录级对账通过时守卫链应放行（文件级核对已移入 verify）: started=%v err=%v", started, err)
 		}
@@ -1048,7 +1048,7 @@ func syntheticLargeSessionFixture(t *testing.T, dirCount, filesPerDir int) (stri
 			// 全部 identified → 各文件单文件作品可选：作品清单为唯一来源
 			//（阶段5 消费面口径），合成快照须携带 Works 分节
 			snap.Works = append(snap.Works, SnapStructWork{
-				Key: "f:" + rel, WorkType: sdkdto.ResourceTypeImage, MainFile: rel,
+				Key: "fs:" + rel, WorkType: sdkdto.ResourceTypeImage, MainFile: rel,
 				Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleImage, Files: []string{rel}}},
 			})
 		}
@@ -1085,7 +1085,7 @@ func TestApplyCreateTasksGuardSegmentFastOnSyntheticLargeSession(t *testing.T) {
 
 	store.resetWriteCounts()
 	start := time.Now()
-	started, err := m.ApplyCreateTasks(root, "守卫计时批次")
+	started, _, err := m.ApplyCreateTasks(root, "守卫计时批次", false)
 	elapsed := time.Since(start)
 	if err != nil || !started {
 		t.Fatalf("合成大会话守卫链应放行: started=%v err=%v", started, err)
@@ -1122,12 +1122,12 @@ func TestApplyCreateTasksOrchestration(t *testing.T) {
 		"多轨/【作者C】标题3.jpg": {Title: "手工标题", UpdatedAtMs: 1},
 	})
 	if _, err := m.SetSelection(root, []string{
-		"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg",
-		"f:已识别/【作者A】标题1.jpg", "f:序列/前缀名_001.jpg",
+		"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg",
+		"fs:已识别/【作者A】标题1.jpg", "fs:序列/前缀名_001.jpg",
 	}); err != nil {
 		t.Fatalf("写入选择集失败: %v", err)
 	}
-	started, err := m.ApplyCreateTasks(root, "")
+	started, _, err := m.ApplyCreateTasks(root, "", false)
 	if err != nil || !started {
 		t.Fatalf("创建编排应立即应答已开始创建: started=%v err=%v", started, err)
 	}
@@ -1165,10 +1165,10 @@ func TestApplyCreateTasksOrchestration(t *testing.T) {
 // 不走默认名兜底（createDone 文案携带生效名）。
 func TestApplyCreateTasksCustomName(t *testing.T) {
 	root, m, ctx := recognizedSelectionFixture(t, nil)
-	if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+	if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 		t.Fatalf("写入选择集失败: %v", err)
 	}
-	started, err := m.ApplyCreateTasks(root, "  我的批次  ")
+	started, _, err := m.ApplyCreateTasks(root, "  我的批次  ", false)
 	if err != nil || !started {
 		t.Fatalf("创建编排应立即应答已开始创建: started=%v err=%v", started, err)
 	}
@@ -1279,11 +1279,11 @@ func TestApplyCreateTasksAsyncEventSequence(t *testing.T) {
 	t.Run("成功全链清空选择集", func(t *testing.T) {
 		root, m, ctx := recursiveCreateFixture(t, nil)
 		if _, err := m.SetSelection(root, []string{
-			"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg", "f:已识别/【作者A】标题1.jpg",
+			"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg", "fs:已识别/【作者A】标题1.jpg",
 		}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
-		started, err := m.ApplyCreateTasks(root, "异步批次")
+		started, _, err := m.ApplyCreateTasks(root, "异步批次", false)
 		if err != nil || !started {
 			t.Fatalf("创建编排应立即应答已开始创建: started=%v err=%v", started, err)
 		}
@@ -1336,10 +1336,10 @@ func TestApplyCreateTasksAsyncEventSequence(t *testing.T) {
 	t.Run("失败保留选择集并携带部分完成信息", func(t *testing.T) {
 		root, m, ctx := recursiveCreateFixture(t, nil)
 		ctx.afterEmitFail = true // 产出消费完毕后宿主回告失败（发射进度已落账 2/2）
-		if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
-		if _, err := m.ApplyCreateTasks(root, ""); err != nil {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err != nil {
 			t.Fatalf("创建编排失败: %v", err)
 		}
 		done := waitForWorkbenchEvent(t, ctx, workbenchEventCreateDone)
@@ -1364,10 +1364,10 @@ func TestApplyCreateTasksAsyncEventSequence(t *testing.T) {
 	t.Run("零产出传输失败走通用失败文案", func(t *testing.T) {
 		root, m, ctx := recursiveCreateFixture(t, nil)
 		ctx.transportFail = true
-		if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
-		if _, err := m.ApplyCreateTasks(root, ""); err != nil {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err != nil {
 			t.Fatalf("创建编排失败: %v", err)
 		}
 		done := waitForWorkbenchEvent(t, ctx, workbenchEventCreateDone)
@@ -1382,14 +1382,14 @@ func TestApplyCreateTasksAsyncEventSequence(t *testing.T) {
 	t.Run("进行中重复发起以创建进行中拒绝", func(t *testing.T) {
 		block := make(chan struct{})
 		root, m, ctx := recursiveCreateFixture(t, block)
-		if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
-		if started, err := m.ApplyCreateTasks(root, ""); err != nil || !started {
+		if started, _, err := m.ApplyCreateTasks(root, "", false); err != nil || !started {
 			t.Fatalf("首次创建应立即应答已开始: started=%v err=%v", started, err)
 		}
 		// 创建挂在 block 上（RPC 未返回）期间重复发起 → 守卫链「创建进行中」拒绝
-		if _, err := m.ApplyCreateTasks(root, ""); err == nil || !strings.Contains(err.Error(), "创建进行中") {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "创建进行中") {
 			t.Fatalf("进行中重复 createTasks 应被拒（创建进行中），实际 %v", err)
 		}
 		close(block)
@@ -1398,11 +1398,11 @@ func TestApplyCreateTasksAsyncEventSequence(t *testing.T) {
 			t.Fatalf("放行后创建应成功收尾，实际 %q", done.Message)
 		}
 		// 收尾后运行态闸摘除：再次发起不再被「创建进行中」拒绝
-		if _, err := m.SetSelection(root, []string{"f:已识别/【作者A】标题1.jpg"}); err != nil {
+		if _, err := m.SetSelection(root, []string{"fs:已识别/【作者A】标题1.jpg"}); err != nil {
 			t.Fatalf("重建选择集失败: %v", err)
 		}
 		ctx.transportFail = true
-		if _, err := m.ApplyCreateTasks(root, ""); err != nil {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err != nil {
 			t.Fatalf("收尾后再次发起不应再被「创建进行中」拒绝: %v", err)
 		}
 		waitForWorkbenchEvent(t, ctx, workbenchEventCreateDone)
@@ -1532,7 +1532,7 @@ func TestAssignmentSnapshotSelfContainedAfterSessionDeletion(t *testing.T) {
 	root, m, ctx := recognizedSelectionFixture(t, map[string]SessionAssignment{
 		"多轨/【作者C】标题3.jpg": {Title: "手工标题", UpdatedAtMs: 1},
 	})
-	if _, err := m.SetSelection(root, []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg"}); err != nil {
+	if _, err := m.SetSelection(root, []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg"}); err != nil {
 		t.Fatalf("写入选择集失败: %v", err)
 	}
 	resps := collectWorkbenchCreate(t, m, ctx, root, "")
@@ -1573,7 +1573,7 @@ func TestPredicateConsistencyAcrossDryRunCreateAndRecompute(t *testing.T) {
 	root, m, ctx := recognizedSelectionFixture(t, nil)
 
 	// ① 干跑侧：谓词识别的文件（根目录直挂）在域内可选
-	if _, err := m.SetSelection(root, []string{"f:库内作者名.jpg"}); err != nil {
+	if _, err := m.SetSelection(root, []string{"fs:库内作者名.jpg"}); err != nil {
 		t.Fatalf("谓词识别作品应在干跑结论下可选: %v", err)
 	}
 
@@ -1618,7 +1618,7 @@ func TestWorkbenchSelectionActionsDispatch(t *testing.T) {
 	ctx.createTaskBlock = make(chan struct{})
 	ctx.mu.Unlock()
 
-	m.HandleFrontendRequest([]byte(`{"seq":41,"action":"setSelection","root":` + jsonQuote(root) + `,"works":["f:多轨/【作者B】标题2.jpg","f:多轨/【作者C】标题3.jpg","f:已识别/【作者A】标题1.jpg"]}`))
+	m.HandleFrontendRequest([]byte(`{"seq":41,"action":"setSelection","root":` + jsonQuote(root) + `,"works":["fs:多轨/【作者B】标题2.jpg","fs:多轨/【作者C】标题3.jpg","fs:已识别/【作者A】标题1.jpg"]}`))
 	resp := ctx.lastResponse(t)
 	if !resp.OK || resp.Decisions != nil || len(resp.Selection) != 3 {
 		t.Fatalf("setSelection 应回告选择集轻量回执（decisions 应剥离），实际 %+v", resp)
@@ -1650,7 +1650,7 @@ func TestWorkbenchSelectionActionsDispatch(t *testing.T) {
 		t.Fatalf("createDone 成功后选择集应清理，实际 %v", sess.Selection)
 	}
 
-	m.HandleFrontendRequest([]byte(`{"seq":43,"action":"setSelection","root":` + jsonQuote(root) + `,"works":["f:未识别/随便.txt"]}`))
+	m.HandleFrontendRequest([]byte(`{"seq":43,"action":"setSelection","root":` + jsonQuote(root) + `,"works":["fs:未识别/随便.txt"]}`))
 	resp = ctx.lastResponse(t)
 	if resp.OK || !strings.Contains(resp.Error, "不可选") {
 		t.Fatalf("不可选作品的 setSelection 应回告错误，实际 %+v", resp)
@@ -1702,7 +1702,7 @@ func TestWorkbenchSelectionActionReplyBound(t *testing.T) {
 	ctx.createTaskBlock = make(chan struct{})
 	ctx.mu.Unlock()
 
-	works := []string{"f:多轨/【作者B】标题2.jpg", "f:多轨/【作者C】标题3.jpg", "f:已识别/【作者A】标题1.jpg"}
+	works := []string{"fs:多轨/【作者B】标题2.jpg", "fs:多轨/【作者C】标题3.jpg", "fs:已识别/【作者A】标题1.jpg"}
 	setSelMeasured := 0
 	m.HandleFrontendRequest(mustJSON(t, workbenchFrontendRequest{
 		Seq: 51, Action: workbenchActionSetSelection, Root: root, Works: works,
@@ -1830,12 +1830,12 @@ func TestStreamDeathHaltsEmissionAndFreezesCount(t *testing.T) {
 	root, m, ctx := streamDeathCreateFixture(t, 25)
 	works := make([]string, 0, 25)
 	for i := 0; i < 25; i++ {
-		works = append(works, fmt.Sprintf("f:聚合目录/【作者甲】标题%02d.jpg", i))
+		works = append(works, fmt.Sprintf("fs:聚合目录/【作者甲】标题%02d.jpg", i))
 	}
 	if _, err := m.SetSelection(root, works); err != nil {
 		t.Fatalf("写入选择集失败: %v", err)
 	}
-	started, err := m.ApplyCreateTasks(root, "流断批次")
+	started, _, err := m.ApplyCreateTasks(root, "流断批次", false)
 	if err != nil || !started {
 		t.Fatalf("创建编排应立即应答已开始: started=%v err=%v", started, err)
 	}

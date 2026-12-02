@@ -238,7 +238,7 @@ func (m *SessionManager) previewRuleConclusions(root string, ruleJSON []byte) ([
 	// 口径零改动——快路径基座与其全量回退的等值锚照旧；结构规则携提取动作时
 	// 快路径已被等值护栏拒入，两路不含结构段声明同态）。
 	if (entry.Category == RuleCategoryWork || entry.Category == RuleCategoryWorkset || entry.Category == RuleCategoryNote) && entry.Structure != nil {
-		structs := runStructureMatchingOnConclusions(conclusions, files, files, enabled, lib, fetchResourceTypeIndex(m.ctx, m.warnf))
+		structs := runStructureMatchingOnConclusions(conclusions, files, files, enabled, lib, fetchResourceTypeIndex(m.ctx, m.warnf), libraryGroupKeysOfConclusions(conclusions))
 		applyStructureExtractionConclusions(conclusions, files, structs, enabled, sess.Assignments)
 		return conclusions, entry, structs, nil
 	}

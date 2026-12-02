@@ -863,6 +863,27 @@
       </template>
     </el-dialog>
 
+    <!-- 创建任务前确认（已过审交互图 ca-conflict-revised 帧3）：createTasks 应答回告
+         未裁决冲突提示数据面（后端未发起创建、零任务零残留）；「取消创建」=关框不再
+         发起；「跳过有冲突组」=以 skipConflicts 重发 createTasks，仅以其余已选且可
+         创建作品生成任务（余下为空=后端错误应答、不生成任务；跳过不写入裁决） -->
+    <el-dialog
+      v-model="createConflictVisible"
+      title="创建任务前确认"
+      width="480px"
+      append-to-body
+    >
+      <p class="li-ws-cc-text">所选作品中仍有 {{ createConflictPromptData && createConflictPromptData.groups ? createConflictPromptData.groups.length : 0 }} 组未裁决冲突。</p>
+      <p v-for="g in (createConflictPromptData && createConflictPromptData.groups) || []" :key="g.identityKey" class="li-ws-cc-text">
+        跳过：{{ promptGroupName(g) }}（{{ promptCandidatesText(g) }}）
+      </p>
+      <p class="li-ws-cc-text">其余可创建作品：{{ promptRemainCount }} 件</p>
+      <template #footer>
+        <el-button @click="cancelConflictCreate">取消创建</el-button>
+        <el-button type="primary" :loading="creating" @click="confirmSkipConflicts">跳过有冲突组</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 取消创建确认对话框（剧本1·帧3 逐字文案）：「继续创建」= 关窗回到进行中
          形态（无副作用）；「确定取消」= cancelCreate 请求 → cancelling（横幅转
          「正在清理在途任务…」帧3→帧4）/ completed（刚好已完成，未执行取消——
@@ -906,6 +927,10 @@
           <p class="li-ws-stale-title">失效赋值 {{ snapshot.staleAssignments.length }}（引用的路径已不存在）：</p>
           <span v-for="s in snapshot.staleAssignments" :key="s" class="li-ws-stale-item">{{ s }}</span>
         </div>
+        <div v-if="snapshot && snapshot.unresolved && snapshot.unresolved.length" class="li-ws-stale">
+          <p class="li-ws-stale-title">路径识别失败的候选 {{ snapshot.unresolved.length }}（按具体源路径处理）：</p>
+          <span v-for="u in snapshot.unresolved" :key="u.candidateKey" class="li-ws-stale-item">{{ u.mainFile }}：源路径 {{ u.sourcePath }}（{{ u.reason }}）</span>
+        </div>
         <h4 class="li-ws-fusion-sec">待裁决项（{{ pendingCount }}）</h4>
         <p v-if="pendingCount === 0" class="li-ws-empty">无声明冲突</p>
         <div v-for="(p, i) in (snapshot && snapshot.pending) || []" :key="i" class="li-ws-pending">
@@ -925,7 +950,58 @@
           </div>
           <p class="li-ws-pending-reason">{{ p.reason }}</p>
         </div>
-        <p class="li-ws-fusion-note">弹窗只读总览；裁决在右栏解析面板就地操作</p>
+        <!-- 主导文件冲突裁决区（已过审交互图 ca-conflict-revised 四帧）：并列标签页
+             「待裁决项/已裁决项」带计数；待裁决项=逐组显示同一主导文件的候选（命中
+             规则+各自资源轨+候选标签），用户选保留其一确认后该组仅保留者可创建；
+             已裁决项=保留候选条目+改选（展开组内候选单选——●当前保留者，取消=不
+             发动作原裁决与勾选不变，确认=创建资格按新裁决更新、失去资格的原保留
+             候选被后端移出勾选、新保留候选由用户勾选） -->
+        <div class="li-ws-ca">
+          <nav class="li-ws-ca-tabs">
+            <button class="li-ws-ca-tab" :class="{ 'is-active': conflictTab === 'pending' }" @click="conflictTab = 'pending'">待裁决项（{{ pendingConflictCount }}）</button>
+            <button class="li-ws-ca-tab" :class="{ 'is-active': conflictTab === 'arbitrated' }" @click="conflictTab = 'arbitrated'">已裁决项（{{ arbitratedConflictCount }}）</button>
+          </nav>
+          <template v-if="conflictTab === 'pending'">
+            <p v-if="pendingConflictCount === 0" class="li-ws-empty">无待裁决冲突组</p>
+            <div v-for="g in pendingConflictGroups" :key="g.identityKey" class="li-ws-ca-group">
+              <p class="li-ws-ca-group-title">主导文件冲突 · {{ conflictGroupName(g) }}</p>
+              <label v-for="(key, i) in g.candidateKeys" :key="key" class="li-ws-ca-cand">
+                <input v-model="pendingPick[g.identityKey]" type="radio" :name="`ca-${g.identityKey}`" :value="key" />
+                <span class="li-ws-ca-cand-label">
+                  <span>{{ candidateTag(i) }} · {{ conflictRuleName(key) }}</span>
+                  <span class="li-ws-ca-cand-tracks">{{ conflictTracksText(key) }}</span>
+                </span>
+              </label>
+              <div class="li-ws-ca-actions">
+                <el-button size="small" :disabled="!pendingPick[g.identityKey]" @click="confirmArbitrate(g)">保留所选作品</el-button>
+              </div>
+            </div>
+          </template>
+          <template v-else>
+            <p v-if="arbitratedConflictCount === 0" class="li-ws-empty">无已裁决冲突组</p>
+            <div v-for="g in arbitratedConflictGroups" :key="g.identityKey" class="li-ws-ca-group">
+              <div class="li-ws-ca-arb-head">
+                <span>{{ conflictGroupName(g) }} · 已保留{{ candidateTagOf(g, conflictArbKept(g.identityKey)) }}</span>
+                <el-button v-if="reselectOpen !== g.identityKey" size="small" @click="openReselect(g)">改选</el-button>
+              </div>
+              <template v-if="reselectOpen === g.identityKey">
+                <label v-for="(key, i) in g.candidateKeys" :key="key" class="li-ws-ca-cand">
+                  <input v-model="reselectPick[g.identityKey]" type="radio" :name="`re-${g.identityKey}`" :value="key" />
+                  <span class="li-ws-ca-cand-label">
+                    <span>{{ candidateTag(i) }} · {{ conflictRuleName(key) }}</span>
+                    <span class="li-ws-ca-cand-tracks">{{ conflictTracksText(key) }}</span>
+                  </span>
+                </label>
+                <div class="li-ws-ca-actions">
+                  <el-button size="small" @click="cancelReselect(g)">取消</el-button>
+                  <el-button size="small" type="primary" :disabled="!reselectPick[g.identityKey] || reselectPick[g.identityKey] === conflictArbKept(g.identityKey)" @click="confirmReselect(g)">确认改选</el-button>
+                </div>
+              </template>
+            </div>
+          </template>
+          <p v-if="conflictError" class="li-ws-ca-error">{{ conflictError }}</p>
+        </div>
+        <p class="li-ws-fusion-note">主导文件冲突在本弹窗内逐组裁决；元数据裁决在右栏解析面板就地操作</p>
       </div>
     </AutoHeightDialog>
   </div>
@@ -1092,6 +1168,25 @@ interface SnapStructIncomplete {
   bound: number
 }
 
+// —— 冲突组分节与身份不可识别候选（快照 v7 起，json 驼峰逐字对齐 recognition.go
+// 同名类型）：Conflicts=按规范化主导文件身份归组的候选集（同一实际文件经不同规则
+// 成为多候选的主导，键下争用主导位）；Unresolved=身份解析失败的规则候选保留具体
+// 源路径的数据面（呈现归本弹窗，供用户处理） ——
+
+// 冲突组（组序=身份键首见序；裁决与创建校验按候选稳定键寻址）
+interface SnapStructConflict {
+  identityKey: string
+  candidateKeys: string[]
+}
+
+// 身份不可识别的候选（产出序=作品清单序；sourcePath=主导文件的扫描完整路径）
+interface SnapStructUnresolved {
+  candidateKey: string
+  mainFile: string
+  sourcePath: string
+  reason: string
+}
+
 // 作品清单条目（规则作品在前、单文件作品在后）
 interface SnapStructWork {
   key: string
@@ -1171,6 +1266,9 @@ interface PanoramaSnapshot {
   // 来源清单
   works?: SnapStructWork[]
   worksets?: SnapStructWorkset[]
+  // 冲突组分节与身份不可识别候选（快照 v7 起；overview 投影每页随答，首页即带全量）
+  conflicts?: SnapStructConflict[]
+  unresolved?: SnapStructUnresolved[]
   // 剧本v2 疑似作品集候选三清单（主列表恒数组；两分仓 omitempty——动作应答先回、
   // 分仓数据随自动重识别的快照事件到达）
   candidates: SnapCandidate[]
@@ -1197,6 +1295,9 @@ interface DecisionsView {
   assignments?: { relPath: string; author?: string; authorRole?: string; title?: string; tags?: string[]; collection?: string; generalized?: boolean; updatedAtMs?: number; authorClueRef?: string; titleClueRef?: string; collectionClueRef?: string; tagClueRefs?: string[] }[]
   ignored?: string[]
   selection?: string[]
+  // 冲突组裁决表（组身份键 → 保留候选+裁决时点组内候选集）：已裁决项呈现与改选
+  // 寻址的数据面；后端 decisionsViewOf 直出会话裁决表（重识别后的沿用对账在后端）
+  arbitrations?: Record<string, { keptWork: string; candidateKeys: string[] }>
 }
 
 // 选择域（服务端从识别快照派生的唯一结构源，键 ≡ 创建基面）：
@@ -1284,6 +1385,11 @@ interface WorkbenchResponse {
   // 事件）/ completed=恰好已完成（原子提交点已过、未执行取消，风险10）；idle 走
   // ok=false（无在途创建可取消）
   cancelState?: string
+  // createTasks 的未裁决冲突提示数据面（ok=true 且 started=false 时携带——后端
+  // 复核发现所选作品涉及未裁决组、未发起创建）：groups=涉及的组（组内候选带
+  // 寻址键与呈现信息）、skipped=将跳过的已选作品键；呈现与「取消创建/跳过有
+  // 冲突组」确认归本视图
+  createConflicts?: { groups: { identityKey: string; candidates: { workKey: string; mainFile: string; ruleId?: string }[] }[]; skipped?: string[] }
   // summarizeRule 的总结器产物（建议卡载荷；未入档）——缺陷②文件模式补齐的
   // 通道层托管消费（hostSummarizeRuleResponse），面板侧 ParsePanel 亦以窄投影
   //（PanelResponse.ruleSuggestion）同字段消费
@@ -1397,6 +1503,115 @@ function onPanelSuggestion(s: PanelSuggestionSeed | null): void {
 // —— 待裁决·决策态融合弹窗（头部「重新识别」右侧入口；只读总览 + 待裁决文件定位清单行） ——
 const fusionDialogVisible = ref(false)
 const pendingCount = computed(() => ((snapshot.value && snapshot.value.pending) || []).length)
+
+// —— 主导文件冲突裁决域（一文件多作品归属方案·阶段3）：数据面=快照 Conflicts
+// 分节 ∩ 会话裁决表投影——「已裁决项」列表由前端拼装（组在册且保留候选仍属组
+// 才算有效裁决，与后端 conflictArbitrationFaceOf 同口径）；组消失或候选漂移的
+// 过期裁决两侧都不呈现（后端 reconcileArbitrations 重识别时已对账清理） ——
+const conflictTab = ref<'pending' | 'arbitrated'>('pending')
+// 待裁决组/改选展开的组内单选（组身份键 → 候选作品键）
+const pendingPick = ref<Record<string, string>>({})
+const reselectOpen = ref('')
+const reselectPick = ref<Record<string, string>>({})
+const conflictError = ref('')
+
+const conflictWorks = computed<Map<string, SnapStructWork>>(() => {
+  const m = new Map<string, SnapStructWork>()
+  for (const w of (snapshot.value && snapshot.value.works) || []) m.set(w.key, w)
+  return m
+})
+
+// 组的有效裁决保留候选（无效/缺裁决=空串）
+function conflictArbKept(identityKey: string): string {
+  const arb = decisions.value && decisions.value.arbitrations ? decisions.value.arbitrations[identityKey] : null
+  if (!arb) return ''
+  const g = ((snapshot.value && snapshot.value.conflicts) || []).find(c => c.identityKey === identityKey)
+  return g && (g.candidateKeys || []).includes(arb.keptWork) ? arb.keptWork : ''
+}
+
+const pendingConflictGroups = computed(() => ((snapshot.value && snapshot.value.conflicts) || []).filter(c => !conflictArbKept(c.identityKey)))
+const arbitratedConflictGroups = computed(() => ((snapshot.value && snapshot.value.conflicts) || []).filter(c => conflictArbKept(c.identityKey)))
+const pendingConflictCount = computed(() => pendingConflictGroups.value.length)
+const arbitratedConflictCount = computed(() => arbitratedConflictGroups.value.length)
+
+// 候选标签（组内序 → 候选 A/B/C…；组内候选恒规则候选——单文件候选不入冲突组）
+const CA_CAND_LETTERS = 'ABCDEFGHIJ'
+function candidateTag(index: number): string {
+  return `候选 ${CA_CAND_LETTERS[index] || index + 1}`
+}
+function candidateTagOf(g: SnapStructConflict, workKey: string): string {
+  return candidateTag((g.candidateKeys || []).indexOf(workKey))
+}
+
+function relBaseName(p: string): string {
+  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+  return i >= 0 ? p.slice(i + 1) : p
+}
+
+// 组标题的主导文件名：组内首候选的主导文件名（路径别名候选各自主文件在各自轨
+// 清单的视频位呈现，字面差异可见）
+function conflictGroupName(g: SnapStructConflict): string {
+  const w = conflictWorks.value.get((g.candidateKeys || [])[0])
+  return w ? relBaseName(w.mainFile) : g.identityKey
+}
+
+function conflictRuleName(workKey: string): string {
+  const w = conflictWorks.value.get(workKey)
+  if (!w) return '规则已删除'
+  return w.ruleId ? ruleNameOf(w.ruleId) : '单文件候选'
+}
+
+// 候选的资源轨清单（每轨「轨短名 文件名」全角空格分隔；无轨=仅主文件）
+function conflictTracksText(workKey: string): string {
+  const w = conflictWorks.value.get(workKey)
+  if (!w) return ''
+  const tracks = w.tracks || []
+  if (tracks.length === 0) return relBaseName(w.mainFile)
+  return tracks.map(t => `${AGG_TRACK_SHORTS[t.role] || t.role} ${(t.files || []).map(relBaseName).join('＋')}`).join('　')
+}
+
+// 裁决/改选共用通路（target=组身份键、keptWork=保留候选）；成功后本地镜像同步：
+// 裁决表按快照组内序写入、选择集按轻量回执回读（改选联动——失去资格的原保留
+// 候选已被后端移出勾选，新保留候选不由动作代勾）
+async function doArbitrate(identityKey: string, keptWork: string): Promise<boolean> {
+  if (!session.value) return false
+  conflictError.value = ''
+  const resp = await request('arbitrateConflict', { root: session.value.rootPath, target: identityKey, keptWork })
+  if (!resp.ok) {
+    conflictError.value = resp.error || '冲突裁决失败'
+    return false
+  }
+  const g = ((snapshot.value && snapshot.value.conflicts) || []).find(c => c.identityKey === identityKey)
+  if (decisions.value) {
+    decisions.value.arbitrations = { ...(decisions.value.arbitrations || {}), [identityKey]: { keptWork: keptWork, candidateKeys: g ? [...g.candidateKeys] : [] } }
+    if (resp.selection) decisions.value.selection = resp.selection
+  }
+  if (resp.selection) selectedWorks.value = new Set(resp.selection)
+  return true
+}
+
+// 保留所选作品（待裁决组）：确认后该组仅保留者可创建；回显=切到已裁决项页
+async function confirmArbitrate(g: SnapStructConflict): Promise<void> {
+  const kept = pendingPick.value[g.identityKey]
+  if (!kept) return
+  if (await doArbitrate(g.identityKey, kept)) conflictTab.value = 'arbitrated'
+}
+
+// 打开改选：单选预置当前保留候选；取消改选=仅收起展开（不发动作，原裁决与勾选不变）
+function openReselect(g: SnapStructConflict): void {
+  reselectOpen.value = g.identityKey
+  reselectPick.value[g.identityKey] = conflictArbKept(g.identityKey)
+}
+function cancelReselect(g: SnapStructConflict): void {
+  if (reselectOpen.value === g.identityKey) reselectOpen.value = ''
+}
+
+// 确认改选：创建资格按新裁决更新；回显=已裁决项列表随本地裁决表镜像重渲
+async function confirmReselect(g: SnapStructConflict): Promise<void> {
+  const kept = reselectPick.value[g.identityKey]
+  if (!kept || kept === conflictArbKept(g.identityKey)) return
+  if (await doArbitrate(g.identityKey, kept)) reselectOpen.value = ''
+}
 
 // —— 清单浏览模式（剧本F：平铺 ↔ 目录树；默认=目录树〔决策2〕，会话内记忆不持久化。
 // 剧本v2 增第三标签 sets=疑似作品集候选卡墙） ——
@@ -3747,18 +3962,9 @@ function openCreateDialog(): void {
 
 // —— 创建任务：选择集整集落库 → 创建编排（立即应答→插件侧 goroutine 创建→事件终态） —— //
 
-// 剧本K2/剧本2·帧1（大载荷分页方案·设计 C）：确认「创建」→ 弹窗立即关闭（不等
-// 创建完成）；taskName 随输入原样上送（清空/全空白由后端默认名兜底）。createTasks
-// 立即应答 started（守卫链失败=红横幅+选择集保留，语义与现状一致）；已开始则两相
-// 进度横幅亮起，进度与终态经 createProgress/createDone 事件推送（卡底横幅呈现，
-// 清单/目录树浏览不阻塞），成功转绿色通知、失败转中断横幅（选择集保留可重试）
-async function createTasks(): Promise<void> {
-  createDialogVisible.value = false
-  if (!session.value) return
-  if (selectedWorks.value.size === 0) {
-    createError.value = '未选择任何作品：请在清单勾选要导入的作品后再创建'
-    return
-  }
+// 创建发起预备（名称确认与跳过重发两条入口共用）：横幅先行亮起（立即应答与首条
+// createProgress 之间的空窗也有呈现）+ 终态粘滞解除 + 通知名预备
+function prepareCreateRun(): void {
   creating.value = true
   createError.value = ''
   createDoneMessage.value = ''
@@ -3769,25 +3975,57 @@ async function createTasks(): Promise<void> {
   createCancelRaceNote.value = ''
   // 通知名预备：成功事件文案携带名为准，空输入回退前端同规则默认名
   createTaskLabel.value = createTaskName.value.trim() || defaultTaskName.value
-  // 横幅先行亮起（立即应答与首条 createProgress 之间的空窗也有呈现）：verify 道
-  // 无计数形态待首事件 0/N 到达真分母（甲1），发射道待首批发射事件出现（帧2 起）
+  // verify 道无计数形态待首事件 0/N 到达真分母（甲1），发射道待首批发射事件出现（帧2 起）
   createVerify.value = { done: 0, total: 0, bytesPerSec: 0 }
   createEmit.value = null
   verifySample = null
   verifyEmaWorksPerSec.value = 0
+}
+
+// 剧本K2/剧本2·帧1（大载荷分页方案·设计 C）：确认「创建」→ 弹窗立即关闭（不等
+// 创建完成）；taskName 随输入原样上送（清空/全空白由后端默认名兜底）。createTasks
+// 立即应答 started（守卫链失败=红横幅+选择集保留，语义与现状一致）；已开始则两相
+// 进度横幅亮起，进度与终态经 createProgress/createDone 事件推送（卡底横幅呈现，
+// 清单/目录树浏览不阻塞），成功转绿色通知、失败转中断横幅（选择集保留可重试）。
+// 未裁决冲突两路呈现：选择集写入即拒（错误句锚「冲突组」=所选作品含不可创建
+// 候选）时，若本地勾选集与会话已落库选择集一致（勾选自决策态回读、未做新勾选
+// ——过期勾选形态），继续 createTasks 交后端复核回告未裁决提示（弹「创建任务前
+// 确认」）；否则按写入即拒呈现拒因。复核回告（createConflicts）=后端未发起创建，
+// 横幅随 finally 收起、弹确认框走取消/跳过两路
+async function createTasks(): Promise<void> {
+  createDialogVisible.value = false
+  if (!session.value) return
+  if (selectedWorks.value.size === 0) {
+    createError.value = '未选择任何作品：请在清单勾选要导入的作品后再创建'
+    return
+  }
+  prepareCreateRun()
   let started = false
   try {
     const sel = await request('setSelection', { root: session.value.rootPath, works: [...selectedWorks.value] })
     if (!sel.ok) {
-      createError.value = sel.error || '选择集写入失败'
-      return
+      const errorText = sel.error || '选择集写入失败'
+      const persisted = (decisions.value && decisions.value.selection) || []
+      const sameAsPersisted = persisted.length === selectedWorks.value.size && [...selectedWorks.value].every(id => persisted.includes(id))
+      if (errorText.indexOf('冲突组') < 0 || !sameAsPersisted) {
+        createError.value = errorText
+        return
+      }
+    } else if (sel.selection && decisions.value) {
+      // 选择集轻量回执：本地决策态镜像只同步 selection 子集（全量 decisions 不
+      // 随动作应答整答——大载荷断路器收口）
+      decisions.value.selection = sel.selection
     }
-    // 选择集轻量回执：本地决策态镜像只同步 selection 子集（全量 decisions 不
-    // 随动作应答整答——大载荷断路器收口）
-    if (sel.selection && decisions.value) decisions.value.selection = sel.selection
     const resp = await request('createTasks', { root: session.value.rootPath, taskName: createTaskName.value })
     if (!resp.ok) {
       createError.value = resp.error || '任务创建失败'
+      return
+    }
+    if (resp.createConflicts && (resp.createConflicts.groups || []).length > 0) {
+      // 未裁决回告：后端未发起创建（零任务零标记零运行态）——弹确认框
+      //（「取消创建」不再发起；「跳过有冲突组」以 skipConflicts 重发）
+      createConflictPromptData.value = resp.createConflicts
+      createConflictVisible.value = true
       return
     }
     started = resp.started === true
@@ -3797,6 +4035,68 @@ async function createTasks(): Promise<void> {
     }
     // 已开始创建：立即应答携选择集轻量回执（此刻选择集尚未被清空）——回读
     // 选择态；清空随 createDone 成功态发生
+    if (resp.selection && decisions.value) decisions.value.selection = resp.selection
+    selectedWorks.value = new Set(resp.selection || [])
+  } finally {
+    if (!started) {
+      // 未进入异步创建（守卫失败/超时）：横幅即刻收起
+      creating.value = false
+      createVerify.value = null
+      createEmit.value = null
+    }
+    // started=true 保持进度横幅，收尾归 createDone 事件
+  }
+}
+
+// —— 创建任务前确认（未裁决冲突回告的取消/跳过两路）—— //
+
+const createConflictVisible = ref(false)
+const createConflictPromptData = ref<NonNullable<WorkbenchResponse['createConflicts']> | null>(null)
+
+// 其余可创建作品数=本次所选作品数−将跳过数（回告按会话已落库选择集复核，与本地
+// 勾选集同值——过期勾选形态由创建链判据保证、窄竞态路径由 setSelection 回执同步）
+const promptRemainCount = computed(() => {
+  const prompt = createConflictPromptData.value
+  if (!prompt) return 0
+  return Math.max(0, selectedWorks.value.size - ((prompt.skipped || []).length))
+})
+
+// 确认框的组标题与候选清单文本（主导文件名+组内候选标签序，与待裁决项页同一套
+// 标签映射——groups[].candidates 与快照组内候选键同序）
+function promptGroupName(g: { identityKey: string; candidates: { workKey: string; mainFile: string; ruleId?: string }[] }): string {
+  const first = (g.candidates || [])[0]
+  return first ? relBaseName(first.mainFile) : g.identityKey
+}
+function promptCandidatesText(g: { identityKey: string; candidates: { workKey: string; mainFile: string; ruleId?: string }[] }): string {
+  return (g.candidates || []).map((_, i) => candidateTag(i)).join('、')
+}
+
+// 「取消创建」：关框不再发起（提示应答时后端未置发起标记，零任务零残留）
+function cancelConflictCreate(): void {
+  createConflictVisible.value = false
+  createConflictPromptData.value = null
+}
+
+// 「跳过有冲突组」：以 skipConflicts 重发 createTasks——选择集已在首轮落库（或为
+// 既有过期勾选形态），复核按同一选择集重走，仅可创建子集产出任务（跳过不写入
+// 裁决）；余下为空=后端错误应答（横幅呈现、零任务）
+async function confirmSkipConflicts(): Promise<void> {
+  createConflictVisible.value = false
+  createConflictPromptData.value = null
+  if (!session.value) return
+  prepareCreateRun()
+  let started = false
+  try {
+    const resp = await request('createTasks', { root: session.value.rootPath, taskName: createTaskName.value, skipConflicts: true })
+    if (!resp.ok) {
+      createError.value = resp.error || '任务创建失败'
+      return
+    }
+    started = resp.started === true
+    if (!started) {
+      createError.value = resp.error || '任务创建未能开始'
+      return
+    }
     if (resp.selection && decisions.value) decisions.value.selection = resp.selection
     selectedWorks.value = new Set(resp.selection || [])
   } finally {
@@ -5181,6 +5481,102 @@ onUnmounted(() => {
   margin: 0;
   font-size: 12px;
   color: var(--app-text-secondary);
+}
+
+/* —— 主导文件冲突裁决区（并列标签页 + 逐组卡 + 已裁决条目改选展开） —— */
+
+.li-ws-ca {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.li-ws-ca-tabs {
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--app-border-color-light);
+}
+
+.li-ws-ca-tab {
+  font: inherit;
+  font-size: 13px;
+  color: var(--app-text-regular);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 4px 2px 6px;
+  cursor: pointer;
+}
+
+.li-ws-ca-tab.is-active {
+  color: var(--app-color-primary);
+  border-bottom-color: var(--app-color-primary);
+  font-weight: 600;
+}
+
+.li-ws-ca-group {
+  border: 1px solid var(--app-border-color-light);
+  border-radius: var(--app-radius-sm);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.li-ws-ca-group-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text-primary);
+}
+
+.li-ws-ca-cand {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--app-text-regular);
+  cursor: pointer;
+}
+
+.li-ws-ca-cand-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.li-ws-ca-cand-tracks {
+  font-size: 12px;
+  color: var(--app-text-secondary);
+}
+
+.li-ws-ca-arb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--app-text-regular);
+}
+
+.li-ws-ca-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.li-ws-ca-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--app-status-fail-text);
+}
+
+/* —— 创建任务前确认框（未裁决冲突回告：冲突组/跳过清单/其余可创建数） —— */
+
+.li-ws-cc-text {
+  margin: 6px 0;
+  font-size: 13px;
+  color: var(--app-text-regular);
 }
 
 /* —— 决策计数三格（融合弹窗内：已手动解析/已忽略/已选定为任务） —— */

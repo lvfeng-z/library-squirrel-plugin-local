@@ -78,7 +78,7 @@ func TestCESetNotesDescriptionPriority(t *testing.T) {
 	t.Run("场景2/场景3 正文进集简介且只进一次", func(t *testing.T) {
 		res := matchStructures(baseFiles("无题简介正文"), baseFiles("无题简介正文"), []RuleEntry{makeRule()}, nil, smTypeIndex(), nil)
 		set := smWorksetOf(t, res, "set-note", "无题")
-		if !reflect.DeepEqual(set.MemberWorkKeys, []string{"f:无题 第1话.mp4", "f:无题 第2话.mp4"}) {
+		if !reflect.DeepEqual(set.MemberWorkKeys, []string{"fs:无题 第1话.mp4", "fs:无题 第2话.mp4"}) {
 			t.Fatalf("集成员不符: %v", set.MemberWorkKeys)
 		}
 		if set.SetDescription != "无题简介正文" || !set.SetDescriptionFromNote {
@@ -96,7 +96,7 @@ func TestCESetNotesDescriptionPriority(t *testing.T) {
 			t.Fatalf("说明文件行注记不符: %+v", *note)
 		}
 		for i := range res.Works {
-			if res.Works[i].Key == "f:无题.txt" {
+			if res.Works[i].Key == "fs:无题.txt" {
 				t.Fatalf("说明文件不应成为单文件作品")
 			}
 		}
@@ -164,7 +164,7 @@ func TestCECoverSingleAndMulti(t *testing.T) {
 		files := []ScanFile{smFile("集/1.jpg"), smFile("集/cover.jpg")}
 		res := matchStructures(files, files, []RuleEntry{rule}, nil, smTypeIndex(), nil)
 		set := smWorksetOf(t, res, "set-cover", "集")
-		if set.CoverWorkKey != "f:集/cover.jpg" || set.CoverHitCount != 1 {
+		if set.CoverWorkKey != "fs:集/cover.jpg" || set.CoverHitCount != 1 {
 			t.Fatalf("封面应命中 cover.jpg 一件: %+v", *set)
 		}
 	})
@@ -172,7 +172,7 @@ func TestCECoverSingleAndMulti(t *testing.T) {
 		files := []ScanFile{smFile("集/b.jpg"), smFile("集/a.jpg"), smFile("集/c.jpg")}
 		res := matchStructures(files, files, []RuleEntry{makeRule()}, nil, smTypeIndex(), nil)
 		set := smWorksetOf(t, res, "set-cover", "集")
-		if set.CoverWorkKey != "f:集/b.jpg" || set.CoverHitCount != 3 {
+		if set.CoverWorkKey != "fs:集/b.jpg" || set.CoverHitCount != 3 {
 			t.Fatalf("封面应取成员序第一件并记命中 3 件: %+v", *set)
 		}
 	})
@@ -225,11 +225,11 @@ func TestCEWorkSiteTimes(t *testing.T) {
 	files[2].CreatedTime, files[2].ModTime = 0, 9_000_000_000
 	rules := smScenario1Rules()
 	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
-	w := smWorkOf(t, res, "f:001.mp4")
+	w := smWorkOf(t, res, "f:work-video:001.mp4")
 	if w.SiteUploadTimeMs != 1000 || w.SiteUpdateTimeMs != 9000 {
 		t.Fatalf("作品站点时间应为最旧创建 1000ms / 最新修改 9000ms: %+v", *w)
 	}
-	if w2 := smWorkOf(t, res, "f:002.mp4"); w2.SiteUploadTimeMs != 0 || w2.SiteUpdateTimeMs != 0 {
+	if w2 := smWorkOf(t, res, "f:work-video:002.mp4"); w2.SiteUploadTimeMs != 0 || w2.SiteUpdateTimeMs != 0 {
 		t.Fatalf("全部时间读不到的作品应不设时间: %+v", *w2)
 	}
 }
@@ -347,7 +347,7 @@ func TestCEWorksetSetNoteBodyFlow(t *testing.T) {
 		t.Fatalf("作品集说明文件应进采集命中集: %v", hits)
 	}
 	applyCompanionContent(files, map[string]CompanionContent{"无题.txt": {Text: "采集到的正文"}})
-	res := runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, nil)
+	res := runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, nil, nil)
 	set := smWorksetOf(t, res, "set-body", "无题")
 	if set.SetDescription != "采集到的正文" || !set.SetDescriptionFromNote {
 		t.Fatalf("采集注入的正文应成为集简介: %+v", *set)

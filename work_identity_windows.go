@@ -41,52 +41,63 @@ var (
 	procWNetGetUniversalName     = syscall.NewLazyDLL("mpr.dll").NewProc("WNetGetUniversalNameW")
 )
 
-// localWorkIdentityOf Windows 本地作品身份（技术方案1）：
+// localWorkIdentityFields Windows 本地身份解析的字段面：来源类型与身份字段
+// （卷来源=卷 GUID＋卷内实际路径；网络来源=规范化远程路径）。本地作品 ID 与
+// 实际身份比较键共用本解析，保证两键同源。
 //  1. 打开源文件取句柄，GetFinalPathNameByHandleW 解析实际路径——卷 GUID 形态
-//     （\\?\Volume{GUID}\卷内路径）→ 卷来源 ID；UNC 形态 → 网络来源 ID；
+//     （\\?\Volume{GUID}\卷内路径）→ 卷来源；UNC 形态 → 网络来源；
 //  2. 盘符形态返回（映射盘等异常形态）或句柄解析失败：按盘符类型降级裁决——
 //     网络映射盘经 WNetGetUniversalNameW 转换为 UNC 后与显式 UNC 共用规范化
 //     规则，其余类型收敛为「无法识别」；
-//  3. 失败路径一律报错（上层包装携带源路径），不产生盘符/哈希备用 ID。
-func localWorkIdentityOf(fullPath string) (string, error) {
+//  3. 失败路径一律报错（上层包装携带源路径），不产生盘符/哈希备用形态。
+func localWorkIdentityFields(fullPath string) (origin string, fields []string, err error) {
 	f, err := os.Open(fullPath)
 	if err != nil {
-		return "", fmt.Errorf("打开源文件失败: %w", err)
+		return "", nil, fmt.Errorf("打开源文件失败: %w", err)
 	}
 	defer f.Close()
 	final, finalErr := finalPathByHandle(f.Fd())
 	if finalErr == nil {
 		if guid, inVolume, ok := splitVolumeGUIDPath(final); ok {
-			return workIdentityDigest(workIdentityOriginVolume, guid, inVolume), nil
+			return workIdentityOriginVolume, []string{guid, inVolume}, nil
 		}
 		if unc, ok := normalizeUNCPath(final); ok {
-			return workIdentityDigest(workIdentityOriginUNC, unc), nil
+			return workIdentityOriginUNC, []string{unc}, nil
 		}
 		// 盘符形态返回（映射盘等异常形态）：以解析路径降级裁决
-		return identityFromDriveLetterPath(final)
+		return identityFieldsFromDriveLetterPath(final)
 	}
 	// 句柄解析失败：以源路径降级裁决——网络映射盘转 UNC；本地卷 GUID 查询失败
-	// 在此收敛为「无法识别」，不用盘符造备用 ID
-	return identityFromDriveLetterPath(fullPath)
+	// 在此收敛为「无法识别」，不用盘符造备用形态
+	return identityFieldsFromDriveLetterPath(fullPath)
 }
 
-// identityFromDriveLetterPath 盘符路径的身份裁决：DRIVE_REMOTE →
+// localWorkIdentityOf Windows 本地作品身份（身份字段面的摘要出口）。
+func localWorkIdentityOf(fullPath string) (string, error) {
+	origin, fields, err := localWorkIdentityFields(fullPath)
+	if err != nil {
+		return "", err
+	}
+	return workIdentityDigest(origin, fields...), nil
+}
+
+// identityFieldsFromDriveLetterPath 盘符路径的身份字段裁决：DRIVE_REMOTE →
 // WNetGetUniversalNameW 转换为 UNC（与显式 UNC 共用规范化规则）；其余盘符类型
 // （含未知/无根目录）=卷身份无法识别，报错携带原因（上层包装补源路径）。
-func identityFromDriveLetterPath(path string) (string, error) {
+func identityFieldsFromDriveLetterPath(path string) (origin string, fields []string, err error) {
 	dt := driveTypeOfPath(path)
 	if dt == workIdentityDriveRemote {
 		unc, err := universalNameOfPath(path)
 		if err != nil {
-			return "", fmt.Errorf("映射网络路径转换为 UNC 失败: %w", err)
+			return "", nil, fmt.Errorf("映射网络路径转换为 UNC 失败: %w", err)
 		}
 		canon, ok := normalizeUNCPath(unc)
 		if !ok {
-			return "", fmt.Errorf("映射网络路径转换结果非 UNC 形态: %q", unc)
+			return "", nil, fmt.Errorf("映射网络路径转换结果非 UNC 形态: %q", unc)
 		}
-		return workIdentityDigest(workIdentityOriginUNC, canon), nil
+		return workIdentityOriginUNC, []string{canon}, nil
 	}
-	return "", fmt.Errorf("源路径盘符类型 %d（非网络映射盘），卷 GUID 身份不可用", dt)
+	return "", nil, fmt.Errorf("源路径盘符类型 %d（非网络映射盘），卷 GUID 身份不可用", dt)
 }
 
 // finalPathByHandle GetFinalPathNameByHandleW：句柄 → 实际路径（规范化文件名、

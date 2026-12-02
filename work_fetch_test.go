@@ -1527,6 +1527,8 @@ func TestEmitSelectedWorksChildOrderFollowsGroupSeq(t *testing.T) {
 			WorkID: "f:" + rel, DirRelKey: "乙",
 			Files: []string{rel}, SetKey: workSetKey("乙", "集名"),
 		})
+		// 集名快照按主文件相对路径反查作品键寻址（作品清单的 MainFile 面）。
+		sess.Snapshot.Works = append(sess.Snapshot.Works, SnapStructWork{Key: "f:" + rel, MainFile: rel})
 	}
 	sess.Snapshot.Groups = append(sess.Snapshot.Groups, SnapGroup{DirRelKey: "乙", Key: "集名", Members: groupMembers})
 	// 阶段6 机械修复：集名由作品集清单承载（成员=全部四件作品）。
@@ -1775,6 +1777,8 @@ func TestEmitSelectedWorksChildOrderNaturalSeq(t *testing.T) {
 			WorkID: "f:" + rel, DirRelKey: "乙",
 			Files: []string{rel}, SetKey: workSetKey("乙", "集名"),
 		})
+		// 集名快照按主文件相对路径反查作品键寻址（作品清单的 MainFile 面）。
+		sess.Snapshot.Works = append(sess.Snapshot.Works, SnapStructWork{Key: "f:" + rel, MainFile: rel})
 	}
 	sess.Snapshot.Groups = append(sess.Snapshot.Groups, SnapGroup{DirRelKey: "乙", Key: "集名", Members: groupMembers})
 	// 阶段6 机械修复：集名由作品集清单承载（成员=全部七件作品）。

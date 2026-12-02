@@ -37,10 +37,11 @@ import (
 // v8：FilePluginData 增加作品 ID（workId，创建时点一次确定的站点作品 ID——
 // 真实域=页级作品 ID、local=lp1- 本地身份〔卷 GUID/UNC/规范化路径+主导文件路径〕，
 // 执行期作品应答与封面归属从载荷读取该 ID；缺失按无效载荷拒绝）；v0/v1/v2/v3/v4/
-// v5/v6/v7 旧数据无对应字段，读侧按零值走既有路径
+// v5/v6/v7/v8 旧数据无对应字段，读侧按零值走既有路径
 // （无归属=local 回退、无赋值快照=纯档案求值、无轨道清单=单文件作品、无集名
 // 快照=集名只来自匹配层模板声明、无标记=照常生成缩略图、无载体=不填站点侧
-// 时间与集的简介/封面、无作品 ID=旧规则解释〔真实域=siteWorkId、local=hash〕）
+// 时间与集的简介/封面、无作品 ID=旧规则解释〔真实域=siteWorkId、local=hash〕、
+// 无候选提取声明=重算结论照常直用）
 const currentPluginDataVersion = 8
 
 // checkPluginDataVersion 校验 task PluginData 格式版本：
@@ -125,6 +126,12 @@ type FilePluginData struct {
 	// 取值，不重算盘上路径。当前版本载荷缺失本字段=无效载荷（拒绝执行）；
 	// 旧版本载荷无此字段，按旧规则解释（真实域=SiteWorkId、local=Hash）。
 	WorkID string `json:"workId,omitempty"`
+	// WorkDecls 候选提取声明快照（插件自有、零契约；加法字段，旧载荷零值兼容
+	// 读侧零值=重算结论照常直用）：识别快照作品清单条目的 Decls（本规则对本候
+	// 选各成员文件按所引用卡产出的声明序列）随子行固化——跨规则共用主导/轨文
+	// 件时执行期重算会混入其他规则的提取值，各候选的任务元数据只取本规则的值
+	//（同维度覆盖重算结论，赋值来源声明保留）。空=无提取产出或单文件作品。
+	WorkDecls []SnapDecl `json:"workDecls,omitempty"`
 }
 
 // hasRealAttribution PluginData 是否携带真实域归属（裁决出真实站点与页级作品 ID）
@@ -336,6 +343,22 @@ func (h *LocalImportWorkFetcher) createWorkbenchFiltered(url, root string, repor
 		result.SetReason(fmt.Sprintf("选择集中 %d 项已不在当前识别全景内（磁盘或识别结构可能已变化），本次未产出任务；请重新识别并重选", len(missing)))
 		return result, nil
 	}
+	// 冲突与裁决复核（与编排动作同一推导源的发射侧复核面）：失去创建资格的已选
+	// 作品被覆盖（未裁决组候选与已裁决组非保留候选——过期勾选）；全部不可创建
+	// =零产出（跳过语义的兜底面——编排侧已在发起前复核，此处防会话态在途漂移）
+	face := conflictArbitrationFaceOf(sess.Snapshot, sess.Arbitrations)
+	eligible := make([]*SelectableWork, 0, len(works))
+	for _, w := range works {
+		if face.creatable(w.WorkID) {
+			eligible = append(eligible, w)
+		}
+	}
+	if len(eligible) == 0 {
+		result := sdkdto.BatchResult(nil)
+		result.SetReason("所选作品经冲突与裁决复核均不可创建（未裁决冲突组或裁决已变化），本次未产出任务")
+		return result, nil
+	}
+	works = eligible
 
 	// 任务名：编排动作暂存的原文经本分支消费（宿主 CreateTask RPC 同步递归覆盖）；
 	// 缺席（测试直驱等未暂存路径）或空白按默认名兜底——单一裁决点见 resolveCreateTaskName
@@ -402,6 +425,15 @@ func applyWorkSnapshotCarrier(fp *FilePluginData, c workSnapshotCarrier) {
 	fp.SiteUpdateTimeMs = c.siteUpdateTimeMs
 	fp.SetDescription = c.setDescription
 	fp.SetCover = c.setCover
+}
+
+// workDeclsOf 快照作品清单条目的候选提取声明取用（nil 条目=空——单文件作品无
+// 规则提取面）。
+func workDeclsOf(sw *SnapStructWork) []SnapDecl {
+	if sw == nil {
+		return nil
+	}
+	return sw.Decls
 }
 
 // workSnapshotCarrierOf 从创建时点快照反查作品的站点侧声明取值：作品清单条目
@@ -554,10 +586,12 @@ type indexedUnitOutcome struct {
 }
 
 // hashDropSample 哈希失败作品样本（风险6：并行下逐件告警会洪泛日志，聚合成批
-// 上报的载荷）。
+// 上报的载荷）。mainRel 为主文件相对路径（键形态含规则域前缀不直读——样本与
+// 摘要文案取结构化成员呈现）。
 type hashDropSample struct {
-	workID string
-	err    error
+	workID  string
+	mainRel string
+	err     error
 }
 
 // progressThrottle createProgress 事件的时间基节流器（甲1）：间隔内不推、终值
@@ -865,6 +899,9 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		// carrier 该作品的站点侧声明载体（快照作品清单时间 + 作品集清单简介/
 		// 封面归属；两条子行构造路径共用同一取值口径）
 		carrier workSnapshotCarrier
+		// workDecls 本候选的提取声明（快照作品清单条目 Decls——跨规则隔离面，
+		// 规则作品子行固化进载荷供执行期按维度覆盖重算结论）
+		workDecls []SnapDecl
 	}
 	units := make([]emitUnit, 0, len(works))
 	for _, dirKey := range dirOrder {
@@ -880,7 +917,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				work:     structWorkHashFaceOf(sw, work),
 				metadata: metadata, classifiedSiteKey: classifiedSiteKey,
 				structWork: sw, ruleWork: sw != nil && sw.RuleID != "",
-				carrier: carrier,
+				carrier: carrier, workDecls: workDeclsOf(sw),
 			})
 		}
 		for _, work := range plan.loneWorks {
@@ -1077,6 +1114,11 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	}
 	releaseOne := func(out indexedUnitOutcome) (string, bool) {
 		unit := units[out.idx]
+		// 主文件相对路径（放弃样本与摘要文案的呈现名；键形态含规则域前缀不直读）
+		unitMainRel := ""
+		if len(unit.work.Files) > 0 {
+			unitMainRel = unit.work.Files[0]
+		}
 		// 单元计划子行数：单文件作品=文件数（逐文件扁平），规则作品=1（单子行）
 		rowsOfUnit := len(unit.work.Files)
 		if unit.ruleWork {
@@ -1092,7 +1134,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 			// 整件放弃：计划总数修正 + 样本聚合（风险6：不逐件告警）——规则作品
 			// 的成员对账失败（缺失/不可读）经哈希 worker 已降为同一形态
 			plannedTotal -= rowsOfUnit
-			dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, err: out.dropErr})
+			dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, mainRel: unitMainRel, err: out.dropErr})
 		} else if unit.ruleWork {
 			// 规则作品=单子行：成员按轨道清单（哈希序=Files 序，首位=主文件；
 			// 说明成员不在哈希面——清单只含轨道成员）构造 v4 载荷——
@@ -1116,7 +1158,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 			}
 			if typeDrop != "" {
 				plannedTotal -= rowsOfUnit
-				dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, err: errors.New(typeDrop)})
+				dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, mainRel: unitMainRel, err: errors.New(typeDrop)})
 			} else {
 				roleByPath := make(map[string]string)
 				if unit.structWork != nil {
@@ -1137,11 +1179,11 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				if reason := rejectIdentityCollision(attr, workID, out.files[0].RelPath); reason != "" {
 					return reason, false
 				}
-				child := buildAggregatedChildResponse(members, attr, workID, unit.metadata, sess.Assignments, workType, payloadContentDecls[unit.work.WorkID], unit.carrier, thumbHasMembers)
+				child := buildAggregatedChildResponse(members, attr, workID, unit.metadata, sess.Assignments, workType, payloadContentDecls[unit.work.WorkID], unit.workDecls, unit.carrier, thumbHasMembers)
 				if child == nil {
 					// 构造期成员 Stat 失败（哈希刚完成的窄窗竞态）——同整件放弃半径
 					plannedTotal -= rowsOfUnit
-					dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, err: fmt.Errorf("成员文件构造期不可访问")})
+					dropSamples = append(dropSamples, hashDropSample{workID: unit.work.WorkID, mainRel: unitMainRel, err: fmt.Errorf("成员文件构造期不可访问")})
 				} else {
 					// 集序记录面按作品身份落一条（主文件条目——身份键与子行同源同值）
 					allItems = append(allItems, batchFileItem{
@@ -1247,7 +1289,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	if len(dropSamples) > 0 && h.ctx != nil {
 		sample := dropSamples[0]
 		h.ctx.Warnf("所选作品核对失败（成员缺失或哈希失败），已跳过其所属作品 %d 件（样本 %s: %v；完整清单见逐件排查）",
-			len(dropSamples), sample.workID, sample.err)
+			len(dropSamples), sample.mainRel, sample.err)
 	}
 
 	// 计划总数收敛到实际产出（终值事件 X=N；发射槽终值同步）
@@ -1299,7 +1341,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	}
 	if len(dropSamples) > 0 {
 		summary.dropped = len(dropSamples)
-		summary.dropSample = strings.TrimPrefix(dropSamples[0].workID, workKeyPrefixFile)
+		summary.dropSample = dropSamples[0].mainRel
 	}
 	h.sessions.recordCreateBatchSummary(root, summary)
 	return "", false
@@ -1562,11 +1604,13 @@ func structWorkHashFaceOf(sw *SnapStructWork, work *SelectableWork) *SelectableW
 // 载荷供执行期作品级并入）；thumbHasMembers=作品清单的缩略图轨有成员标记
 // （固化进载荷，执行期据此跳过缩略图生成）；carrier=站点侧声明载体（作品级
 // 时间 + 所属集简介/封面归属，随子行固化；封面作品可能是多文件作品——成员
-// 序第一件的裁决已在识别期完成，此处只按作品键等值判定）；workID=创建期一次
+// 序第一件的裁决已在识别期完成，此处只按作品键等值判定）；workDecls=候选
+// 提取声明快照（识别快照作品清单条目的 Decls——跨规则共用主导/轨文件时各
+// 候选的执行期元数据只取本规则的提取值）；workID=创建期一次
 // 确定的主导文件本地身份（lp1-，真实域归属压制为页级作品 ID），与单文件子行
 // 同构并同值固化进载荷（fp.WorkID）。成员 Stat
 // 失败（构造期窄窗竞态）返回 nil，调用方按整件放弃处理。
-func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution, localWorkID string, metadata []PathMeaning, assigns map[string]SessionAssignment, workType string, contentDecls []SnapDecl, carrier workSnapshotCarrier, thumbHasMembers bool) *sdkdto.TaskCreateChildResponse {
+func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution, localWorkID string, metadata []PathMeaning, assigns map[string]SessionAssignment, workType string, contentDecls []SnapDecl, workDecls []SnapDecl, carrier workSnapshotCarrier, thumbHasMembers bool) *sdkdto.TaskCreateChildResponse {
 	if len(members) == 0 {
 		return nil
 	}
@@ -1594,6 +1638,7 @@ func buildAggregatedChildResponse(members []aggTrackMember, attr workAttribution
 		Metadata:              metadata,
 		Tracks:                tracks,
 		ContentDecls:          contentDecls,
+		WorkDecls:             workDecls,
 		ThumbnailTrackPresent: thumbHasMembers,
 	}
 	// 站点侧声明载体（作品级时间 + 集侧简介/封面归属）随子行固化
@@ -1761,6 +1806,12 @@ func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.W
 		h.ctx.Infof("CreateWorkInfo 观测: file=%s matched=%v final=%d", fp.RelPath, conclusion.MatchedRuleIDs, len(conclusion.Final))
 	}
 	final := conclusion.Final
+	// 候选提取声明覆盖（跨规则隔离面）：载荷携带本候选规则的提取声明时，同维度
+	// 只取本规则的值——跨规则共用主导/轨文件时重算结论混有其他规则的提取值，
+	// 各候选的任务元数据按候选隔离；赋值来源声明保留（用户显式定值优先）。
+	if len(fp.WorkDecls) > 0 {
+		final = applyCandidateWorkDecls(final, fp.WorkDecls)
+	}
 	if len(fp.ContentDecls) > 0 {
 		// 作品级并入（归属/扇出通用）：重算结论（主导文件）∪ 载荷固化的成员
 		// 内容声明——同维多值冲突按主导值落库（冲突呈现归解析工作台的待裁决
@@ -1909,6 +1960,29 @@ func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.W
 	applyWorkSetSideMetadata(resp, &fp, siteWorkID)
 
 	return resp, nil
+}
+
+// applyCandidateWorkDecls 候选提取声明按维度覆盖重算结论（跨规则隔离面）：
+// 声明涉及的每个维度——重算结论中该维度的非赋值来源声明（其他规则的提取值，
+// 或同规则重放值）被移除、候选声明原样接替；赋值来源声明保留且居前（用户
+// 显式定值压过规则提取）。无涉及的维度照常保留重算结论（候选未提取的维度
+// 维持共享基面）。纯函数、输入序确定（其余维度保持重算序、候选声明按载荷序
+// 殿后）。
+func applyCandidateWorkDecls(final []MetadataDeclaration, workDecls []SnapDecl) []MetadataDeclaration {
+	dims := make(map[string]bool, len(workDecls))
+	for i := range workDecls {
+		dims[workDecls[i].Dimension] = true
+	}
+	out := make([]MetadataDeclaration, 0, len(final)+len(workDecls))
+	for _, decl := range final {
+		if !dims[string(decl.Dimension)] || decl.Source == SourceAssignment {
+			out = append(out, decl)
+		}
+	}
+	for i := range workDecls {
+		out = append(out, declOfSnap(workDecls[i]))
+	}
+	return out
 }
 
 // applyWorkSetSideMetadata 给本作品所属集（载荷集名快照对应的那条集声明）填集的

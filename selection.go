@@ -352,6 +352,232 @@ func ignoredSetOf(sess *WorkbenchSession) map[string]bool {
 	return ignored
 }
 
+// —— 冲突裁决与创建资格域（识别清单/选择索引/裁决按候选稳定键寻址）——
+
+// WorkbenchArbitration 冲突组裁决记录：保留候选与裁决时点的组内候选集。候选集
+// 随裁决落会话——重识别后的沿用判定需要「组是否变化」的对照面（组身份键同而
+// 候选集漂移〔新增/删除〕即重新待裁），只记保留候选无法检出成员漂移。
+type WorkbenchArbitration struct {
+	// KeptWork 保留候选的作品稳定键（该组仅此件可创建）。
+	KeptWork string `json:"keptWork"`
+	// CandidateKeys 裁决时点的组内候选稳定键全集（快照冲突分节的组内序）。
+	CandidateKeys []string `json:"candidateKeys"`
+}
+
+// conflictArbitrationFace 冲突裁决面：按快照冲突组分节与会话裁决推导各候选的
+// 创建资格（选择写入、裁决动作、创建编排与过滤产出复核共用同一推导源——行为
+// 不漂移）。资格口径：候选不在任何冲突组=可创建；在组内时仅当该组已有有效
+// 裁决且保留候选=本件才可创建（裁决未提交时组内候选均不可创建）。
+type conflictArbitrationFace struct {
+	// keptByGroup 有效裁决：组身份键 → 保留候选作品键（仅收组在册且保留候选
+	// 仍属该组的条目；组消失或候选漂移的过期裁决不在此列）。
+	keptByGroup map[string]string
+	// groupOf 候选作品键 → 所属冲突组（组内成员寻址；无组候选缺席）。
+	groupOf map[string]*SnapStructConflict
+}
+
+// conflictArbitrationFaceOf 冲突裁决面推导（snap.Conflicts 为组事实，arbitrations
+// 为会话裁决；两者可为零值——无冲突库恒放行）。
+func conflictArbitrationFaceOf(snap *RecognitionSnapshot, arbitrations map[string]WorkbenchArbitration) *conflictArbitrationFace {
+	face := &conflictArbitrationFace{
+		keptByGroup: map[string]string{},
+		groupOf:     map[string]*SnapStructConflict{},
+	}
+	if snap == nil {
+		return face
+	}
+	for i := range snap.Conflicts {
+		c := &snap.Conflicts[i]
+		for _, key := range c.CandidateKeys {
+			face.groupOf[key] = c
+		}
+		if arb, ok := arbitrations[c.IdentityKey]; ok && slicesContains(c.CandidateKeys, arb.KeptWork) {
+			face.keptByGroup[c.IdentityKey] = arb.KeptWork
+		}
+	}
+	return face
+}
+
+// creatable 候选的冲突侧创建资格（文件 vitality 的可选性另行按 Selectable 判定）。
+func (f *conflictArbitrationFace) creatable(workKey string) bool {
+	c, ok := f.groupOf[workKey]
+	if !ok {
+		return true
+	}
+	return f.keptByGroup[c.IdentityKey] == workKey
+}
+
+// arbitrated 组是否已有有效裁决（保留候选在组内）。
+func (f *conflictArbitrationFace) arbitrated(c *SnapStructConflict) bool {
+	_, ok := f.keptByGroup[c.IdentityKey]
+	return ok
+}
+
+// slicesContains 稳定键清单的成员判定（候选组内寻址的小面，避免为单点引入
+// slices 依赖漂移）。
+func slicesContains(keys []string, want string) bool {
+	for _, key := range keys {
+		if key == want {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileArbitrations 重识别后的裁决对账：组身份键不变且候选集与裁决时点
+// 等值、保留候选仍属组，三者齐备才沿用；其余丢弃（候选新增、删除或身份改变=
+// 重新待裁；只剩一件候选=冲突自然解除，组已不在冲突分节）。候选集比较按键集
+// 等值（组内序随作品清单序漂移不构成组变化——规则重排不改候选成员）。返回
+// 沿用后的裁决表（无沿用条目返回 nil）。
+func reconcileArbitrations(arbitrations map[string]WorkbenchArbitration, conflicts []SnapStructConflict) map[string]WorkbenchArbitration {
+	if len(arbitrations) == 0 {
+		return nil
+	}
+	groups := make(map[string]*SnapStructConflict, len(conflicts))
+	for i := range conflicts {
+		groups[conflicts[i].IdentityKey] = &conflicts[i]
+	}
+	var kept map[string]WorkbenchArbitration
+	for identityKey, arb := range arbitrations {
+		c := groups[identityKey]
+		if c == nil || !slicesContains(c.CandidateKeys, arb.KeptWork) || !sameCandidateSet(arb.CandidateKeys, c.CandidateKeys) {
+			continue
+		}
+		if kept == nil {
+			kept = make(map[string]WorkbenchArbitration, len(arbitrations))
+		}
+		kept[identityKey] = arb
+	}
+	return kept
+}
+
+// sameCandidateSet 候选集等值判定（序不敏感）：裁决时点候选集与当前组候选集
+// 逐键等值（重复键不存在——组内候选按作品清单序收集，键唯一）。
+func sameCandidateSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]bool, len(a))
+	for _, key := range a {
+		set[key] = true
+	}
+	for _, key := range b {
+		if !set[key] {
+			return false
+		}
+	}
+	return true
+}
+
+// reviewSelectedConflicts 创建前的冲突与裁决复核（改选与过期勾选的后端复核点）：
+// 按最新快照冲突组与会话裁决对所选作品逐件重查，产出可创建子集与未裁决提示。
+// 未裁决组=该组无有效裁决且至少含一件所选作品——提示数据面（冲突组清单与将
+// 跳过的作品）供「取消创建/跳过有冲突组」确认；已裁决组的非保留候选属过期
+// 勾选，直接从可创建子集覆盖（不进提示）。组序=快照冲突分节序、跳过清单按
+// 作品键稳定序。
+type createConflictReview struct {
+	// creatable 复核后可创建的所选作品子集（入参序）。
+	creatable []*SelectableWork
+	// prompt 未裁决提示数据面（无未裁决组=nil——直接按可创建子集放行）。
+	prompt *createConflictPrompt
+}
+
+func reviewSelectedConflicts(snap *RecognitionSnapshot, arbitrations map[string]WorkbenchArbitration, works []*SelectableWork) createConflictReview {
+	face := conflictArbitrationFaceOf(snap, arbitrations)
+	review := createConflictReview{creatable: make([]*SelectableWork, 0, len(works))}
+	selectedInGroup := map[string]bool{}
+	for _, w := range works {
+		if c, ok := face.groupOf[w.WorkID]; ok && !face.arbitrated(c) {
+			selectedInGroup[c.IdentityKey] = true
+		}
+	}
+	var prompt *createConflictPrompt
+	if len(selectedInGroup) > 0 {
+		prompt = &createConflictPrompt{}
+		if snap != nil {
+			for i := range snap.Conflicts {
+				c := &snap.Conflicts[i]
+				if !selectedInGroup[c.IdentityKey] {
+					continue
+				}
+				view := workbenchConflictGroupView{IdentityKey: c.IdentityKey}
+				for _, key := range c.CandidateKeys {
+					cv := workbenchConflictCandidateView{WorkKey: key}
+					if w := domainWorkByKey(works, key); w != nil && len(w.Files) > 0 {
+						cv.MainFile = w.Files[0]
+					}
+					cv.RuleID = structRuleIDOf(snap, key)
+					view.Candidates = append(view.Candidates, cv)
+				}
+				prompt.Groups = append(prompt.Groups, view)
+			}
+		}
+	}
+	for _, w := range works {
+		if !face.creatable(w.WorkID) {
+			if c, ok := face.groupOf[w.WorkID]; ok && !face.arbitrated(c) && prompt != nil {
+				prompt.Skipped = append(prompt.Skipped, w.WorkID)
+			}
+			continue
+		}
+		review.creatable = append(review.creatable, w)
+	}
+	if prompt != nil {
+		sort.Strings(prompt.Skipped)
+	}
+	review.prompt = prompt
+	return review
+}
+
+// domainWorkByKey 按作品键从所选作品集中取作品（提示数据面的主文件呈现名）。
+func domainWorkByKey(works []*SelectableWork, key string) *SelectableWork {
+	for _, w := range works {
+		if w.WorkID == key {
+			return w
+		}
+	}
+	return nil
+}
+
+// structRuleIDOf 候选键的规则 ID（快照作品清单反查；单文件候选=空串）。
+func structRuleIDOf(snap *RecognitionSnapshot, workKey string) string {
+	if snap == nil {
+		return ""
+	}
+	for i := range snap.Works {
+		if snap.Works[i].Key == workKey {
+			return snap.Works[i].RuleID
+		}
+	}
+	return ""
+}
+
+// createConflictPrompt 创建前未裁决冲突的提示数据面（后端动作+数据面，弹窗呈现
+// 归阶段3）：涉及的冲突组（组内候选各带寻址键与呈现信息）及按当前选择将被跳过
+// 的作品键。「取消创建」=前端不再发起（本提示应答时未置发起标记，零任务零
+// 残留）；「跳过有冲突组」=以 skipConflicts 载荷重发 createTasks，仅可创建子集
+// 产出任务（跳过不写入裁决）。
+type createConflictPrompt struct {
+	// Groups 涉及的未裁决冲突组（快照冲突分节序）。
+	Groups []workbenchConflictGroupView `json:"groups,omitempty"`
+	// Skipped 将跳过的已选作品键（所选作品中因未裁决组不可创建者；作品键稳定序）。
+	Skipped []string `json:"skipped,omitempty"`
+}
+
+// workbenchConflictGroupView 冲突组的提示呈现条目：身份键寻址 + 组内候选清单。
+type workbenchConflictGroupView struct {
+	IdentityKey string                           `json:"identityKey"`
+	Candidates  []workbenchConflictCandidateView `json:"candidates"`
+}
+
+// workbenchConflictCandidateView 冲突候选的提示呈现条目：作品稳定键（裁决与
+// 选择寻址）、主导文件相对路径与产出规则 ID（呈现拼接归阶段3）。
+type workbenchConflictCandidateView struct {
+	WorkKey  string `json:"workKey"`
+	MainFile string `json:"mainFile"`
+	RuleID   string `json:"ruleId,omitempty"`
+}
+
 // dirMeaningChains 快照目录树 → 各目录的层含义链（根至该目录逐层累积；根层深 0
 // 无规则索引、不承载含义）。会话模式任务产出的元数据取本链（快照内规则回放
 // 结论），不经目录分类问答——会话模式对 ClassifyDir 结构性零调用。
@@ -388,7 +614,8 @@ func dirMeaningChains(snap *RecognitionSnapshot) map[string][]PathMeaning {
 // —— 选择集持久化（经会话管理器同点串行）——
 
 // SetSelection 全量替换资源选择集（作品键集合）：逐键校验存在于当前选择域且
-// 可选（未识别/待裁决的作品不可选），键去重后按稳定序落库。作品为原子——
+// 可选（未识别/待裁决的作品不可选）、冲突侧可创建（裁决未提交的冲突组候选与
+// 已裁决组的非保留候选不可创建），键去重后按稳定序落库。作品为原子——
 // 本接口只接受作品键（每件恰一文件）。
 func (m *SessionManager) SetSelection(root string, workIDs []string) (*WorkbenchSession, error) {
 	sess, err := m.cachedSession(root) // 只读校验前置读：共享只读实例
@@ -399,6 +626,7 @@ func (m *SessionManager) SetSelection(root string, workIDs []string) (*Workbench
 		return nil, fmt.Errorf("该会话尚未完成全量识别，无选择域可选")
 	}
 	domain := DeriveWorkDomain(sess.Snapshot, ignoredSetOf(sess))
+	face := conflictArbitrationFaceOf(sess.Snapshot, sess.Arbitrations)
 	seen := make(map[string]bool, len(workIDs))
 	ordered := make([]string, 0, len(workIDs))
 	for _, id := range workIDs {
@@ -408,6 +636,9 @@ func (m *SessionManager) SetSelection(root string, workIDs []string) (*Workbench
 		}
 		if !work.Selectable {
 			return nil, fmt.Errorf("作品 %s 尚不可选（含未识别或待裁决文件，须先完成解析）", displayOfWork(work))
+		}
+		if !face.creatable(id) {
+			return nil, fmt.Errorf("作品 %s 所在主导文件冲突组尚未裁决保留项（或保留项已改判他人），暂不可创建，请先完成冲突裁决", displayOfWork(work))
 		}
 		if seen[id] {
 			continue
@@ -422,9 +653,60 @@ func (m *SessionManager) SetSelection(root string, workIDs []string) (*Workbench
 	})
 }
 
-// displayOfWork 作品的人话指称（告警与错误文案用）：单文件作品即指其文件路径。
+// ArbitrateConflict 冲突组裁决（逐组）：target=组身份键、keptWork=保留候选作品
+// 稳定键。组须在当前快照冲突分节在册、保留候选须属组；写入后该组仅保留候选
+// 可创建。改选语义（确认改选）：原保留候选失去创建资格，从当前勾选中移除；
+// 新保留候选不由本动作代勾（由用户勾选）。取消改选=前端不发起本动作，原裁决
+// 与勾选保持不变。
+func (m *SessionManager) ArbitrateConflict(root, identityKey, keptWork string) (*WorkbenchSession, error) {
+	sess, err := m.cachedSession(root)
+	if err != nil {
+		return nil, err
+	}
+	if sess.Snapshot == nil {
+		return nil, fmt.Errorf("该会话尚未完成全量识别，无冲突组可裁决")
+	}
+	var group *SnapStructConflict
+	for i := range sess.Snapshot.Conflicts {
+		if sess.Snapshot.Conflicts[i].IdentityKey == identityKey {
+			group = &sess.Snapshot.Conflicts[i]
+			break
+		}
+	}
+	if group == nil {
+		return nil, fmt.Errorf("冲突组已不在当前识别全景内（识别结构可能已变化），请刷新后重试")
+	}
+	if !slicesContains(group.CandidateKeys, keptWork) {
+		return nil, fmt.Errorf("保留候选不在该冲突组内（组内候选：%s）", strings.Join(group.CandidateKeys, "、"))
+	}
+	return m.mutateSession(root, func(sess *WorkbenchSession) error {
+		if prev, ok := sess.Arbitrations[identityKey]; ok && prev.KeptWork != keptWork &&
+			slicesContains(group.CandidateKeys, prev.KeptWork) {
+			// 改选：原保留候选失去创建资格，从当前勾选中移除（新保留候选由用户勾选）
+			kept := sess.Selection[:0]
+			for _, id := range sess.Selection {
+				if id != prev.KeptWork {
+					kept = append(kept, id)
+				}
+			}
+			sess.Selection = kept
+		}
+		if sess.Arbitrations == nil {
+			sess.Arbitrations = make(map[string]WorkbenchArbitration, 1)
+		}
+		sess.Arbitrations[identityKey] = WorkbenchArbitration{KeptWork: keptWork, CandidateKeys: append([]string(nil), group.CandidateKeys...)}
+		return nil
+	})
+}
+
+// displayOfWork 作品的人话指称（告警与错误文案用）：指其主导文件相对路径
+// （Files 首位；键形态含规则域前缀不直读——呈现取结构化成员，不按键反解）。
 func displayOfWork(work *SelectableWork) string {
-	return fmt.Sprintf("「%s」", strings.TrimPrefix(work.WorkID, workKeyPrefixFile))
+	main := work.WorkID
+	if len(work.Files) > 0 {
+		main = work.Files[0]
+	}
+	return fmt.Sprintf("「%s」", main)
 }
 
 // —— 创建前磁盘对账（守卫）——
@@ -933,22 +1215,26 @@ func (m *SessionManager) publishCreateEvent(evt *workbenchFrontendEvent) {
 }
 
 // ApplyCreateTasks 创建编排动作（异步化，大载荷分页方案·设计 C）：守卫链照旧
-// （选择集解析 → 创建前对账〔仅目录级 mtime 游标——逐文件存在性核对已并入
+// （选择集解析 → 冲突与裁决复核〔按最新快照冲突组与会话裁决重查所选——改选与
+// 过期勾选的后端复核点；未裁决组回告提示数据面，取消=不再发起、跳过=仅可创建
+// 子集产出〕→ 创建前对账〔仅目录级 mtime 游标——逐文件存在性核对已并入
 // verify 哈希循环〕+ 档案指纹与会话赋值修订号对快照基准一致，另置同库根「创建
 // 进行中」并发拒绝于链首）→ 置工作台发起标记并暂存任务名原文后立即返回
 // started=true（工作台订阅循环不再被长创建阻塞；前端经 createProgress/createDone
 // 事件感知进度与终态）→ 创建 RPC（含完整 Create 流消费）在独立 goroutine 执行
-// （runCreateTasks）。taskName 为可选自定义任务名（空/全空白=默认名兜底）。任一
-// 守卫未过即阻断（零任务零标记零运行态残留）。
-func (m *SessionManager) ApplyCreateTasks(root, taskName string) (bool, error) {
+// （runCreateTasks）。taskName 为可选自定义任务名（空/全空白=默认名兜底）。
+// skipConflicts=「跳过有冲突组」方向：true 时未裁决组所涉作品被跳过不产出
+// （不写入裁决），余下为空即不产出任务。返回 (started, conflicts, err)：conflicts
+// 非空=涉及未裁决组的提示数据面（started=false、零任务零标记零运行态残留）。
+func (m *SessionManager) ApplyCreateTasks(root, taskName string, skipConflicts bool) (bool, *createConflictPrompt, error) {
 	// 并发防护置首：同库根重复 createTasks 以「创建进行中」拒绝——先于其余守卫，
 	// 保证创建在途时的重复发起必中此拒因
 	if !beginCreateRun(root) {
-		return false, fmt.Errorf("创建进行中：该库根已有一次创建在途，请等待完成通知后再发起")
+		return false, nil, fmt.Errorf("创建进行中：该库根已有一次创建在途，请等待完成通知后再发起")
 	}
-	fail := func(err error) (bool, error) {
+	fail := func(err error) (bool, *createConflictPrompt, error) {
 		endCreateRun(root)
-		return false, err
+		return false, nil, err
 	}
 	sess, err := m.cachedSession(root) // 只读守卫链前置读：共享只读实例
 	if err != nil {
@@ -967,7 +1253,20 @@ func (m *SessionManager) ApplyCreateTasks(root, taskName string) (bool, error) {
 	if len(missing) > 0 {
 		return fail(fmt.Errorf("选择集中 %d 项已不在当前识别全景内（识别结构可能已变化），请刷新后重选", len(missing)))
 	}
-	if err := ReconcileSelectionDisk(root, sess.Snapshot, works); err != nil {
+	// 冲突与裁决复核（创建前重查，覆盖过期选择）：未裁决组→提示数据面（除非
+	// 显式跳过）；跳过后与纯过期勾选覆盖后的可创建子集为空→不产出任务
+	review := reviewSelectedConflicts(sess.Snapshot, sess.Arbitrations, works)
+	if review.prompt != nil && !skipConflicts {
+		endCreateRun(root)
+		return false, review.prompt, nil
+	}
+	if len(review.creatable) == 0 {
+		if review.prompt != nil {
+			return fail(fmt.Errorf("跳过后无剩余可创建作品（所选作品全部落在未裁决冲突组内），本次未创建任务"))
+		}
+		return fail(fmt.Errorf("所选作品均已失去创建资格（裁决已改判或识别结构已变化），本次未创建任务，请重新识别并重选"))
+	}
+	if err := ReconcileSelectionDisk(root, sess.Snapshot, review.creatable); err != nil {
 		return fail(err)
 	}
 	if current := m.currentProfileDigest(); current != "" && sess.Snapshot.ProfileDigest != "" && current != sess.Snapshot.ProfileDigest {
@@ -980,7 +1279,7 @@ func (m *SessionManager) ApplyCreateTasks(root, taskName string) (bool, error) {
 		return fail(fmt.Errorf("插件上下文不可用，无法发起创建"))
 	}
 	// 任务名裁决（空/全空白=默认名）：编排侧文案与过滤产出侧父行命名共用同一函数
-	resolvedName := resolveCreateTaskName(taskName, root, len(works))
+	resolvedName := resolveCreateTaskName(taskName, root, len(review.creatable))
 	if err := m.BeginWorkbenchCreate(root); err != nil {
 		return fail(err)
 	}
@@ -988,8 +1287,8 @@ func (m *SessionManager) ApplyCreateTasks(root, taskName string) (bool, error) {
 	// 暂存名、产出完成后回写批次摘要——RPC 返回时两侧均已就绪（时序契约不变，
 	// 仅外移 goroutine，见 runCreateTasks）
 	m.stageCreateTaskName(root, taskName)
-	go m.runCreateTasks(root, resolvedName, len(works))
-	return true, nil
+	go m.runCreateTasks(root, resolvedName, len(review.creatable))
+	return true, nil, nil
 }
 
 // runCreateTasks 创建编排主体（ApplyCreateTasks 启动的独立 goroutine）：宿主

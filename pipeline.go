@@ -154,11 +154,13 @@ func RunPipelineWithTypes(files []ScanFile, rules []RuleEntry, lib *LibraryIndex
 // 索引由流水线结论的分组归属反查），文件行注记按位落回与输入同序的各条结论，
 // 作品清单/作品集清单随返回值交付；随后执行配对声明落位（appendNoteContent-
 // Decisions——主文件上的内容声明追加进原始声明）与结构规则的提取求值一步
-//（决策22·技术要点十第 1/4 条——结构匹配之后的独立一步），成员文件的声明按
+// （决策22·技术要点十第 1/4 条——结构匹配之后的独立一步），成员文件的声明按
 // 位追加进各条结论的原始声明（流水线只产原始声明、无合成相位，合成由上层消
 // 费面承担；追加顺序=内容声明在前、提取声明在后——与识别轮同序）。
 func runStructureStage(decisions []FileDecision, files []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex) *structureMatchResult {
 	res := matchStructures(files, files, rules, lib, types, libraryGroupKeysOfDecisions(decisions))
+	res.applyWorkDeclarations(files, rules)
+	res.resolveStructConflicts(files, workIdentityCompareKey)
 	appendNoteContentDecisions(decisions, res)
 	appendStructureExtractionDecisions(decisions, files, res, rules)
 	for i := range decisions {
@@ -1088,7 +1090,7 @@ func contentBindingInputs(conclusions []FileConclusion) []*MatchInput {
 
 // anyRowHit 报告输入是否命中该预案的任一绑定行（每行独立作用域求值，与聚合
 // 段条件行同款纪律；命中只判事实，捕获不外溢）——采集命中集的判定基座
-//（companionContentHitSet：CF 决策26/27 起命中面=说明文件模式 source 命中，
+// （companionContentHitSet：CF 决策26/27 起命中面=说明文件模式 source 命中，
 // 采齐正文后由结构匹配段的配对求值消费，旧「命中说明项即对它产声明」的第二相
 // 已随声明落位改道退役）。
 func (p *contentBindingPlan) anyRowHit(in *MatchInput) bool {
