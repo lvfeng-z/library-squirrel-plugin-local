@@ -2984,12 +2984,36 @@ const isRelSelected = (rel: string): boolean => {
   }
   return false
 }
-// 行的导入作品（导入成员位所在作品，至多一件；纯说明成员无导入位→undefined）
+// 作品键 → 所在冲突组（候选键含该作品的组；不在任何组→null）
+const conflictGroupOfWorkId = (workId: string): SnapStructConflict | null => {
+  return (
+    ((snapshot.value && snapshot.value.conflicts) || []).find(
+      (c) => (c.candidateKeys || []).indexOf(workId) >= 0
+    ) || null
+  )
+}
+
+// 行的导入作品（导入成员位所在作品，至多一件；纯说明成员无导入位→undefined）。
+// 冲突组文件行（≥2 件成员位作品同属一个冲突候选组——组候选争用同一主导文件，
+// 或组内候选共用同一轨成员）按裁决寻址：指向保留候选作品，同步勾选随裁决指向
+// 被保留候选的作品轨清单（方案73行「文件行若需展示所属轨，按当前作品取值」、
+// 43行「确认改选后，创建资格按新裁决更新」）；组未裁决时不指向任何候选——行
+// 不可点、不代勾任何候选（与创建链「裁决前创建被拒」同语义）。非冲突组多属行
+// （跨组共用轨等）保持成员位首个的既有寻址不变。
 const importWorkOf = (rel: string): SelectableWorkView | undefined => {
+  let firstMember: SelectableWorkView | undefined
+  let groupMember = 0
+  let kept: SelectableWorkView | undefined
   for (const w of worksByRel.value.get(rel) || []) {
-    if (workPlacementOf(rel, w.workId) === 'member') return w
+    if (workPlacementOf(rel, w.workId) !== 'member') continue
+    if (!firstMember) firstMember = w
+    const g = conflictGroupOfWorkId(w.workId)
+    if (!g) continue
+    groupMember++
+    if (conflictArbKept(g.identityKey) === w.workId) kept = w
   }
-  return undefined
+  if (groupMember >= 2) return kept
+  return firstMember
 }
 // 行复选可点态按导入作品处理：双身份成员勾选其所属作品（多属行不再整体不
 // 可点）；无导入位的纯说明成员维持现状——单目标作品可点、多目标不可点（勾

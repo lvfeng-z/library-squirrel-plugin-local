@@ -1470,3 +1470,137 @@ func TestCreateRuleWorkPayloadDeclIsolation(t *testing.T) {
 		t.Fatalf("无载荷声明时重算结论应照常直用（既有载荷零漂移），实得 %+v", resp.Work.SiteWorkName)
 	}
 }
+
+// TestSelectionFollowsArbitration 同步勾选随裁决（R3 终审反馈修复·后端语义锚）：
+// 同一主导文件的两候选轨清单互异（rule-a 配 001.srt、rule-b 配 001.ass），创建
+// 资格域与逐作品轨清单投影随裁决指向被保留候选——未裁决时两候选勾选均拒（不代
+// 勾任何候选，与前端勾选翻译「组未裁决行不可点」同语义）；保留 A→仅 A 可创建、
+// 选择域 A 的成员=A 的轨清单（主导+001.srt）；改选 B→资格翻转（A 不可创建/B 可
+// 创建）且失去资格的原保留候选被移出当前勾选、选择域 B 的成员=B 的轨清单（主导
+// +001.ass）；组变化裁决失效→回到未裁决拒形态闭环。前端勾选翻译面（ParseView
+// importWorkOf 按裁决寻址保留候选）消费的数据面即本资格域与选择域 Files 投影
+// （方案73行「按当前作品取值」、41/43/92行创建资格随裁决）。
+func TestSelectionFollowsArbitration(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root+"/共享/001.mp4", "v")
+	writeTestFile(t, root+"/共享/001.srt", "s")
+	writeTestFile(t, root+"/共享/001.ass", "a")
+	ctx := &workbenchTestCtx{store: newFakeSessionStore()}
+	m := NewSessionManagerWithStore(ctx, nil, ctx.store)
+	identity := "identity-共享/001.mp4"
+	keyA, keyB := "f:rule-a:共享/001.mp4", "f:rule-b:共享/001.mp4"
+	mainRel, srtRel, assRel := "共享/001.mp4", "共享/001.srt", "共享/001.ass"
+	snap := &RecognitionSnapshot{
+		SchemaVersion: recognitionSnapshotSchemaVersion, GeneratedAtMs: 1000, RootPath: root,
+		Works: []SnapStructWork{
+			{Key: keyA, RuleID: "rule-a", WorkType: sdkdto.ResourceTypeVideo, MainFile: mainRel,
+				Tracks: []SnapStructTrack{
+					{Role: sdkdto.StoreRoleVideoMain, Files: []string{mainRel}},
+					{Role: "subtitle", Files: []string{srtRel}},
+				}},
+			{Key: keyB, RuleID: "rule-b", WorkType: sdkdto.ResourceTypeVideo, MainFile: mainRel,
+				Tracks: []SnapStructTrack{
+					{Role: sdkdto.StoreRoleVideoMain, Files: []string{mainRel}},
+					{Role: "subtitle", Files: []string{assRel}},
+				}},
+		},
+		Conflicts: []SnapStructConflict{{IdentityKey: identity, CandidateKeys: []string{keyA, keyB}}},
+		Files: []SnapFile{
+			{RelPath: mainRel, FileName: "001.mp4", DirRelKey: "共享", State: snapStateIdentified},
+			{RelPath: srtRel, FileName: "001.srt", DirRelKey: "共享", State: snapStateIdentified},
+			{RelPath: assRel, FileName: "001.ass", DirRelKey: "共享", State: snapStateIdentified},
+		},
+	}
+	if _, err := m.CreateSession(root); err != nil {
+		t.Fatalf("建立会话失败: %v", err)
+	}
+	if _, err := m.CompleteRecognition(root, snap); err != nil {
+		t.Fatalf("注入冲突快照失败: %v", err)
+	}
+	creatableOf := func(workID string) bool {
+		t.Helper()
+		sess, err := m.SessionOf(root)
+		if err != nil {
+			t.Fatalf("读取会话失败: %v", err)
+		}
+		return conflictArbitrationFaceOf(sess.Snapshot, sess.Arbitrations).creatable(workID)
+	}
+	domainFilesOf := func(workID string) []string {
+		t.Helper()
+		sess, err := m.SessionOf(root)
+		if err != nil {
+			t.Fatalf("读取会话失败: %v", err)
+		}
+		w := DeriveWorkDomain(sess.Snapshot, ignoredSetOf(sess)).Work(workID)
+		if w == nil {
+			t.Fatalf("选择域缺作品 %s", workID)
+		}
+		return w.Files
+	}
+	// 未裁决：两候选勾选均拒（写入口径=创建资格域；不部分落库）
+	if _, err := m.SetSelection(root, []string{keyA}); err == nil || !strings.Contains(err.Error(), "冲突组") {
+		t.Fatalf("未裁决候选 A 勾选应被拒，实际 %v", err)
+	}
+	if _, err := m.SetSelection(root, []string{keyB}); err == nil || !strings.Contains(err.Error(), "冲突组") {
+		t.Fatalf("未裁决候选 B 勾选应被拒，实际 %v", err)
+	}
+	// 保留 A：仅 A 可创建；选择域 A 的成员=A 的轨清单（主导+001.srt）
+	if _, err := m.ArbitrateConflict(root, identity, keyA); err != nil {
+		t.Fatalf("裁决 A 失败: %v", err)
+	}
+	if !creatableOf(keyA) || creatableOf(keyB) {
+		t.Fatalf("保留 A 后资格应为 A 可创建/B 不可创建")
+	}
+	filesA := domainFilesOf(keyA)
+	if strings.Join(filesA, "|") != mainRel+"|"+srtRel {
+		t.Fatalf("选择域 A 应按 A 的轨清单投影（主导+001.srt），实际 %v", filesA)
+	}
+	if _, err := m.SetSelection(root, []string{keyA}); err != nil {
+		t.Fatalf("保留候选 A 勾选应放行: %v", err)
+	}
+	// 改选 B：资格翻转；失去资格的原保留候选被移出当前勾选；选择域随新裁决指向 B 的轨清单
+	if _, err := m.ArbitrateConflict(root, identity, keyB); err != nil {
+		t.Fatalf("改选 B 失败: %v", err)
+	}
+	if creatableOf(keyA) || !creatableOf(keyB) {
+		t.Fatalf("改选 B 后资格应翻转（A 不可创建/B 可创建）")
+	}
+	sess, err := m.SessionOf(root)
+	if err != nil {
+		t.Fatalf("读取会话失败: %v", err)
+	}
+	if len(sess.Selection) != 0 {
+		t.Fatalf("改选后失去资格的原保留候选应被移出勾选，实际 %v", sess.Selection)
+	}
+	filesB := domainFilesOf(keyB)
+	if strings.Join(filesB, "|") != mainRel+"|"+assRel {
+		t.Fatalf("选择域 B 应按 B 的轨清单投影（主导+001.ass），实际 %v", filesB)
+	}
+	if _, err := m.SetSelection(root, []string{keyB}); err != nil {
+		t.Fatalf("改选后的保留候选 B 勾选应放行: %v", err)
+	}
+	// 组变化裁决失效：候选新增（同键扩组第三候选）→裁决时点候选集与当前组不等值
+	// →裁决丢弃→回到未裁决拒形态（勾选随裁决失效语义闭环）
+	expanded := &RecognitionSnapshot{
+		SchemaVersion: recognitionSnapshotSchemaVersion, GeneratedAtMs: 2000, RootPath: root,
+		Works: append(append([]SnapStructWork(nil), snap.Works...), SnapStructWork{
+			Key: "f:rule-c:共享/001.mp4", RuleID: "rule-c", WorkType: sdkdto.ResourceTypeVideo, MainFile: mainRel,
+			Tracks: []SnapStructTrack{{Role: sdkdto.StoreRoleVideoMain, Files: []string{mainRel}}},
+		}),
+		Conflicts: []SnapStructConflict{{IdentityKey: identity, CandidateKeys: []string{keyA, keyB, "f:rule-c:共享/001.mp4"}}},
+		Files:     append([]SnapFile(nil), snap.Files...),
+	}
+	if _, err := m.CompleteRecognition(root, expanded); err != nil {
+		t.Fatalf("重识别落库失败: %v", err)
+	}
+	sess2, err := m.SessionOf(root)
+	if err != nil {
+		t.Fatalf("读取会话失败: %v", err)
+	}
+	if len(sess2.Arbitrations) != 0 {
+		t.Fatalf("候选新增后裁决应失效，实际 %+v", sess2.Arbitrations)
+	}
+	if _, err := m.SetSelection(root, []string{keyB}); err == nil || !strings.Contains(err.Error(), "冲突组") {
+		t.Fatalf("裁决失效后勾选应回到未裁决拒形态，实际 %v", err)
+	}
+}
