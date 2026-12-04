@@ -134,34 +134,51 @@
               </div>
             </div>
             <template v-if="snapshot">
-              <!-- 标签页行（2026-10-27 重整：三项置顶，其下=按标签页适配的筛选工具栏）；
-                   会话内记忆不持久化 -->
-              <div class="li-ws-mode-toggle">
+              <!-- 资源视图标签；筛选与批量操作放在下一行。 -->
+              <div class="li-ws-mode-toggle" role="group" aria-label="资源清单视图">
                 <button
                   type="button"
-                  class="li-ws-filter-btn li-ws-mode-btn"
-                  :class="{ 'is-active': listMode === 'tree' }"
+                  class="li-ws-mode-btn"
+                  :aria-pressed="listMode === 'tree'"
                   title="目录树模式：库根 → 目录 → 文件层级归属"
                   @click="listMode = 'tree'"
-                >⛁ 目录树</button>
+                >
+                  <el-icon :size="14" aria-hidden="true"><FolderOpened /></el-icon>
+                  目录树
+                </button>
                 <button
                   type="button"
-                  class="li-ws-filter-btn li-ws-mode-btn"
-                  :class="{ 'is-active': listMode === 'flat' }"
+                  class="li-ws-mode-btn"
+                  :aria-pressed="listMode === 'flat'"
                   title="平铺清单模式：全量文件平铺"
                   @click="listMode = 'flat'"
-                >▦ 清单</button>
+                >
+                  <el-icon :size="14" aria-hidden="true"><List /></el-icon>
+                  清单
+                </button>
                 <button
                   type="button"
-                  class="li-ws-filter-btn li-ws-mode-btn"
-                  :class="{ 'is-active': listMode === 'sets' }"
+                  class="li-ws-mode-btn"
+                  :aria-pressed="listMode === 'recognizedSets'"
+                  @click="listMode = 'recognizedSets'"
+                >
+                  <el-icon :size="14" aria-hidden="true"><Collection /></el-icon>
+                  作品集
+                </button>
+                <button
+                  type="button"
+                  class="li-ws-mode-btn"
+                  :aria-pressed="listMode === 'sets'"
                   title="候选卡墙：目录候选 / 序列群 / 库内集比对（确认归集或忽略）"
                   @click="listMode = 'sets'"
-                >疑似作品集</button>
+                >
+                  <el-icon :size="14" aria-hidden="true"><Search /></el-icon>
+                  疑似作品集
+                </button>
               </div>
               <!-- 筛选工具栏（目录树/清单）：文件过滤器与批量/组合操作合并单行
                    （flex-wrap，窄窗自然折行）；对疑似作品集卡墙无作用故在该标签页下隐藏 -->
-              <div v-show="listMode !== 'sets'" class="li-ws-combos">
+              <div v-show="listMode === 'tree' || listMode === 'flat'" class="li-ws-combos">
                 <button
                   v-for="f in fileFilters"
                   :key="f.key"
@@ -201,6 +218,11 @@
                   class="li-ws-filter-btn li-ws-panel-reopen"
                   @click="rightCollapsed = false"
                 >« 展开解析面板</button>
+              </div>
+              <div v-if="listMode === 'recognizedSets' && rightCollapsed" class="li-ws-combos">
+                <button type="button" class="li-ws-filter-btn li-ws-panel-reopen" @click="rightCollapsed = false">
+                  « 展开解析面板
+                </button>
               </div>
               <!-- 平铺模式（虚拟滚动切片渲染；滚动承载=el-scrollbar 宿主样式条，高度由卡内
                     flex 链分配，切片窗口随 wrap 实测高度持续同步；模式切换时过滤与选择集保持）。
@@ -247,31 +269,7 @@
                   <span v-if="isCompanionSomewhere(row.relPath)" class="li-ws-row-track is-companion">说明</span>
                   <span v-if="diffMark(row.relPath)" class="li-ws-row-diff" :class="`is-${diffMark(row.relPath)}`">{{ diffMark(row.relPath) === 'changed' ? 'Δ变更' : diffMark(row.relPath) === 'added' ? '＋新增' : '－消失' }}</span>
                   <span class="li-ws-row-meta">
-                    <!-- 结构注记标签组（两清单唯一来源·图点 ✚9-✚12、✚15；与目录树
-                         行渲染器同步）：✚15 集归属标签（集名来自兜底加琥珀注明）→
-                         ✚9 范围外标签 → ✚12 属 N 件作品 → ✚11 不完整琥珀标签 →
-                        CF 注明（说明文件没配到任何文件／声明落在非主文件上——CF 决策26/27·决策3）
-                        与 CE 注明（没有配到任何集；集级：封面命中多件／父集未出现／多份
-                        说明文件配到本集） -->
-                    <template v-for="tag in rowStructTags(row)" :key="tag.key">
-                      <span
-                        v-if="isRowAnnotTag(tag.kind)"
-                        class="li-ws-row-incomplete"
-                        :title="tag.title"
-                      >{{ tag.text }}</span>
-                      <span v-else class="li-ws-row-decl" :title="tag.title">{{ tag.text }}</span>
-                    </template>
-                    <template v-if="row.final && row.final.length">
-                      <span v-for="(d, i) in row.final" :key="i" class="li-ws-row-decl">{{ declLabel(d) }}</span>
-                    </template>
-                    <template v-if="row.clues && row.clues.length">
-                      <span v-for="(c, i) in row.clues" :key="i" class="li-ws-row-clue">{{ clueLabel(c) }}</span>
-                    </template>
-                    <span v-if="row.pendingDims && row.pendingDims.length" class="li-ws-row-pending">待裁决:{{ row.pendingDims.join('/') }}</span>
-                    <!-- 行详情·内容采集状态（剧本1 帧8）：被指派行命中非文本文件
-                         等场景的可见原因 -->
-                    <span v-if="row.contentState" class="li-ws-row-contentstate">详情：{{ companionContentStateText(row.contentState) }}</span>
-                    <span v-if="row.assigned" class="li-ws-row-assigned">已赋值</span>
+                    <span v-for="tag in rowFileTags(row)" :key="tag.key" :class="tag.className" :title="tag.title">{{ tag.text }}</span>
                   </span>
                 </div>
                 <!-- 尾部占位条：与头部占位条相加=全列表高度（见 visibleRange 注释） -->
@@ -283,79 +281,90 @@
                    + 文件数 + 含义覆盖标记；
                    文件行 = 行首作品级复选（勾选/禁用语义同平铺，目录行全选/半选态由选择集派生）+ 平铺同款元数据，点行 = 现有联动 -->
               <el-scrollbar v-if="listMode === 'tree'" ref="treeViewport" class="li-ws-tree" @mouseleave="hoverRel = ''">
-                <template v-for="row in treeRows" :key="row.key">
-                  <div v-if="row.kind === 'dir' && row.dir" class="li-ws-tree-dir" :style="{ paddingLeft: `${row.depth * 16 + 4}px` }">
-                    <button
-                      type="button"
-                      class="li-ws-tree-arrow"
-                      :class="{ 'is-open': treeExpanded.has(row.dir.relKey) }"
-                      :title="treeExpanded.has(row.dir.relKey) ? '收起目录' : '展开目录'"
-                      @click="toggleTreeDir(row.dir.relKey)"
-                    >▸</button>
-                    <el-checkbox
-                      class="li-ws-dir-cb"
-                      :model-value="dirTreeChecked(row.dir.relKey)"
-                      :indeterminate="dirTreeIndeterminate(row.dir.relKey)"
-                      :title="`子树递选（按作品聚合）· 已选 ${dirTreeSelectedText(row.dir.relKey)}`"
-                      @change="(v) => setDirTreeSelected(row.dir.relKey, !!v)"
-                    />
-                    <span class="li-ws-tree-name" :title="`${row.dir.relKey || '（库根）'}（点开目录解析面板）`" @click="showDirCard(row.dir.relKey)">{{ row.dir.name }}</span>
-                    <span class="li-ws-dir-files">{{ row.dir.fileCount }} 文件</span>
-                    <template v-if="row.dir.meanings && row.dir.meanings.length">
-                      <span v-for="(m, mi) in row.dir.meanings" :key="mi" class="li-ws-dir-meaning">{{ meaningLabel(m) }}</span>
-                    </template>
-                    <span v-else-if="row.depth > 0" class="li-ws-dir-uncovered">未覆盖</span>
-                  </div>
-                  <div
-                    v-else-if="row.kind === 'file' && row.file"
-                    class="li-ws-tree-file"
-                    :class="[row.file.relPath === selectedRelPath ? 'is-selected' : (diffMark(row.file.relPath) ? `is-diff-${diffMark(row.file.relPath)}` : ''), aggHoverClass(row.file, row.file.relPath)]"
-                    :style="{ paddingLeft: `${row.depth * 16 + 30}px` }"
-                    @click="selectFile(row.file.relPath)"
-                    @mouseenter="hoverRel = row.file.relPath"
-                    @mouseleave="hoverRel = ''"
-                  >
-                    <!-- H6：行首复选走作品级选择集通路（与平铺行同款），阻止冒泡以免触发行选中联动 -->
-                    <el-checkbox
-                      class="li-ws-cb"
-                      :model-value="isRelSelected(row.file.relPath)"
-                      :disabled="!isRelSelectable(row.file.relPath)"
-                      :title="workHintOf(row.file.relPath)"
-                      @click.stop
-                      @change="() => toggleWorkAt(row.file.relPath)"
-                    />
-                    <span class="li-ws-row-state" :class="`is-${row.file.state}`" :title="stateLabel(row.file.state)">{{ stateDot(row.file.state) }}</span>
-                    <span class="li-ws-tree-fname" :title="row.file.relPath">{{ row.file.fileName }}</span>
-                    <span v-if="row.file.structNote && row.file.structNote.trackRole" class="li-ws-row-track">{{ aggTrackLabel(row.file.structNote.trackRole) }}</span>
-                    <!-- 说明徽章：与平铺行同款（成员关系推导） -->
-                    <span v-if="isCompanionSomewhere(row.file.relPath)" class="li-ws-row-track is-companion">说明</span>
-                    <span v-if="diffMark(row.file.relPath)" class="li-ws-row-diff" :class="`is-${diffMark(row.file.relPath)}`">{{ diffMark(row.file.relPath) === 'changed' ? 'Δ变更' : diffMark(row.file.relPath) === 'added' ? '＋新增' : '－消失' }}</span>
-                    <span class="li-ws-row-meta">
-                      <!-- 结构注记标签组：目录树行与平铺行同款（rowStructTags 单一实现，
-                           两处渲染器必须同步，否则用户在目录树视图看不到） -->
-                      <template v-for="tag in rowStructTags(row.file)" :key="tag.key">
-                        <span
-                          v-if="isRowAnnotTag(tag.kind)"
-                          class="li-ws-row-incomplete"
-                          :title="tag.title"
-                        >{{ tag.text }}</span>
-                        <span v-else class="li-ws-row-decl" :title="tag.title">{{ tag.text }}</span>
+                <DirectoryTreeRows :rows="treeRows" :expanded="treeExpanded" @after-expand="scrollToPendingTreeFile">
+                  <template #default="{ row }">
+                    <div v-if="row.kind === 'dir' && row.dir" class="li-ws-tree-dir" :style="{ paddingLeft: `${row.depth * TREE_INDENT + TREE_DIR_INSET}px` }">
+                      <button
+                        type="button"
+                        class="li-ws-tree-arrow"
+                        :class="{ 'is-open': treeExpanded.has(row.dir.relKey) }"
+                        :title="treeExpanded.has(row.dir.relKey) ? '收起目录' : '展开目录'"
+                        :aria-expanded="treeExpanded.has(row.dir.relKey)"
+                        @click="toggleTreeDir(row.dir.relKey)"
+                      >
+                        <el-icon><CaretRight /></el-icon>
+                      </button>
+                      <el-checkbox
+                        class="li-ws-dir-cb"
+                        :model-value="dirTreeChecked(row.dir.relKey)"
+                        :indeterminate="dirTreeIndeterminate(row.dir.relKey)"
+                        :title="`子树递选（按作品聚合）· 已选 ${dirTreeSelectedText(row.dir.relKey)}`"
+                        @change="(v) => setDirTreeSelected(row.dir.relKey, !!v)"
+                      />
+                      <span class="li-ws-tree-name" :title="`${row.dir.relKey || '（库根）'}（点开目录解析面板）`" @click="showDirCard(row.dir.relKey)">{{ row.dir.name }}</span>
+                      <span class="li-ws-dir-files">{{ row.dir.fileCount }} 文件</span>
+                      <template v-if="row.dir.meanings && row.dir.meanings.length">
+                        <span v-for="(m, mi) in row.dir.meanings" :key="mi" class="li-ws-dir-meaning">{{ meaningLabel(m) }}</span>
                       </template>
-                      <template v-if="row.file.final && row.file.final.length">
-                        <span v-for="(d, di) in row.file.final" :key="di" class="li-ws-row-decl">{{ declLabel(d) }}</span>
-                      </template>
-                      <template v-if="row.file.clues && row.file.clues.length">
-                        <span v-for="(c, ci) in row.file.clues" :key="ci" class="li-ws-row-clue">{{ clueLabel(c) }}</span>
-                      </template>
-                      <span v-if="row.file.pendingDims && row.file.pendingDims.length" class="li-ws-row-pending">待裁决:{{ row.file.pendingDims.join('/') }}</span>
-                      <!-- 行详情·内容采集状态（剧本1 帧8）：与平铺行同款 -->
-                      <span v-if="row.file.contentState" class="li-ws-row-contentstate">详情：{{ companionContentStateText(row.file.contentState) }}</span>
-                      <span v-if="row.file.assigned" class="li-ws-row-assigned">已赋值</span>
-                    </span>
-                  </div>
-                </template>
+                      <span v-else-if="row.depth > 0" class="li-ws-dir-uncovered">未覆盖</span>
+                    </div>
+                    <div
+                      v-else-if="row.kind === 'file' && row.file"
+                      class="li-ws-tree-file"
+                      :class="[row.file.relPath === selectedRelPath ? 'is-selected' : (diffMark(row.file.relPath) ? `is-diff-${diffMark(row.file.relPath)}` : ''), aggHoverClass(row.file, row.file.relPath)]"
+                      :style="{ paddingLeft: `${row.depth * TREE_INDENT + 30}px` }"
+                      @click="selectFile(row.file.relPath)"
+                      @mouseenter="hoverRel = row.file.relPath"
+                      @mouseleave="hoverRel = ''"
+                    >
+                      <!-- H6：行首复选走作品级选择集通路（与平铺行同款），阻止冒泡以免触发行选中联动 -->
+                      <el-checkbox
+                        class="li-ws-cb"
+                        :model-value="isRelSelected(row.file.relPath)"
+                        :disabled="!isRelSelectable(row.file.relPath)"
+                        :title="workHintOf(row.file.relPath)"
+                        @click.stop
+                        @change="() => toggleWorkAt(row.file.relPath)"
+                      />
+                      <span class="li-ws-row-state" :class="`is-${row.file.state}`" :title="stateLabel(row.file.state)">{{ stateDot(row.file.state) }}</span>
+                      <span class="li-ws-tree-fname" :title="row.file.relPath">{{ row.file.fileName }}</span>
+                      <span v-if="row.file.structNote && row.file.structNote.trackRole" class="li-ws-row-track">{{ aggTrackLabel(row.file.structNote.trackRole) }}</span>
+                      <!-- 说明徽章：与平铺行同款（成员关系推导） -->
+                      <span v-if="isCompanionSomewhere(row.file.relPath)" class="li-ws-row-track is-companion">说明</span>
+                      <span v-if="diffMark(row.file.relPath)" class="li-ws-row-diff" :class="`is-${diffMark(row.file.relPath)}`">{{ diffMark(row.file.relPath) === 'changed' ? 'Δ变更' : diffMark(row.file.relPath) === 'added' ? '＋新增' : '－消失' }}</span>
+                      <span class="li-ws-row-meta">
+                        <span v-for="tag in rowFileTags(row.file)" :key="tag.key" :class="tag.className" :title="tag.title">{{ tag.text }}</span>
+                      </span>
+                    </div>
+                  </template>
+                </DirectoryTreeRows>
                 <p v-if="treeRows.length === 0" class="li-ws-empty">当前过滤条件下无文件</p>
               </el-scrollbar>
+              <el-scrollbar v-if="listMode === 'recognizedSets'" class="li-ws-recognized-tree">
+                <el-empty v-if="!structWorksets.length" description="未识别到作品集" />
+                <el-tree
+                  v-else
+                  :data="recognizedSetTree"
+                  :props="recognizedTreeProps"
+                  :indent="TREE_INDENT"
+                  node-key="key"
+                  :expand-on-click-node="false"
+                  @node-click="onRecognizedNodeClick"
+                >
+                  <template #default="{ data }">
+                    <span class="li-ws-recognized-label" :class="{ 'is-set': !data.workKey }" :title="data.label">
+                      {{ data.label }}
+                    </span>
+                    <span v-if="data.memberCount !== undefined" class="li-ws-dir-files li-ws-recognized-count">
+                      {{ data.memberCount }} 件
+                    </span>
+                    <span class="li-ws-row-meta">
+                      <span v-for="tag in recognizedTreeTags(data)" :key="tag.key" :class="tag.className" :title="tag.title">{{ tag.text }}</span>
+                    </span>
+                  </template>
+                </el-tree>
+              </el-scrollbar>
+
               <!-- 疑似作品集候选卡墙（第三标签体；滚动承载=el-scrollbar）：三类候选合流出卡——
                    目录候选（整目录像一集）/序列群（结构/规则/页级）/库内集比对（集名互证徽标 +
                    作品号命中→归入既有集）；成员文件名序列块底色（区间=后端形态表单一事实源）；
@@ -637,8 +646,50 @@
                    （target 寻址 confirmed 分仓卡），推导/命中预览/泛化入档/调整面全由
                    SetRulePanel 承载；与文件/目录面板互斥——点文件行/目录名让出、点
                    成员行（面板内）切到该文件的表单 -->
+              <template v-if="selectedRecognizedSet && !recognizedSelection?.workKey">
+                <div class="li-ws-file-head">
+                  <span class="li-ws-row-state is-identified" :title="stateLabel('identified')">{{ stateDot('identified') }}</span>
+                  <span class="li-ws-panel-path" :title="selectedRecognizedSet.name">{{ selectedRecognizedSet.name }}</span>
+                  <span class="li-ws-file-state">{{ stateLabel('identified') }}</span>
+                </div>
+                <div class="li-ws-sec">
+                  <h4 class="li-ws-sec-title">识别结果</h4>
+                  <div class="li-ws-decl">
+                    <span class="li-ws-decl-main">作品集标识：{{ selectedRecognizedSet.identityValue }}</span>
+                    <span v-if="selectedRecognizedSet.nameFromFallback" class="li-ws-row-incomplete li-ws-recognized-warning">集名取自作品集标识</span>
+                  </div>
+                  <div class="li-ws-decl">
+                    <span class="li-ws-decl-main">成员作品：{{ selectedRecognizedSet.memberWorkKeys.length }} 件</span>
+                  </div>
+                  <div v-if="selectedRecognizedSet.coverWorkKey" class="li-ws-decl">
+                    <span class="li-ws-decl-main">封面作品：{{ recognizedMemberLabel(selectedRecognizedSet.coverWorkKey) }}</span>
+                    <span v-if="(selectedRecognizedSet.coverHitCount || 0) > 1" class="li-ws-row-incomplete li-ws-recognized-warning">封面命中多件，取成员序第一件</span>
+                  </div>
+                  <div v-if="selectedRecognizedSet.parentValue" class="li-ws-decl">
+                    <span class="li-ws-decl-main">父集：{{ selectedRecognizedSet.parentValue }}</span>
+                    <span v-if="selectedRecognizedSet.parentMissing" class="li-ws-row-incomplete li-ws-recognized-warning">父集未在本次识别中出现</span>
+                  </div>
+                  <div v-if="selectedRecognizedSet.noteFileCount" class="li-ws-decl">
+                    <span class="li-ws-decl-main">说明文件：{{ selectedRecognizedSet.noteFileCount }} 份</span>
+                  </div>
+                  <div v-if="selectedRecognizedSet.setDescription" class="li-ws-decl">
+                    <span class="li-ws-decl-main li-ws-recognized-description">简介：{{ selectedRecognizedSet.setDescription }}</span>
+                    <span v-if="selectedRecognizedSet.setDescriptionFromNote" class="li-ws-decl-origin">（来源：说明文件）</span>
+                  </div>
+                </div>
+                <div v-if="selectedRecognizedSet.ruleId" class="li-ws-sec">
+                  <h4 class="li-ws-sec-title">命中规则（1）</h4>
+                  <div class="li-ws-hit-rules">
+                    <a
+                      class="li-ws-hit-pill"
+                      :href="ruleEditRoute(selectedRecognizedSet.ruleId)"
+                      :title="`跳规则管理子页并打开「${ruleNameOf(selectedRecognizedSet.ruleId)}」编辑`"
+                    >{{ ruleNameOf(selectedRecognizedSet.ruleId) }}</a>
+                  </div>
+                </div>
+              </template>
               <SetRulePanel
-                v-if="setPanelTarget"
+                v-else-if="setPanelTarget"
                 :key="setPanelTarget"
                 ref="setPanelRef"
                 :root="session ? session.rootPath : ''"
@@ -676,7 +727,7 @@
                 @open-rule="openRuleEdit"
               />
               <!-- 边界：右栏空态引导 -->
-              <div v-else-if="!selectedRelPath" class="li-ws-panel-guide">
+              <div v-else-if="!selectedRelPath" v-show="listMode !== 'recognizedSets'" class="li-ws-panel-guide">
                 <p class="li-ws-panel-guide-title">未选中文件</p>
                 <p class="li-ws-panel-guide-text">
                   点击左栏清单中任意文件行，此处将呈现该文件的解析面板：
@@ -1011,6 +1062,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated, nextTick } from 'vue'
 import { Events } from '@wailsio/runtime'
+import DirectoryTreeRows from './DirectoryTreeRows.vue'
 import ParsePanel from './ParsePanel.vue'
 import SetRulePanel from './SetRulePanel.vue'
 import { requestTimeoutMs } from './requestTimeout'
@@ -1615,7 +1667,7 @@ async function confirmReselect(g: SnapStructConflict): Promise<void> {
 
 // —— 清单浏览模式（剧本F：平铺 ↔ 目录树；默认=目录树〔决策2〕，会话内记忆不持久化。
 // 剧本v2 增第三标签 sets=疑似作品集候选卡墙） ——
-const listMode = ref<'tree' | 'flat' | 'sets'>('tree')
+const listMode = ref<'tree' | 'flat' | 'sets' | 'recognizedSets'>('tree')
 
 // —— 剧本v2 疑似作品集候选卡墙（第三标签体） ——
 // 候选/两分仓清单来自快照（后端 buildSnapshotCandidates 三类合流）；动作走本组件唯一
@@ -1841,6 +1893,7 @@ const openSetRule = (c: SnapCandidate) => {
   }
   selectedDirKey.value = null
   selectedRelPath.value = ''
+  recognizedSelection.value = null
   setPanelTarget.value = target
   setPanelName.value = setName
 }
@@ -2239,7 +2292,15 @@ const selectedSetAttrib = computed<{
 } | null>(() => {
   const file = selectedFile.value
   if (!file) return null
-  const s = relSetsOf(file.relPath)[0]
+  const selected = selectedRecognizedSet.value
+  const s = selected ? {
+    name: selected.name,
+    fallback: !!selected.nameFromFallback,
+    ruleId: selected.ruleId,
+    coverHitCount: selected.coverHitCount || 0,
+    parentMissing: !!selected.parentMissing,
+    noteFileCount: selected.noteFileCount || 0
+  } : relSetsOf(file.relPath)[0]
   if (!s) return null
   return {
     name: s.name,
@@ -2752,6 +2813,10 @@ const progressPercent = computed(() => {
 // —— 资源级清单（虚拟滚动，切片渲染，千级/万级行不卡顿） —— //
 
 const ROW_H = 30
+const listRowHeight = `${ROW_H}px`
+const TREE_INDENT = 16
+const TREE_DIR_INSET = 4
+const recognizedTreeInset = `${TREE_INDENT + TREE_DIR_INSET}px`
 
 // 过滤器行：状态 / 待裁决 / 已赋值 / 差异标
 const fileFilters = [
@@ -2837,6 +2902,7 @@ function panelDirty(): boolean {
 // 暂存、保持现选中，用户先保存再切换即无确认直通
 type PendingSwitch =
   | { kind: 'file'; relPath: string }
+  | { kind: 'recognizedSet'; selection: RecognizedSelection }
   | { kind: 'dir'; relKey: string }
   | { kind: 'exitDir' }
   | { kind: 'set'; target: string; setName: string }
@@ -2847,6 +2913,11 @@ function applyPendingSwitch(): void {
   const pending = pendingSwitch.value
   pendingSwitch.value = null
   if (!pending) return
+  if (pending.kind === 'recognizedSet') {
+    applyRecognizedSelection(pending.selection)
+    return
+  }
+  recognizedSelection.value = null
   if (pending.kind === 'file') {
     selectedDirKey.value = null
     setPanelTarget.value = ''
@@ -2875,6 +2946,7 @@ function selectFile(relPath: string): void {
   }
   selectedDirKey.value = null
   setPanelTarget.value = ''
+  recognizedSelection.value = null
   selectedRelPath.value = relPath
 }
 
@@ -2896,11 +2968,22 @@ function scrollSelectedIntoView(): void {
 // 融合弹窗点待裁决文件名：关弹窗 → 清单定位该行 → 既有 selectFile 链路联动右栏。
 // 定位含三步兜底：文件被当前过滤器隐藏时回全量过滤；候选卡墙标签下切到平铺（行级
 // 呈现面）；树模式下展开该文件目录链（库根 → 各级目录）后滚到选中行
+let pendingTreeScroll = ''
+
+function scrollToPendingTreeFile(): void {
+  if (!pendingTreeScroll) return
+  const relPath = pendingTreeScroll
+  pendingTreeScroll = ''
+  if (listMode.value !== 'tree' || selectedRelPath.value !== relPath) return
+  treeViewport.value?.wrapRef?.querySelector('.li-ws-tree-file.is-selected')?.scrollIntoView({ block: 'center' })
+}
+
 function jumpToPendingFile(relPath: string): void {
   fusionDialogVisible.value = false
   if (!filteredFiles.value.some((f) => f.relPath === relPath)) fileFilter.value = 'all'
-  if (listMode.value === 'sets') listMode.value = 'flat'
+  if (listMode.value === 'sets' || listMode.value === 'recognizedSets') listMode.value = 'flat'
   if (listMode.value === 'tree') {
+    let expanding = false
     const file = fileByRel.value.get(relPath)
     if (file && file.dirRelKey) {
       const next = new Set(treeExpanded.value)
@@ -2910,15 +2993,12 @@ function jumpToPendingFile(relPath: string): void {
         const cut = key.lastIndexOf('/')
         key = cut >= 0 ? key.slice(0, cut) : ''
       }
+      expanding = next.size > treeExpanded.value.size
       treeExpanded.value = next
     }
     selectFile(relPath)
-    void nextTick(() => {
-      const row = treeViewport.value && treeViewport.value.wrapRef
-        ? treeViewport.value.wrapRef.querySelector('.li-ws-tree-file.is-selected')
-        : null
-      if (row) row.scrollIntoView({ block: 'center' })
-    })
+    pendingTreeScroll = relPath
+    if (!expanding) void nextTick(scrollToPendingTreeFile)
   } else {
     selectFile(relPath)
     // v-if 惰性挂载：自卡墙切到平铺后 el-scrollbar 与其内部 wrapRef 需经挂载
@@ -3079,6 +3159,94 @@ const structWorkByKey = computed<Map<string, SnapStructWork>>(() => {
   return index
 })
 
+interface RecognizedSelection {
+  setKey: string
+  workKey?: string
+}
+
+const recognizedSelection = ref<RecognizedSelection | null>(null)
+const recognizedSetKey = (set: SnapStructWorkset): string => JSON.stringify([set.ruleId, set.identityValue])
+const selectedRecognizedSet = computed(() =>
+  structWorksets.value.find((set) => recognizedSetKey(set) === recognizedSelection.value?.setKey)
+)
+const selectedRecognizedWork = computed(() =>
+  structWorkByKey.value.get(recognizedSelection.value?.workKey || '')
+)
+
+function recognizedMemberLabel(workKey: string): string {
+  const path = structWorkByKey.value.get(workKey)?.mainFile
+  return path ? path.slice(path.lastIndexOf('/') + 1) : workKey
+}
+
+interface RecognizedTreeNode extends RecognizedSelection {
+  set: SnapStructWorkset
+  key: string
+  label: string
+  memberCount?: number
+  children?: RecognizedTreeNode[]
+}
+
+const recognizedNodeKey = ({ setKey, workKey }: RecognizedSelection): string => JSON.stringify([setKey, workKey])
+const recognizedSelectionKey = computed(() =>
+  recognizedSelection.value ? recognizedNodeKey(recognizedSelection.value) : ''
+)
+const recognizedTreeProps = {
+  class: (node: RecognizedTreeNode) => node.key === recognizedSelectionKey.value ? 'li-ws-recognized-selected' : ''
+}
+const recognizedSetTree = computed<RecognizedTreeNode[]>(() =>
+  structWorksets.value.map((set) => {
+    const setKey = recognizedSetKey(set)
+    return {
+      key: recognizedNodeKey({ setKey }),
+      setKey,
+      set,
+      label: set.name,
+      memberCount: set.memberWorkKeys.length,
+      children: set.memberWorkKeys.map((workKey) => ({
+        key: recognizedNodeKey({ setKey, workKey }),
+        setKey,
+        set,
+        workKey,
+        label: recognizedMemberLabel(workKey)
+      }))
+    }
+  })
+)
+
+function onRecognizedNodeClick({ setKey, workKey }: RecognizedTreeNode): void {
+  if (workKey) {
+    const work = structWorkByKey.value.get(workKey)
+    if (!work || !fileByRel.value.has(work.mainFile)) return
+  }
+  const selection = { setKey, workKey }
+  if (selection.setKey === recognizedSelection.value?.setKey && workKey === recognizedSelection.value?.workKey) return
+  if (panelDirty()) {
+    pendingSwitch.value = { kind: 'recognizedSet', selection }
+    return
+  }
+  applyRecognizedSelection(selection)
+}
+
+function applyRecognizedSelection(selection: RecognizedSelection): void {
+  selectedDirKey.value = null
+  setPanelTarget.value = ''
+  recognizedSelection.value = selection
+  selectedRelPath.value = selectedRecognizedWork.value?.mainFile || ''
+}
+
+watch(snapshot, (current) => {
+  if (!current || !recognizedSelection.value) return
+  const set = selectedRecognizedSet.value
+  const workKey = recognizedSelection.value.workKey
+  const work = selectedRecognizedWork.value
+  if (!set || (workKey && (!set.memberWorkKeys.includes(workKey) || !work || !fileByRel.value.has(work.mainFile)))) {
+    recognizedSelection.value = null
+    selectedRelPath.value = ''
+    return
+  }
+  selectedRelPath.value = work?.mainFile || ''
+})
+
 // 「命中规则」区胶囊清单（提取段 ∪ 结构的单一实现）：matchedRuleIds 为档案序
 // 在前；结构命中=行注记反查——workKeys 逐键反查作品清单的 ruleId（作品/作品集
 // 两类规则的归属面），按注记序去重殿后。
@@ -3192,12 +3360,12 @@ const relSetsOf = (rel: string): RelSetTag[] => {
 // 行的不完整标签文案（✚11）：行所属作品的完整性缺口逐条映射（kind=missing/
 // over；跨所属作品去重）——「不完整：缺少 ××」/「不完整：×× N 份（上界 M）」，
 // 轨名用规则编辑弹窗轨名词表
-const incompleteTagsOf = (rel: string): string[] => {
+const incompleteTagsOf = (rel: string, workKey?: string): string[] => {
   const f = fileByRel.value.get(rel)
   const note = f && f.structNote
   const out: string[] = []
   const seen = new Set<string>()
-  for (const k of (note && note.workKeys) || []) {
+  for (const k of workKey ? [workKey] : (note?.workKeys || [])) {
     const w = structWorkByKey.value.get(k)
     for (const inc of (w && w.incomplete) || []) {
       const label = structRoleLabel(inc.role)
@@ -3248,28 +3416,33 @@ const ROW_ANNOT_KINDS: ReadonlySet<RowStructTag['kind']> = new Set<RowStructTag[
   'workset-note-unmatched'
 ])
 const isRowAnnotTag = (kind: RowStructTag['kind']): boolean => ROW_ANNOT_KINDS.has(kind)
-const rowStructTags = (f: SnapFile): RowStructTag[] => {
+function rowSetTags(s: RelSetTag, showName = true): RowStructTag[] {
   const out: RowStructTag[] = []
-  for (const s of relSetsOf(f.relPath)) {
-    // 集名 >24 字截断在行标（悬停给全名——「规则名跳转与资源列表集标签」帧4 口径）
+  if (showName) {
+    // 集名 >24 字截断在行标，悬停显示全名。
     out.push({ key: `set:${s.ruleId}:${s.name}`, kind: 'set', text: `作品集=${setNameEllipsis(s.name)}`, title: `作品集=${s.name}` })
-    if (s.fallback) {
-      out.push({ key: `setfb:${s.ruleId}:${s.name}`, kind: 'set-fallback', text: '集名取自作品集标识', title: '集名取自作品集标识' })
-    }
-    // CE·决策3：封面条件命中的成员作品不止一件——按成员序取第一件作封面
-    if (s.coverHitCount > 1) {
-      out.push({ key: `covermulti:${s.ruleId}:${s.name}`, kind: 'cover-multi', text: '封面命中多件，取成员序第一件', title: '封面条件命中的成员作品不止一件——按成员序取第一件作封面' })
-    }
-    // CE·决策4/风险2：父集标识取值在本批作品集清单里对不上任何集（父集是用户手建
-    // 时即此形态）——父子关系不会在主程序成立
-    if (s.parentMissing) {
-      out.push({ key: `parentmissing:${s.ruleId}:${s.name}`, kind: 'parent-missing', text: '父集未在本次识别中出现', title: '父集标识取值在本批作品集清单里对不上任何集——父子关系不会在主程序成立' })
-    }
-    // CE·决策1：多份说明文件配到本集——集的简介按成员序取第一份
-    if (s.noteFileCount > 1) {
-      out.push({ key: `notemulti:${s.ruleId}:${s.name}`, kind: 'note-multi', text: '有多份说明文件配到本集', title: '有多份说明文件配到本集——集的简介按成员序取第一份' })
-    }
   }
+  if (s.fallback) {
+    out.push({ key: `setfb:${s.ruleId}:${s.name}`, kind: 'set-fallback', text: '集名取自作品集标识', title: '集名取自作品集标识' })
+  }
+  // CE·决策3：封面条件命中的成员作品不止一件——按成员序取第一件作封面
+  if (s.coverHitCount > 1) {
+    out.push({ key: `covermulti:${s.ruleId}:${s.name}`, kind: 'cover-multi', text: '封面命中多件，取成员序第一件', title: '封面条件命中的成员作品不止一件——按成员序取第一件作封面' })
+  }
+  // CE·决策4/风险2：父集标识取值在本批作品集清单里对不上任何集（父集是用户手建
+  // 时即此形态）——父子关系不会在主程序成立
+  if (s.parentMissing) {
+    out.push({ key: `parentmissing:${s.ruleId}:${s.name}`, kind: 'parent-missing', text: '父集未在本次识别中出现', title: '父集标识取值在本批作品集清单里对不上任何集——父子关系不会在主程序成立' })
+  }
+  // CE·决策1：多份说明文件配到本集——集的简介按成员序取第一份
+  if (s.noteFileCount > 1) {
+    out.push({ key: `notemulti:${s.ruleId}:${s.name}`, kind: 'note-multi', text: '有多份说明文件配到本集', title: '有多份说明文件配到本集——集的简介按成员序取第一份' })
+  }
+  return out
+}
+
+function rowStructTags(f: SnapFile, workKey?: string): RowStructTag[] {
+  const out = workKey ? [] : relSetsOf(f.relPath).flatMap((set) => rowSetTags(set))
   const note = f.structNote
   if (note) {
     if (!note.inImportScope && (note.workKeys || []).length === 0) {
@@ -3303,10 +3476,69 @@ const rowStructTags = (f: SnapFile): RowStructTag[] => {
       }
     }
   }
-  for (const text of incompleteTagsOf(f.relPath)) {
+  for (const text of incompleteTagsOf(f.relPath, workKey)) {
     out.push({ key: `inc:${text}`, kind: 'incomplete', text, title: text })
   }
   return out
+}
+
+interface ResourceRowTag {
+  key: string
+  className: string
+  text: string
+  title?: string
+}
+
+function structBadge(tag: RowStructTag): ResourceRowTag {
+  return { ...tag, className: isRowAnnotTag(tag.kind) ? 'li-ws-row-incomplete' : 'li-ws-row-decl' }
+}
+
+function rowFileTags(file: SnapFile, workKey?: string): ResourceRowTag[] {
+  const tags = rowStructTags(file, workKey).map(structBadge)
+  for (const [index, decl] of (file.final || []).entries()) {
+    tags.push({ key: `decl:${index}`, className: 'li-ws-row-decl', text: declLabel(decl) })
+  }
+  for (const [index, clue] of (file.clues || []).entries()) {
+    tags.push({ key: `clue:${index}`, className: 'li-ws-row-clue', text: clueLabel(clue) })
+  }
+  if (file.pendingDims?.length) {
+    tags.push({ key: 'pending', className: 'li-ws-row-pending', text: `待裁决:${file.pendingDims.join('/')}` })
+  }
+  if (file.contentState) {
+    tags.push({ key: 'content', className: 'li-ws-row-contentstate', text: `详情：${companionContentStateText(file.contentState)}` })
+  }
+  if (file.assigned) {
+    tags.push({ key: 'assigned', className: 'li-ws-row-assigned', text: '已赋值' })
+  }
+  return tags
+}
+
+function recognizedTreeTags({ set, workKey }: RecognizedTreeNode): ResourceRowTag[] {
+  if (!workKey) {
+    return [
+      { key: 'rule', className: 'li-ws-dir-meaning', text: ruleNameOf(set.ruleId) },
+      ...rowSetTags({
+        ruleId: set.ruleId,
+        name: set.name,
+        fallback: !!set.nameFromFallback,
+        coverHitCount: set.coverHitCount || 0,
+        parentMissing: !!set.parentMissing,
+        noteFileCount: set.noteFileCount || 0
+      }, false).map(structBadge)
+    ]
+  }
+
+  const work = structWorkByKey.value.get(workKey)
+  if (!work) return []
+
+  const file = fileByRel.value.get(work.mainFile)
+  const tags: ResourceRowTag[] = []
+  const track = work.tracks?.find((track) => track.files.includes(work.mainFile))
+  if (track) {
+    tags.push({ key: 'track', className: 'li-ws-row-track', text: aggTrackLabel(track.role) })
+  }
+  if (file) tags.push(...rowFileTags(file, workKey))
+  return tags
 }
 
 // —— 多文件聚合呈现（剧本1/剧本2：行自身轨道标 + 悬停同作品联动 + 确认框子任务明细） —— //
@@ -3683,13 +3915,15 @@ interface TreeDirNode {
   children: TreeDirNode[]
 }
 
-// 树行（拍平渲染模型）：kind 判别 + 预生成 key；目录/文件字段按 kind 二选一存在
+// 目录行带独立的子树，展开时整块过渡。
 interface TreeRow {
   kind: 'dir' | 'file'
   key: string
   depth: number
   dir?: TreeDirNode
   file?: SnapFile
+  expansionKey?: string
+  children?: TreeRow[]
 }
 
 // 目录树骨架：snapshot.dirs（旧「目录结构」折叠区同一数据源）按 relKey 前缀挂接父子；
@@ -3778,23 +4012,25 @@ function toggleTreeDir(relKey: string): void {
 // 库根直挂文件（dirRelKey 为空）：置顶平铺，避免树外丢失
 const rootLevelFiles = computed<SnapFile[]>(() => filteredFiles.value.filter((f) => !f.dirRelKey))
 
-// 树可见行序列：展开目录的内容行（子目录在前、文件在后）；全量渲染不虚拟化（246 行级数据量）。
-// 库根节点（relKey 空串）为隐式容器：不出目录行、子目录恒可见（树入口即一级目录行），
-// 其直挂文件已由置顶平铺承载、不再随展开重复出
+// 库根为隐式容器，直挂文件置顶，目录内按子目录、文件的顺序呈现。
 const treeRows = computed<TreeRow[]>(() => {
-  const rows: TreeRow[] = []
-  for (const f of rootLevelFiles.value) rows.push({ kind: 'file', key: `f:${f.relPath}`, depth: 0, file: f })
-  const emit = (node: TreeDirNode, implicitRoot: boolean): void => {
-    if (!implicitRoot) rows.push({ kind: 'dir', key: `d:${node.relKey}`, depth: node.depth, dir: node })
-    if (implicitRoot || treeExpanded.value.has(node.relKey)) {
-      for (const child of node.children) emit(child, false)
-      if (!implicitRoot) {
-        for (const f of node.files) rows.push({ kind: 'file', key: `f:${f.relPath}`, depth: node.depth + 1, file: f })
-      }
-    }
-  }
-  for (const root of dirRoots.value) emit(root, root.relKey === '')
-  return rows
+  const fileRow = (file: SnapFile, depth: number): TreeRow =>
+    ({ kind: 'file', key: `f:${file.relPath}`, depth, file })
+  const dirRow = (dir: TreeDirNode): TreeRow => ({
+    kind: 'dir',
+    key: `d:${dir.relKey}`,
+    depth: dir.depth,
+    dir,
+    expansionKey: dir.relKey,
+    children: [
+      ...dir.children.map(dirRow),
+      ...dir.files.map((file) => fileRow(file, dir.depth + 1))
+    ]
+  })
+  return [
+    ...rootLevelFiles.value.map((file) => fileRow(file, 0)),
+    ...dirRoots.value.flatMap((root) => root.relKey === '' ? root.children.map(dirRow) : [dirRow(root)])
+  ]
 })
 
 // —— 右栏目录解析面板（剧本J：卡+解析合一，保存作用子树） —— //
@@ -3813,6 +4049,7 @@ function showDirCard(relKey: string): void {
     return
   }
   setPanelTarget.value = ''
+  recognizedSelection.value = null
   selectedDirKey.value = relKey
 }
 
@@ -4808,26 +5045,33 @@ onUnmounted(() => {
   width: 100%;
 }
 
+.li-ws-row,
+.li-ws-tree-dir,
+.li-ws-tree-file,
+.li-ws-recognized-tree :deep(.el-tree-node__content) {
+  box-sizing: border-box;
+  height: v-bind(listRowHeight);
+  gap: 8px;
+  font-size: 12px;
+}
+
 .li-ws-row {
-  /* 常规流行（2026-10-27 滚轮缺陷修复：绝对定位行会切断 WebView2 合成器滚轮命中链，
-     改由头/尾静态占位条撑起虚拟化高度；行高固定 30px 与 ROW_H 对齐） */
-  height: 30px;
   display: flex;
   align-items: center;
-  gap: 8px;
   padding: 0 8px;
-  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   cursor: pointer;
 }
 
-.li-ws-row:hover {
+.li-ws-row:hover,
+.li-ws-recognized-tree :deep(.el-tree-node__content:hover) {
   background: rgba(128, 128, 128, 0.08);
 }
 
 /* 选中态（主从联动的可视反馈：左侧主色描边；差异底色优先级更高，选中行靠描边区分） */
-.li-ws-row.is-selected {
+.li-ws-row.is-selected,
+.li-ws-recognized-tree :deep(.li-ws-recognized-selected > .el-tree-node__content) {
   box-shadow: inset 2px 0 0 var(--app-color-primary);
   background: var(--app-fill-color);
 }
@@ -5001,25 +5245,64 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-/* —— 清单模式切换（目录树 / 平铺清单 / 疑似作品集） —— */
+/* —— 资源清单视图标签 —— */
 
 .li-ws-mode-toggle {
-  display: inline-flex;
+  display: flex;
+  flex: 0 0 auto;
   gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--app-border-color-light);
+}
+
+.li-ws-mode-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px 5px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--app-text-regular);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.li-ws-mode-btn:hover,
+.li-ws-mode-btn[aria-pressed="true"] {
+  color: var(--app-color-primary);
+}
+
+.li-ws-mode-btn[aria-pressed="true"] {
+  border-bottom-color: var(--app-color-primary);
+}
+
+.li-ws-mode-btn:focus-visible {
+  outline: 1px solid var(--app-color-primary);
+  outline-offset: -2px;
 }
 
 /* —— 区5 目录树模式（剧本F：全量渲染）；目录行复用旧目录结构区的含义覆盖标记样式 —— */
 
 /* H4：体高与平铺清单同享卡内 flex 链 */
-.li-ws-tree {
+.li-ws-tree,
+.li-ws-recognized-tree {
   flex: 1 1 auto;
   min-height: 0;
   border: 1px solid var(--app-border-color-light);
   border-radius: var(--app-radius-sm);
 }
 
+.li-ws-tree :deep(.el-scrollbar__view),
+.li-ws-recognized-tree :deep(.el-scrollbar__view) {
+  padding-block: 4px;
+}
+
 .li-ws-tree :deep(.el-scrollbar__view) {
-  padding: 4px 0;
   /* 行宽随最宽行展开：超宽行由横向滚动承载查看；窄内容时行背景仍铺满可视宽 */
   width: max-content;
   min-width: 100%;
@@ -5030,20 +5313,20 @@ onUnmounted(() => {
 .li-ws-tree-file {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  padding: 2px 8px;
+  padding: 0 8px;
   white-space: nowrap;
   overflow: hidden;
 }
 
 .li-ws-tree-arrow {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 18px;
   padding: 0;
   border: none;
   background: transparent;
-  font-size: 11px;
   color: var(--app-text-secondary);
   cursor: pointer;
   text-align: center;
@@ -5065,8 +5348,6 @@ onUnmounted(() => {
 }
 
 .li-ws-tree-file {
-  height: 30px;
-  box-sizing: border-box;
   cursor: pointer;
 }
 
@@ -5132,6 +5413,53 @@ onUnmounted(() => {
 }
 
 /* 区6 序列群样式已退役（剧本v2：折叠区并入「疑似作品集」第三标签候选卡墙，见下节） */
+
+.li-ws-recognized-tree :deep(.el-tree) {
+  --el-tree-node-content-height: v-bind(listRowHeight);
+  --el-tree-node-hover-bg-color: rgba(128, 128, 128, 0.08);
+  background: transparent;
+}
+.li-ws-recognized-tree :deep(.el-tree-node__content) {
+  padding-right: 8px;
+}
+.li-ws-tree-arrow :deep(.el-icon),
+.li-ws-recognized-tree :deep(.el-tree-node__expand-icon) {
+  flex: none;
+  font-size: 12px;
+}
+.li-ws-recognized-tree :deep(.el-tree-node__expand-icon) {
+  /* 对齐目录树一级节点的起点与 18px 展开按钮。 */
+  margin-inline-start: v-bind(recognizedTreeInset);
+  padding-inline: 3px;
+}
+
+.li-ws-recognized-tree .li-ws-row-meta {
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.li-ws-recognized-tree .li-ws-row-meta > span {
+  flex: none;
+}
+
+.li-ws-recognized-label {
+  max-width: 34%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--app-text-primary);
+}
+.li-ws-recognized-label.is-set {
+  font-weight: 600;
+}
+.li-ws-recognized-count {
+  flex: none;
+  white-space: nowrap;
+}
+.li-ws-recognized-warning { align-self: flex-start; }
+.li-ws-recognized-description { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* —— 剧本v2 疑似作品集候选卡墙（第三标签；区6 序列群折叠区能力并入） —— */
 
