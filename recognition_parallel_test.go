@@ -34,7 +34,9 @@ func TestRecognitionConflictProgress(t *testing.T) {
 			root := t.TempDir()
 			m, ctx := newRecognitionFixture(t, root, nil)
 			ctx.resourceTypes = []*sdkdto.ResourceTypeSpec{videoTypeSpec()}
-			if err := SaveProfile(m.store, &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{smAliasConflictRule()}}); err != nil {
+			first, second := smAliasConflictRule(), smAliasConflictRule()
+			second.ID = "rule-alias-2"
+			if err := SaveProfile(m.store, &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{first, second}}); err != nil {
 				t.Fatal(err)
 			}
 			path := "unmatched.txt"

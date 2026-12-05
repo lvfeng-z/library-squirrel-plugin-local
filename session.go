@@ -1283,12 +1283,15 @@ func (m *SessionManager) CompleteRecognitionWithDiff(root string, snapshot *Reco
 			}
 			sess.State = WorkbenchSessionRecognized
 		}
+		if sess.Snapshot != nil && sess.Snapshot.ConflictGrouping == "" &&
+			snapshot.ConflictGrouping == conflictGroupingRelativePath {
+			sess.Arbitrations = migrateConflictArbitrations(sess.Arbitrations, sess.Snapshot.Conflicts, snapshot.Conflicts)
+		} else {
+			sess.Arbitrations = reconcileArbitrations(sess.Arbitrations, snapshot.Conflicts)
+		}
 		sess.Snapshot = snapshot
 		sess.ProfileDigest = snapshot.ProfileDigest
 		sess.LastDiff = diff
-		// 冲突裁决对账（随快照换代单次写原子完成）：组身份键与候选集均不变的
-		// 裁决沿用，其余丢弃重新待裁（只剩一件候选=冲突自然解除）
-		sess.Arbitrations = reconcileArbitrations(sess.Arbitrations, snapshot.Conflicts)
 		return nil
 	})
 }

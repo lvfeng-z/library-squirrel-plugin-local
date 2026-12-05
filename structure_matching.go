@@ -16,8 +16,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
@@ -205,33 +203,15 @@ type structureMatchResult struct {
 	// 各成员文件按所引用卡产出的声明序列（动作序×成员序）。同一共享轨文件被
 	// 多条规则各自提取时，各候选只取本规则的值。
 	WorkDecls map[string][]MetadataDeclaration
-	// Conflicts 为冲突组（按规范化主导文件身份归组）：解析步骤对规则候选的主导
-	// 文件生成与本地作品 ID 同源的比较键，同键候选汇集一组（组序=身份键首见序，
-	// 组内候选按作品清单序）。
+	// Conflicts 按扫描清单主文件相对路径归组，保留作品清单顺序。
 	Conflicts []structureConflictGroup
-	// Unresolved 为身份不可识别的规则候选（保留具体源路径的数据面；展示归呈现
-	// 层）。产出序=作品清单序。
-	Unresolved []structureUnresolvedCandidate
 }
 
-// structureConflictGroup 冲突组：按规范化主导文件身份归组的候选集合。同一实际
-// 文件（符号链接入口、盘符别名）解析出同一身份键，共享轨不构成冲突——只有
-// 主导文件同键的候选进同组。
 type structureConflictGroup struct {
-	// IdentityKey 为规范化主导文件身份比较键（与本地作品 ID 同源的预摘要形态）。
+	// IdentityKey 为当前会话内的冲突组键。
 	IdentityKey string
 	// CandidateKeys 为组内候选稳定键（作品清单序）。
 	CandidateKeys []string
-}
-
-// structureUnresolvedCandidate 身份不可识别的候选：候选稳定键、主导文件相对
-// 路径与具体源路径（扫描入口的完整路径）随候选保留，供处理面定位；Reason 为
-// 解析失败原因。
-type structureUnresolvedCandidate struct {
-	CandidateKey string
-	MainFile     string
-	SourcePath   string
-	Reason       string
 }
 
 // structureCardHit 一张卡对一份文件的命中事实（决策22 取值基座）：命中求值
@@ -1586,125 +1566,46 @@ func (res *structureMatchResult) applyWorkDeclarations(files []ScanFile, rules [
 	}
 }
 
-// 不同库的识别归组共享进程内查询名额。
-var structConflictQuerySlots = make(chan struct{}, 4)
-
-func (res *structureMatchResult) resolveStructConflicts(files []ScanFile, resolve func(fullPath string) (string, error)) {
-	res.resolveStructConflictsWithProgress(files, resolve, structConflictQuerySlots, nil)
-}
-
-// 按扫描完整路径复用结果，再按原候选顺序登记实际身份与查询错误。
-func (res *structureMatchResult) resolveStructConflictsWithProgress(files []ScanFile, resolve func(string) (string, error), slots chan struct{}, progress func(done, total int)) (identityQueries, reusedResults, failedQueries int) {
-	if res == nil || resolve == nil {
-		return 0, 0, 0
+// resolveStructConflicts 比较本轮清单内的规则作品主文件相对路径。
+func (res *structureMatchResult) resolveStructConflicts(files []ScanFile, progress func(done, total int)) (candidateCount, pathCount int) {
+	if res == nil {
+		return 0, 0
 	}
-	idxByRel := make(map[string]int, len(files))
-	for i := range files {
-		idxByRel[files[i].RelPath] = i
-	}
-	type candidateQuery struct {
-		work  int
-		query int
-	}
-	var candidates []candidateQuery
-	var paths []string
-	queryByPath := make(map[string]int)
-	for wi := range res.Works {
-		w := &res.Works[wi]
-		if w.RuleID == "" {
-			continue
-		}
-		fi, ok := idxByRel[w.MainFile]
-		if !ok {
-			continue
-		}
-		full := files[fi].Path
-		if full == "" {
-			continue // 匹配面无扫描完整路径（无定位面的防御形态），不归组
-		}
-		query, exists := queryByPath[full]
-		if !exists {
-			query = len(paths)
-			queryByPath[full] = query
-			paths = append(paths, full)
-		}
-		candidates = append(candidates, candidateQuery{work: wi, query: query})
-	}
-	if len(paths) == 0 {
-		return 0, 0, 0
-	}
-	results := queryStructConflictIdentities(paths, resolve, slots, progress)
-	for _, result := range results {
-		if result.err != nil {
-			failedQueries++
-		}
+	paths := make(map[string]struct{}, len(files))
+	for _, file := range files {
+		paths[file.RelPath] = struct{}{}
 	}
 	var order []string
 	groups := make(map[string][]string)
-	for _, candidate := range candidates {
-		w := &res.Works[candidate.work]
-		result := results[candidate.query]
-		if result.err != nil {
-			res.Unresolved = append(res.Unresolved, structureUnresolvedCandidate{
-				CandidateKey: w.Key, MainFile: w.MainFile, SourcePath: paths[candidate.query], Reason: result.err.Error(),
-			})
+	for _, work := range res.Works {
+		if work.RuleID == "" || work.MainFile == "" {
 			continue
 		}
-		if groups[result.key] == nil {
-			order = append(order, result.key)
+		if _, ok := paths[work.MainFile]; !ok {
+			continue
 		}
-		groups[result.key] = append(groups[result.key], w.Key)
-	}
-	for _, key := range order {
-		g := groups[key]
-		if len(g) < 2 {
-			continue // 组内唯一候选无争用，不落冲突组
+		candidateCount++
+		if groups[work.MainFile] == nil {
+			order = append(order, work.MainFile)
 		}
-		res.Conflicts = append(res.Conflicts, structureConflictGroup{IdentityKey: key, CandidateKeys: g})
+		groups[work.MainFile] = append(groups[work.MainFile], work.Key)
 	}
-	return len(results), len(candidates) - len(results), failedQueries
-}
-
-type structConflictIdentity struct {
-	key string
-	err error
-}
-
-func queryStructConflictIdentities(paths []string, resolve func(string) (string, error), slots chan struct{}, progress func(done, total int)) []structConflictIdentity {
-	results := make([]structConflictIdentity, len(paths))
-	workers := min(len(paths), cap(slots))
-	completed := make(chan struct{}, workers)
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	if progress != nil {
-		progress(0, len(paths))
+	pathCount = len(order)
+	if progress != nil && pathCount > 0 {
+		progress(0, pathCount)
 	}
-	wg.Add(workers)
-	for range workers {
-		go func() {
-			defer wg.Done()
-			for {
-				i := int(next.Add(1) - 1)
-				if i >= len(paths) {
-					return
-				}
-				slots <- struct{}{}
-				results[i].key, results[i].err = resolve(paths[i])
-				<-slots
-				completed <- struct{}{}
-			}
-		}()
-	}
-	last := time.Now()
-	for done := 1; done <= len(paths); done++ {
-		<-completed
-		if progress != nil && (done == len(paths) || time.Since(last) >= 100*time.Millisecond) {
-			progress(done, len(paths))
-			last = time.Now()
+	res.Conflicts = nil
+	for _, path := range order {
+		if candidates := groups[path]; len(candidates) > 1 {
+			res.Conflicts = append(res.Conflicts, structureConflictGroup{
+				IdentityKey: "rel:" + path, CandidateKeys: candidates,
+			})
 		}
 	}
-	wg.Wait()
-	return results
+	if progress != nil && pathCount > 0 {
+		progress(pathCount, pathCount)
+	}
+	return candidateCount, pathCount
 }
 
 // structureRuleHitFileSets 结构规则命中件集的纯函数投影（决策23 预览命中数的

@@ -7,16 +7,10 @@
 package main
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
 )
@@ -1637,11 +1631,11 @@ func TestStructureNonMainTrackExcludesDefaultSingleFile(t *testing.T) {
 	}
 }
 
-// TestStructureSamePathCandidatesAndRuleReorder 同路径候选与规则重排：同一字面
+// TestStructConflictSamePathCandidatesAndRuleReorder 同路径候选与规则重排：同一字面
 // 主导路径经两条规则各自成件、候选分别保留（候选稳定键=规则 ID＋主导文件相对
 // 路径）；交换档案序候选仍分别保留，冲突归组（按规范化主导文件身份的比较键）
 // 仍现同组。
-func TestStructureSamePathCandidatesAndRuleReorder(t *testing.T) {
+func TestStructConflictSamePathCandidatesAndRuleReorder(t *testing.T) {
 	files := []ScanFile{smFile("001.mp4"), smFile("001.a.srt"), smFile("001.b.srt")}
 	mainTrack := func() StructureTrack {
 		return StructureTrack{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()}
@@ -1655,7 +1649,6 @@ func TestStructureSamePathCandidatesAndRuleReorder(t *testing.T) {
 		{Role: "subtitle", Rows: []CondxRow{smFileExtRow(`{作品}.b`, ".srt")}, Identity: smWorkIdentity()},
 	})
 	ka, kb := "f:rule-a:001.mp4", "f:rule-b:001.mp4"
-	sameActual := func(string) (string, error) { return "actual-001", nil }
 
 	for _, order := range [][]RuleEntry{{ruleA, ruleB}, {ruleB, ruleA}} {
 		res := matchStructures(files, files, order, nil, smTypeIndex(), nil)
@@ -1670,9 +1663,8 @@ func TestStructureSamePathCandidatesAndRuleReorder(t *testing.T) {
 		if got := smTrackFiles(t, wb, "subtitle"); !reflect.DeepEqual(got, []string{"001.b.srt"}) {
 			t.Fatalf("rule-b 候选应保留自己的字幕: %v", got)
 		}
-		// 冲突归组按比较键汇集（与本地作品 ID 同源——测试以桩解析器供键）。
-		res.resolveStructConflicts(files, sameActual)
-		if len(res.Conflicts) != 1 || res.Conflicts[0].IdentityKey != "actual-001" {
+		res.resolveStructConflicts(files, nil)
+		if len(res.Conflicts) != 1 || res.Conflicts[0].IdentityKey != "rel:001.mp4" {
 			t.Fatalf("同路径双候选应归入一个冲突组: %+v", res.Conflicts)
 		}
 		got := map[string]bool{}
@@ -1685,167 +1677,29 @@ func TestStructureSamePathCandidatesAndRuleReorder(t *testing.T) {
 	}
 }
 
-// TestStructConflictGroupingByIdentityAndUnresolved 冲突组按规范化主导文件身份
-// 归组（比较键与本地作品 ID 同源）：字面路径不同、比较键相同的候选归同组；身份
-// 不可识别的候选不进组、保留具体源路径（数据面）；单文件候选不参与归组。
-func TestStructConflictGroupingByIdentityAndUnresolved(t *testing.T) {
-	pathed := func(rel string) ScanFile {
-		f := smFile(rel)
-		f.Path = "C:/lib/" + rel // 扫描完整路径（身份比较键的解析入口）
-		return f
+func TestStructConflictGroupingByRelativePath(t *testing.T) {
+	files := []ScanFile{
+		{RelPath: "b/clip.mp4"}, {RelPath: "a/clip.mp4"}, {RelPath: "a/Clip.mp4"}, {},
 	}
-	files := []ScanFile{pathed("p1.mp4"), pathed("p2.mp4"), pathed("p3.mp4"), smFile("z.jpg")}
-	mainTrack := StructureTrack{Role: sdkdto.StoreRoleVideoMain, Rows: []CondxRow{smFileExtRow(`{作品}`, ".mp4")}, Identity: smWorkIdentity()}
-	rules := []RuleEntry{
-		smWorkRule("rule-a", sdkdto.ResourceTypeVideo, []StructureTrack{mainTrack}),
-		smWorkRule("rule-b", sdkdto.ResourceTypeVideo, []StructureTrack{mainTrack}),
-		smWorkRule("rule-c", sdkdto.ResourceTypeVideo, []StructureTrack{mainTrack}),
+	res := &structureMatchResult{Works: []structureWork{
+		{Key: "b1", RuleID: "r1", MainFile: "b/clip.mp4"},
+		{Key: "a1", RuleID: "r1", MainFile: "a/clip.mp4"},
+		{Key: "upper", RuleID: "r1", MainFile: "a/Clip.mp4"},
+		{Key: "a2", RuleID: "r2", MainFile: "a/clip.mp4"},
+		{Key: "b2", RuleID: "r2", MainFile: "b/clip.mp4"},
+		{Key: "default", MainFile: "b/clip.mp4"},
+		{Key: "missing1", RuleID: "r1", MainFile: "missing.mp4"},
+		{Key: "missing2", RuleID: "r2", MainFile: "missing.mp4"},
+		{Key: "empty1", RuleID: "r1"},
+		{Key: "empty2", RuleID: "r2"},
+	}}
+	candidates, paths := res.resolveStructConflicts(files, nil)
+	want := []structureConflictGroup{
+		{IdentityKey: "rel:b/clip.mp4", CandidateKeys: []string{"b1", "b2"}},
+		{IdentityKey: "rel:a/clip.mp4", CandidateKeys: []string{"a1", "a2"}},
 	}
-	res := matchStructures(files, files, rules, nil, smTypeIndex(), nil)
-	if len(res.Works) != 10 {
-		t.Fatalf("三规则各三份主导候选+范围表回落应共 10 件，实际 %d（%v）", len(res.Works), workKeysForTest(res))
-	}
-	// 桩解析器：p1/p2 同一实际文件（路径别名形态）；p3 不可识别；其余各归各键。
-	var calls sync.Map
-	res.resolveStructConflicts(files, func(full string) (string, error) {
-		if _, repeated := calls.LoadOrStore(full, true); repeated {
-			t.Errorf("重复查询主导路径 %q", full)
-		}
-		switch {
-		case strings.HasSuffix(full, "p1.mp4"), strings.HasSuffix(full, "p2.mp4"):
-			return "same-actual", nil
-		case strings.HasSuffix(full, "p3.mp4"):
-			return "", fmt.Errorf("卷身份不可用")
-		}
-		return full, nil
-	})
-	if len(res.Conflicts) != 1 || res.Conflicts[0].IdentityKey != "same-actual" ||
-		!reflect.DeepEqual(res.Conflicts[0].CandidateKeys, []string{
-			"f:rule-a:p1.mp4", "f:rule-a:p2.mp4",
-			"f:rule-b:p1.mp4", "f:rule-b:p2.mp4",
-			"f:rule-c:p1.mp4", "f:rule-c:p2.mp4"}) {
-		t.Fatalf("比较键相同的候选应归同组: %+v", res.Conflicts)
-	}
-	if len(res.Unresolved) != 3 {
-		t.Fatalf("身份不可识别的候选应记入未识别清单: %+v", res.Unresolved)
-	}
-	for i := range res.Unresolved {
-		u := res.Unresolved[i]
-		if u.MainFile != "p3.mp4" || u.SourcePath == "" || !strings.Contains(u.Reason, "卷身份不可用") ||
-			!strings.HasPrefix(u.CandidateKey, "f:rule-") {
-			t.Fatalf("未识别候选应保留候选键、主导相对路径与具体源路径: %+v", u)
-		}
-	}
-	// 单文件候选不参与归组与未识别清单。
-	for i := range res.Conflicts {
-		for _, key := range res.Conflicts[i].CandidateKeys {
-			if strings.HasPrefix(key, "fs:") {
-				t.Fatalf("单文件候选不应进冲突组: %+v", res.Conflicts[i])
-			}
-		}
-	}
-	for i := range res.Unresolved {
-		if strings.HasPrefix(res.Unresolved[i].CandidateKey, "fs:") {
-			t.Fatalf("单文件候选不应进未识别清单: %+v", res.Unresolved[i])
-		}
-	}
-}
-
-func TestStructConflictSharedQuerySlots(t *testing.T) {
-	limit := cap(structConflictQuerySlots)
-	started := make(chan struct{}, 2*limit)
-	release := make(chan struct{})
-	var active, peak atomic.Int64
-	resolve := func(path string) (string, error) {
-		inFlight := active.Add(1)
-		for previous := peak.Load(); inFlight > previous; previous = peak.Load() {
-			if peak.CompareAndSwap(previous, inFlight) {
-				break
-			}
-		}
-		started <- struct{}{}
-		<-release
-		active.Add(-1)
-		if strings.HasSuffix(path, "/0") {
-			return "", fmt.Errorf("文件不可访问")
-		}
-		return path, nil
-	}
-	var wg sync.WaitGroup
-	for _, root := range []string{"one", "two"} {
-		files := make([]ScanFile, limit)
-		res := &structureMatchResult{}
-		for i := range files {
-			rel := fmt.Sprint(i)
-			files[i] = ScanFile{RelPath: rel, Path: root + "/" + rel}
-			res.Works = append(res.Works, structureWork{Key: rel, RuleID: "rule", MainFile: rel})
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res.resolveStructConflicts(files, resolve)
-			if len(res.Unresolved) != 1 || res.Unresolved[0].SourcePath != root+"/0" {
-				t.Errorf("%s 的错误投影不正确: %+v", root, res.Unresolved)
-			}
-		}()
-	}
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	for range limit {
-		select {
-		case <-started:
-		case <-timer.C:
-			close(release)
-			t.Fatal("查询未能占满共享名额")
-		}
-	}
-	select {
-	case <-started:
-		t.Error("两个库的查询超过共享上限")
-	case <-time.After(30 * time.Millisecond):
-	}
-	close(release)
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-timer.C:
-		t.Fatal("查询返回后未释放名额")
-	}
-	if peak.Load() != int64(limit) || len(structConflictQuerySlots) != 0 {
-		t.Fatalf("峰值 %d，残留名额 %d，预期限额 %d", peak.Load(), len(structConflictQuerySlots), limit)
-	}
-}
-
-func TestStructConflictReusesIdentityAfterFileDeletionWithinRound(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "main.mp4")
-	if err := os.WriteFile(path, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	files := []ScanFile{{RelPath: "main.mp4", Path: path}}
-	works := []structureWork{
-		{Key: "first", RuleID: "rule-a", MainFile: "main.mp4"},
-		{Key: "second", RuleID: "rule-b", MainFile: "main.mp4"},
-	}
-	first := &structureMatchResult{Works: works}
-	first.resolveStructConflicts(files, func(full string) (string, error) {
-		key, err := workIdentityCompareKey(full)
-		if err != nil {
-			return "", err
-		}
-		return key, os.Remove(full)
-	})
-	if len(first.Conflicts) != 1 || !slices.Equal(first.Conflicts[0].CandidateKeys, []string{"first", "second"}) || len(first.Unresolved) != 0 {
-		t.Fatalf("本轮应复用删除前的身份: 冲突 %+v，错误 %+v", first.Conflicts, first.Unresolved)
-	}
-	second := &structureMatchResult{Works: works}
-	second.resolveStructConflicts(files, workIdentityCompareKey)
-	if len(second.Conflicts) != 0 || len(second.Unresolved) != 2 ||
-		second.Unresolved[0].CandidateKey != "first" || second.Unresolved[1].CandidateKey != "second" {
-		t.Fatalf("下轮应重新查询并按候选原序登记删除后的错误: 冲突 %+v，错误 %+v", second.Conflicts, second.Unresolved)
+	if candidates != 5 || paths != 3 || !reflect.DeepEqual(res.Conflicts, want) {
+		t.Fatalf("候选数 %d，路径数 %d，冲突组 %+v", candidates, paths, res.Conflicts)
 	}
 }
 
@@ -1893,15 +1747,8 @@ func TestStructureNoteSourceDualUse(t *testing.T) {
 	if !slices.Contains(note.NoteRuleIDs, "note-pair") {
 		t.Fatalf("说明来源的命中登记应保留: %+v", note)
 	}
-	// 主导冲突照常查：同一实际文件的 txt 主导双候选归入同一冲突组（其余候选
-	// 各归各键、不成组）。
-	res.resolveStructConflicts(files, func(full string) (string, error) {
-		if strings.HasSuffix(full, "a.txt") {
-			return "actual-txt", nil
-		}
-		return full, nil
-	})
-	if len(res.Conflicts) != 1 || res.Conflicts[0].IdentityKey != "actual-txt" ||
+	res.resolveStructConflicts(files, nil)
+	if len(res.Conflicts) != 1 || res.Conflicts[0].IdentityKey != "rel:a.txt" ||
 		!reflect.DeepEqual(res.Conflicts[0].CandidateKeys, []string{"f:rule-txt-1:a.txt", "f:rule-txt-2:a.txt"}) {
 		t.Fatalf("说明来源作主导的候选应照常进冲突组: %+v", res.Conflicts)
 	}

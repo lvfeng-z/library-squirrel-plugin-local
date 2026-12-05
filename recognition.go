@@ -981,12 +981,14 @@ const (
 // 作品规则命中数不再并入未成件注记行。v7（一文件多作品归属方案·阶段1 跨规则
 // 候选与识别）：作品键改为候选稳定键（规则 ID＋主导文件相对路径，单文件候选
 // 走 fs: 独立命名空间），作品清单条目增每候选提取声明（Decls），快照增冲突组
-// （conflicts——按规范化主导文件身份归组）与身份不可识别候选（unresolved——
+// （conflicts——按扫描清单主文件相对路径归组）与身份不可识别候选（unresolved——
 // 保留具体源路径）两分节；两清单以完整候选组为验证单位逐轮全量重导（不再按
 // 目录并入上轮条目）。读到版本不是 7 的快照即作废、整库重新识别（增量闸门
 // 拒绝复用：赋值增量路径与 mtime 增量路径均按版本等值守卫，见
 // tryAssignmentIncremental 与整库轮增量判定）。
 const recognitionSnapshotSchemaVersion = 7
+
+const conflictGroupingRelativePath = "relativePath"
 
 // RecognitionSnapshot 识别全景快照：识别时点的全景结论缓存（可按「原始路径+档案」
 // 重算），以裁剪形态入会话 KV——只存呈现与增量复用所需字段：不含文件完整路径
@@ -1009,6 +1011,8 @@ type RecognitionSnapshot struct {
 	ProfileDigest      string `json:"profileDigest"`
 	AssignmentRevision int64  `json:"assignmentRevision"`
 	EvaluatorBuildID   string `json:"evaluatorBuildId"`
+	// ConflictGrouping 记录冲突判定口径，空值表示按实际文件身份归组的历史快照。
+	ConflictGrouping string `json:"conflictGrouping,omitempty"`
 
 	// Dirs 目录结构（元素1）：层含义覆盖状态随目录树节点呈现。
 	Dirs []SnapDir `json:"dirs"`
@@ -1049,7 +1053,7 @@ type RecognitionSnapshot struct {
 	// Worksets 作品集清单（结构匹配产物，快照 v5 起）：规则、标识值、集名、
 	// 集名是否来自兜底、成员作品——集序/解析视图的集归属改读本清单。
 	Worksets []SnapStructWorkset `json:"worksets"`
-	// Conflicts 冲突组分节（快照 v7 起）：按规范化主导文件身份归组的候选集合
+	// Conflicts 冲突组分节（快照 v7 起）：按扫描清单主文件相对路径归组的候选集合
 	//（同一实际文件经不同规则/路径别名成为多个候选的主导）；裁决与创建校验
 	// 按候选稳定键寻址。无争用时缺席（omitempty）。
 	Conflicts []SnapStructConflict `json:"conflicts,omitempty"`
@@ -1156,11 +1160,11 @@ type SnapStructWorkset struct {
 	ParentMissing bool `json:"parentMissing,omitempty"`
 }
 
-// SnapStructConflict 冲突组分节（快照 v7 起）：按规范化主导文件身份归组的候选
+// SnapStructConflict 冲突组分节（快照 v7 起）：按扫描清单主文件相对路径归组的候选
 // 集合——同一实际文件（符号链接入口、盘符别名）解析出同一身份键，键下候选
 // 争用主导位，裁决归工作台（后续阶段消费）。组序=身份键首见序。
 type SnapStructConflict struct {
-	// IdentityKey 为规范化主导文件身份比较键（与本地作品 ID 同源的预摘要形态）。
+	// IdentityKey 为会话内的冲突组键。
 	IdentityKey string `json:"identityKey"`
 	// CandidateKeys 为组内候选稳定键（作品清单序）。
 	CandidateKeys []string `json:"candidateKeys"`
@@ -1445,6 +1449,7 @@ func aggregatePanorama(in aggregateInput) *RecognitionSnapshot {
 		RootPath:      in.root,
 		ProfileDigest: in.profileDigest, AssignmentRevision: in.assignRevision,
 		EvaluatorBuildID: in.evaluatorBuildID,
+		ConflictGrouping: conflictGroupingRelativePath,
 		DirMtimes:        in.enumRes.DirMtimes,
 		// 序列化契约：快照经 JSON 落会话 KV 并直接驱动前端渲染，切片字段
 		// 一律非 nil（nil 序列化为 null，前端 .length 即崩）；Pending 与
@@ -1459,7 +1464,6 @@ func aggregatePanorama(in aggregateInput) *RecognitionSnapshot {
 		Works:      snapStructWorksOf(in.structs),
 		Worksets:   snapStructWorksetsOf(in.structs),
 		Conflicts:  snapStructConflictsOf(in.structs),
-		Unresolved: snapStructUnresolvedOf(in.structs),
 	}
 
 	// —— 元素1：目录树与层含义（根层深 0 无规则索引，不参与回放）——
@@ -3529,7 +3533,7 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 	}
 	// 快照结构版本闸门：读到结构版本不是当前版本的旧快照即作废（回退整库重
 	// 识别——v5 断代版语义，见 recognitionSnapshotSchemaVersion）。
-	if prev.SchemaVersion != recognitionSnapshotSchemaVersion {
+	if prev.SchemaVersion != recognitionSnapshotSchemaVersion || prev.ConflictGrouping != conflictGroupingRelativePath {
 		return false, nil
 	}
 	profile, errs := LoadProfile(m.store)
@@ -3558,7 +3562,8 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 		return false, nil
 	}
 	foundation := m.cachedFoundation(root)
-	if foundation == nil || !foundation.fromScan || !foundation.matchesSnapshot(prev) {
+	if foundation == nil || !foundation.fromScan || !foundation.matchesSnapshot(prev) ||
+		foundation.snapshot.ConflictGrouping != conflictGroupingRelativePath {
 		return false, nil
 	}
 	layer := foundation.rule
@@ -3719,7 +3724,6 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 	for i := range snapshot.Conflicts {
 		snapshot.Conflicts[i].CandidateKeys = slices.Clone(snapshot.Conflicts[i].CandidateKeys)
 	}
-	snapshot.Unresolved = slices.Clone(foundation.snapshot.Unresolved)
 	diff := ComputeSnapshotDiff(prev, snapshot)
 	if _, err := m.CompleteRecognitionWithDiff(root, snapshot, diff); err != nil {
 		return true, err
@@ -3996,6 +4000,7 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	evalBuildID := m.evaluatorBuildID()
 	prev := sess.Snapshot
 	incremental := prev != nil && prev.SchemaVersion == recognitionSnapshotSchemaVersion &&
+		prev.ConflictGrouping == conflictGroupingRelativePath &&
 		prev.ProfileDigest == digest && digest != "" &&
 		prev.AssignmentRevision == sess.AssignRevision &&
 		(evalBuildID == "" || prev.EvaluatorBuildID == evalBuildID)
@@ -4126,19 +4131,14 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	structs := matchStructuresOnConclusions(conclusions, treeScan, treeScan, enabledRules, lib, aggTypes,
 		appendLibraryGroupKeysOfSnapshot(libraryGroupKeysOfConclusions(conclusions), prev))
 	conflictStarted := time.Now()
-	identityQueries, reusedResults, failedQueries := structs.resolveStructConflictsWithProgress(treeScan, workIdentityCompareKey, structConflictQuerySlots, func(done, total int) {
+	candidateCount, pathCount := structs.resolveStructConflicts(treeScan, func(done, total int) {
 		m.publishRecognitionEvent(&workbenchFrontendEvent{
 			Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseConflict,
 			Done: done, Total: total,
 		})
 	})
-	// Windows 的身份解析每次尝试打开源文件，其他平台只规范化绝对路径。
-	fileOpenAttempts := 0
-	if runtime.GOOS == "windows" {
-		fileOpenAttempts = identityQueries
-	}
-	m.logf("作品冲突检查完成（身份查询 %d 次，源文件打开尝试 %d 次，复用结果 %d 次，查询失败 %d 次，并发上限 %d，耗时 %s）",
-		identityQueries, fileOpenAttempts, reusedResults, failedQueries, cap(structConflictQuerySlots), time.Since(conflictStarted).Round(time.Millisecond))
+	m.logf("作品冲突检查完成（候选 %d 个，主文件路径 %d 条，冲突组 %d 组，耗时 %s）",
+		candidateCount, pathCount, len(structs.Conflicts), time.Since(conflictStarted).Round(time.Millisecond))
 	// 配对声明落位（决策26/27 内容声明合成——主文件上的声明走现行合成与赋值
 	// 覆盖，先于提取声明；提取求值一步的重合成以 rawDecls 为底，本步声明随之
 	// 带入）。旧「说明文件自己产声明、按作品挂靠流向」的第二相随声明落位整体
@@ -4210,13 +4210,13 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 // 以 files/treeFiles 执行结构匹配（matchStructures——求值器不读盘、不进逐文件
 // 求值循环、输出与输入序确定；求值清单可与结论面不同——增量轮以全量树面重导
 // 完整候选组，文件行注记按相对路径落回各条结论），随后每候选提取声明（跨规则
-// 隔离面）与冲突归组（按规范化主导文件身份，与本地作品 ID 同源比较键）两步在
+// 隔离面）与冲突归组（按扫描清单主文件相对路径）两步在
 // 产物上落位。两清单（作品/作品集）、声明与冲突随返回值交付，调用方经
 // aggregateInput.structs 交给快照装配。groupKeys 为库级成套归属索引（相对路径
 // → 群卡分组键；nil=无库级兜底）。
 func runStructureMatchingOnConclusions(conclusions []FileConclusion, files, treeFiles []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, groupKeys libraryGroupKeyIndex) *structureMatchResult {
 	res := matchStructuresOnConclusions(conclusions, files, treeFiles, rules, lib, types, groupKeys)
-	res.resolveStructConflicts(files, workIdentityCompareKey)
+	res.resolveStructConflicts(files, nil)
 	return res
 }
 
@@ -4481,22 +4481,6 @@ func snapStructConflictsOf(res *structureMatchResult) []SnapStructConflict {
 	out := make([]SnapStructConflict, 0, len(res.Conflicts))
 	for _, c := range res.Conflicts {
 		out = append(out, SnapStructConflict{IdentityKey: c.IdentityKey, CandidateKeys: c.CandidateKeys})
-	}
-	return out
-}
-
-// snapStructUnresolvedOf 结构匹配产物 → 身份不可识别候选分节（无失败或 nil
-// 产物=nil——omitempty 不落键）。
-func snapStructUnresolvedOf(res *structureMatchResult) []SnapStructUnresolved {
-	if res == nil || len(res.Unresolved) == 0 {
-		return nil
-	}
-	out := make([]SnapStructUnresolved, 0, len(res.Unresolved))
-	for _, u := range res.Unresolved {
-		out = append(out, SnapStructUnresolved{
-			CandidateKey: u.CandidateKey, MainFile: u.MainFile,
-			SourcePath: u.SourcePath, Reason: u.Reason,
-		})
 	}
 	return out
 }

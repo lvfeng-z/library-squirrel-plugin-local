@@ -160,7 +160,7 @@ func RunPipelineWithTypes(files []ScanFile, rules []RuleEntry, lib *LibraryIndex
 func runStructureStage(decisions []FileDecision, files []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex) *structureMatchResult {
 	res := matchStructures(files, files, rules, lib, types, libraryGroupKeysOfDecisions(decisions))
 	res.applyWorkDeclarations(files, rules)
-	res.resolveStructConflicts(files, workIdentityCompareKey)
+	res.resolveStructConflicts(files, nil)
 	appendNoteContentDecisions(decisions, res)
 	appendStructureExtractionDecisions(decisions, files, res, rules)
 	for i := range decisions {

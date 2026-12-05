@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -451,6 +452,53 @@ func reconcileArbitrations(arbitrations map[string]WorkbenchArbitration, conflic
 	return kept
 }
 
+// migrateConflictArbitrations 仅在新旧两组的候选集合完全一致且唯一对应时迁移裁决。
+func migrateConflictArbitrations(arbitrations map[string]WorkbenchArbitration, oldGroups, newGroups []SnapStructConflict) map[string]WorkbenchArbitration {
+	if len(arbitrations) == 0 {
+		return nil
+	}
+	oldIndex := indexConflictCandidateSets(oldGroups)
+	newIndex := indexConflictCandidateSets(newGroups)
+	var migrated map[string]WorkbenchArbitration
+	for signature, old := range oldIndex {
+		next := newIndex[signature]
+		if old == nil || next == nil {
+			continue
+		}
+		arb, ok := arbitrations[old.IdentityKey]
+		if !ok || !slicesContains(old.CandidateKeys, arb.KeptWork) || !sameCandidateSet(arb.CandidateKeys, old.CandidateKeys) {
+			continue
+		}
+		if migrated == nil {
+			migrated = make(map[string]WorkbenchArbitration)
+		}
+		migrated[next.IdentityKey] = arb
+	}
+	return migrated
+}
+
+// indexConflictCandidateSets 以排序后的候选键编码索引冲突组，有歧义的集合以 nil 标记。
+func indexConflictCandidateSets(groups []SnapStructConflict) map[string]*SnapStructConflict {
+	index := make(map[string]*SnapStructConflict, len(groups))
+	identities := make(map[string]int, len(groups))
+	for _, group := range groups {
+		identities[group.IdentityKey]++
+	}
+	for i := range groups {
+		group := &groups[i]
+		keys := slices.Clone(group.CandidateKeys)
+		slices.Sort(keys)
+		signature, _ := json.Marshal(keys)
+		key := string(signature)
+		if _, exists := index[key]; exists || identities[group.IdentityKey] != 1 {
+			index[key] = nil
+		} else {
+			index[key] = group
+		}
+	}
+	return index
+}
+
 // sameCandidateSet 候选集等值判定（序不敏感）：裁决时点候选集与当前组候选集
 // 逐键等值（重复键不存在——组内候选按作品清单序收集，键唯一）。
 func sameCandidateSet(a, b []string) bool {
@@ -465,6 +513,7 @@ func sameCandidateSet(a, b []string) bool {
 		if !set[key] {
 			return false
 		}
+		delete(set, key)
 	}
 	return true
 }

@@ -10,10 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -5452,13 +5450,7 @@ func smAliasConflictRule() RuleEntry {
 	})
 }
 
-// TestStructConflictSameTargetViaSymlink 符号链接别名（沿 work_identity 既有
-// 测试样例风格）：同一实际文件经两个符号链接入口各成候选主导，按实际身份
-// （真实解析器 workIdentityCompareKey）归入同一冲突组。
 func TestStructConflictSameTargetViaSymlink(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("符号链接同身份归组断言为 Windows 卷身份语义")
-	}
 	root := t.TempDir()
 	target := filepath.Join(root, "实际", "ep.mp4")
 	writeTestFile(t, target, "v")
@@ -5477,67 +5469,15 @@ func TestStructConflictSameTargetViaSymlink(t *testing.T) {
 	if len(res.Works) != 2 {
 		t.Fatalf("两个入口应各成候选主导，实际 %d（%v）", len(res.Works), workKeysForTest(res))
 	}
-	if len(res.Conflicts) != 1 || len(res.Conflicts[0].CandidateKeys) != 2 {
-		t.Fatalf("同一实际文件的两候选应归入同一冲突组: %+v", res.Conflicts)
+	if len(res.Conflicts) != 0 {
+		t.Fatalf("指向同一文件的不同相对路径分别识别: %+v", res.Conflicts)
 	}
-	if res.Conflicts[0].CandidateKeys[0] != "f:rule-alias:实际/ep.mp4" ||
-		res.Conflicts[0].CandidateKeys[1] != "f:rule-alias:链接/ep.mp4" {
-		t.Fatalf("冲突组应含两个入口的候选键: %+v", res.Conflicts)
-	}
-	if len(res.Unresolved) != 0 {
-		t.Fatalf("可识别入口不应进未识别清单: %+v", res.Unresolved)
-	}
-}
-
-// TestStructConflictSameTargetViaSubstDrive 换盘符别名（subst 映射盘）：同一实
-// 际文件经原盘符路径与映射盘符路径各成候选主导，解析出的卷身份同键——同一冲
-// 突组。映射盘不可建立（权限/盘符占用）时跳过。
-func TestStructConflictSameTargetViaSubstDrive(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("subst 映射盘别名断言为 Windows 卷身份语义")
-	}
-	root := t.TempDir()
-	target := filepath.Join(root, "实际", "ep.mp4")
-	writeTestFile(t, target, "v")
-	// 择空闲盘符：subst 清单里在用的跳过，逐个尝试建立映射（失败试下一个）。
-	out, err := exec.Command("subst").Output()
-	if err != nil {
-		t.Skipf("subst 清单不可用: %v", err)
-	}
-	inUse := map[byte]bool{}
-	for _, line := range strings.Split(string(out), "\n") {
-		if len(line) >= 2 && line[1] == ':' {
-			inUse[line[0]] = true
-		}
-	}
-	var substPath string
-	drive := byte(0)
-	for _, c := range []byte("QWXY") {
-		if inUse[c] {
-			continue
-		}
-		letter := string(rune(c)) + ":"
-		if err := exec.Command("subst", letter, root).Run(); err != nil {
-			continue
-		}
-		t.Cleanup(func() { _ = exec.Command("subst", letter, "/D").Run() })
-		drive = c
-		substPath = letter + string(os.PathSeparator) + filepath.Join("实际", "ep.mp4")
-		break
-	}
-	if drive == 0 {
-		t.Skip("无可用空闲盘符建立 subst 映射")
-	}
-	files := smConflictScanFiles(t, [2][2]string{
-		{target, "实际/ep.mp4"},
-		{substPath, "别名/ep.mp4"},
-	})
-	_, res := RunPipelineWithTypes(files, []RuleEntry{smAliasConflictRule()}, nil, smTypeIndex())
-	if len(res.Works) != 2 {
-		t.Fatalf("两个盘符入口应各成候选主导，实际 %d（%v）", len(res.Works), workKeysForTest(res))
-	}
-	if len(res.Conflicts) != 1 || len(res.Conflicts[0].CandidateKeys) != 2 {
-		t.Fatalf("映射盘与原盘符路径应解析为同卷身份并归入同一冲突组: %+v", res.Conflicts)
+	first, second := smAliasConflictRule(), smAliasConflictRule()
+	second.ID = "rule-alias-2"
+	_, res = RunPipelineWithTypes(files, []RuleEntry{first, second}, nil, smTypeIndex())
+	if len(res.Conflicts) != 2 || res.Conflicts[1].IdentityKey != "rel:链接/ep.mp4" ||
+		!slices.Equal(res.Conflicts[1].CandidateKeys, []string{"f:rule-alias:链接/ep.mp4", "f:rule-alias-2:链接/ep.mp4"}) {
+		t.Fatalf("同一链接路径的规则候选应归同组: %+v", res.Conflicts)
 	}
 }
 
@@ -5615,6 +5555,47 @@ func TestStructureIncrementalMatchesFullRecognition(t *testing.T) {
 		t.Fatalf("整库轮作品形态不符: %+v", full2.Snapshot.Works)
 	}
 }
+func TestRecognitionSnapshotLegacyEmptyConflictsRequiresScan(t *testing.T) {
+	root := t.TempDir()
+	m, ctx := newRecognitionFixture(t, root, nil)
+	writeTestFile(t, filepath.Join(root, "one.txt"), "one")
+	writeTestFile(t, filepath.Join(root, "two.txt"), "two")
+	if err := m.runFullRecognition(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.mutateSessionFull(root, func(s *WorkbenchSession) error {
+		s.Snapshot.ConflictGrouping = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetAssignment(root, "one.txt", SessionAssignment{Title: "assigned"}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(ctx.publishedSnapshot())
+	if err := m.runFullRecognition(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, published := range ctx.publishedSnapshot()[before:] {
+		var event workbenchFrontendEvent
+		if published.topic == workbenchTopicEvent && json.Unmarshal([]byte(published.data), &event) == nil &&
+			event.Kind == workbenchEventRecognitionProgress && event.Phase == recogPhaseScan {
+			if event.Done != 2 || event.Total != 2 {
+				t.Fatalf("旧快照应重新扫描全部文件: %+v", event)
+			}
+			got, err := m.loadSessionFresh(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Snapshot.ConflictGrouping != conflictGroupingRelativePath || len(got.Snapshot.Conflicts) != 0 {
+				t.Fatalf("空冲突快照未保存新口径: %+v", got.Snapshot)
+			}
+			return
+		}
+	}
+	t.Fatal("缺少实际扫描事件")
+}
+
 func TestAssignmentIncrementalPreservesScannedConflicts(t *testing.T) {
 	root := t.TempDir()
 	m, ctx := newRecognitionFixture(t, root, nil)
@@ -5646,14 +5627,10 @@ func TestAssignmentIncrementalPreservesScannedConflicts(t *testing.T) {
 	if len(before.Arbitrations) != 1 {
 		t.Fatalf("首轮裁决未保存: %+v", before.Arbitrations)
 	}
-	// 注入实际扫描结果中的路径错误条目。
-	foundation.snapshot.Unresolved = []SnapStructUnresolved{{
-		CandidateKey: "another-candidate", MainFile: "video/missing.mp4", SourcePath: filepath.Join(root, "video", "missing.mp4"), Reason: "missing",
-	}}
-	wantUnresolved := foundation.snapshot.Unresolved[0]
 	if err := os.Remove(video); err != nil {
 		t.Fatal(err)
 	}
+	beforeEvents := len(ctx.publishedSnapshot())
 	probes := assignIncrementalTaken.Load()
 	if _, err := m.SetAssignment(root, "assign.txt", SessionAssignment{Title: "assigned"}); err != nil {
 		t.Fatal(err)
@@ -5664,6 +5641,18 @@ func TestAssignmentIncrementalPreservesScannedConflicts(t *testing.T) {
 	if assignIncrementalTaken.Load() != probes+1 {
 		t.Fatal("已扫描候选未变时应完成赋值增量")
 	}
+	for _, published := range ctx.publishedSnapshot()[beforeEvents:] {
+		if published.topic != workbenchTopicEvent {
+			continue
+		}
+		var evt workbenchFrontendEvent
+		if err := json.Unmarshal([]byte(published.data), &evt); err != nil {
+			t.Fatal(err)
+		}
+		if evt.Kind == workbenchEventRecognitionProgress && evt.Phase == recogPhaseConflict {
+			t.Fatalf("赋值增量不发布冲突检查进度: %+v", evt)
+		}
+	}
 	reopened := NewSessionManagerWithStore(ctx, nil, cloneFakeStore(m.store))
 	got, err := reopened.loadSessionFresh(root)
 	if err != nil {
@@ -5671,7 +5660,7 @@ func TestAssignmentIncrementalPreservesScannedConflicts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Arbitrations, before.Arbitrations) ||
 		!reflect.DeepEqual(got.Snapshot.Conflicts, []SnapStructConflict{conflict}) ||
-		!reflect.DeepEqual(got.Snapshot.Unresolved, []SnapStructUnresolved{wantUnresolved}) {
+		len(got.Snapshot.Unresolved) != 0 {
 		t.Fatalf("回读裁决、冲突组、路径错误: %+v %+v %+v", got.Arbitrations, got.Snapshot.Conflicts, got.Snapshot.Unresolved)
 	}
 }

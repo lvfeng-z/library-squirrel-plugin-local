@@ -24,6 +24,86 @@ type fakeSessionStore struct {
 	values map[string]string
 }
 
+type conflictMigrationStore struct {
+	*fakeSessionStore
+	failKey string
+}
+
+func (s *conflictMigrationStore) SetValue(key, value string) error {
+	if key == s.failKey {
+		return errors.New("会话信封写入失败")
+	}
+	return s.fakeSessionStore.SetValue(key, value)
+}
+
+func TestSessionConflictGroupingMigration(t *testing.T) {
+	root := t.TempDir()
+	store := &conflictMigrationStore{fakeSessionStore: newFakeSessionStore()}
+	m := NewSessionManagerWithStore(nil, nil, store)
+	if _, err := m.CreateSession(root); err != nil {
+		t.Fatal(err)
+	}
+	legacy := &RecognitionSnapshot{
+		Conflicts: []SnapStructConflict{
+			{IdentityKey: "old-main", CandidateKeys: []string{"a", "b"}},
+			{IdentityKey: "old-alias", CandidateKeys: []string{"c", "d"}},
+			{IdentityKey: "old-split", CandidateKeys: []string{"e", "f", "g", "h"}},
+			{IdentityKey: "old-changed", CandidateKeys: []string{"i", "j"}},
+			{IdentityKey: "old-ambiguous-a", CandidateKeys: []string{"l", "m"}},
+			{IdentityKey: "old-ambiguous-b", CandidateKeys: []string{"m", "l"}},
+		},
+		Unresolved: []SnapStructUnresolved{{CandidateKey: "missing", Reason: "missing"}},
+	}
+	if _, err := m.mutateSessionFull(root, func(s *WorkbenchSession) error {
+		s.Snapshot = legacy
+		s.Arbitrations = make(map[string]WorkbenchArbitration)
+		for _, group := range legacy.Conflicts {
+			s.Arbitrations[group.IdentityKey] = WorkbenchArbitration{KeptWork: group.CandidateKeys[0], CandidateKeys: group.CandidateKeys}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next := &RecognitionSnapshot{
+		ConflictGrouping: conflictGroupingRelativePath,
+		Conflicts: []SnapStructConflict{
+			{IdentityKey: "rel:图集/封面.jpg", CandidateKeys: []string{"b", "a"}},
+			{IdentityKey: "rel:split-1", CandidateKeys: []string{"e", "f"}},
+			{IdentityKey: "rel:split-2", CandidateKeys: []string{"g", "h"}},
+			{IdentityKey: "rel:changed", CandidateKeys: []string{"i", "j", "k"}},
+			{IdentityKey: "rel:ambiguous", CandidateKeys: []string{"l", "m"}},
+		},
+	}
+	store.failKey = workbenchSessionKey(root)
+	if _, err := m.CompleteRecognition(root, next); err == nil {
+		t.Fatal("预期写入失败")
+	}
+	read := func() *WorkbenchSession {
+		t.Helper()
+		s, err := NewSessionManagerWithStore(nil, nil, store).loadSessionFresh(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	old := read()
+	if old.Snapshot.ConflictGrouping != "" || len(old.Snapshot.Unresolved) != 1 ||
+		len(old.Arbitrations) != len(legacy.Conflicts) {
+		t.Fatalf("保存失败后未保留旧结果: %+v", old)
+	}
+	store.failKey = ""
+	for range 2 {
+		if _, err := m.CompleteRecognition(root, next); err != nil {
+			t.Fatal(err)
+		}
+		s := read()
+		if s.Snapshot.ConflictGrouping != conflictGroupingRelativePath || len(s.Snapshot.Unresolved) != 0 ||
+			len(s.Arbitrations) != 1 || s.Arbitrations[next.Conflicts[0].IdentityKey].KeptWork != "a" {
+			t.Fatalf("回读口径、历史错误或裁决有误: %+v", s)
+		}
+	}
+}
+
 func newFakeSessionStore() *fakeSessionStore {
 	return &fakeSessionStore{values: make(map[string]string)}
 }

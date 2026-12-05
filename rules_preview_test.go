@@ -901,13 +901,13 @@ const previewNoteDraftJSON = `{"id":"preview-note","description":"预览草稿�
 	`"content":["description"]}]},` +
 	`"extractions":[],"synthesis":{}}`
 
-// TestPreviewStructureDraftFastPathRetiredAndHitCount 决策23 锚：结构规则草稿
+// TestPreviewRuleStructureDraftFastPathRetiredAndHitCount 决策23 锚：结构规则草稿
 // 点「预览命中」不走快路径（探针零增量——快路径只对草稿做逐文件求值、结构草
 // 稿恒计 0），走整库全量路径跑结构匹配（草稿并入档案参与求值）；命中数口径沿
 // 用规则管理页（structureRuleHitFileSets——作品规则=成件成员文件，CG：未成件
 // 注记行不再并入），与保存后重识别的命中数一致（验收13 单测锚定）；成员文件的
 // 提取声明走提取求值一步落在结论终选（决策22——甲.mp4 从主文件卡取 {作品}）。
-func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
+func TestPreviewRuleStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	root := t.TempDir()
 	store := newFakeSessionStore()
 	videoSpec := []*sdkdto.ResourceTypeSpec{{
@@ -930,6 +930,12 @@ func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 		t.Fatalf("全量识别失败: %v", err)
 	}
 	draft := []byte(previewStructureDraftJSON)
+
+	other := strings.Replace(previewStructureDraftJSON, "preview-struct", "other-struct", 1)
+	other = strings.Replace(other, `[{"dimension":"title","from":"capture","captureName":"work","card":{"trackRole":"videoMain"}}]`, "[]", 1)
+	if _, err := m.ApplySaveRule([]byte(other)); err != nil {
+		t.Fatal(err)
+	}
 
 	// 快路径退役：结构草稿预览探针零增量（不进快路径）。
 	before := previewFastPathTaken.Load()
@@ -969,6 +975,13 @@ func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	if structs == nil {
 		t.Fatal("结构草稿预览应返回结构匹配产物")
 	}
+	wantConflicts := []SnapStructConflict{{
+		IdentityKey:   "rel:甲.mp4",
+		CandidateKeys: []string{"f:other-struct:甲.mp4", "f:preview-struct:甲.mp4"},
+	}}
+	if got := snapStructConflictsOf(structs); !reflect.DeepEqual(got, wantConflicts) {
+		t.Fatalf("预览按相对路径归组: %+v", got)
+	}
 	if entry.Category != RuleCategoryWork || entry.Structure == nil {
 		t.Fatalf("草稿条目应为结构条目: %+v", entry)
 	}
@@ -1005,6 +1018,9 @@ func TestPreviewStructureDraftFastPathRetiredAndHitCount(t *testing.T) {
 	}
 	if sess.Snapshot == nil {
 		t.Fatal("识别后快照不在场")
+	}
+	if !reflect.DeepEqual(sess.Snapshot.Conflicts, wantConflicts) || len(sess.Snapshot.Unresolved) != 0 {
+		t.Fatalf("保存后冲突 %v，路径错误 %v", sess.Snapshot.Conflicts, sess.Snapshot.Unresolved)
 	}
 	counts := structureRuleHitCounts(sess.Snapshot)
 	if counts["preview-struct"] != preview.HitCount {
