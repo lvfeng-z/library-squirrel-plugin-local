@@ -9,7 +9,6 @@ import (
 	"math"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 )
 
 // FileSubjectPattern 文件主体模式：格式模板匹配**去扩展名的文件名**（扩展名
@@ -537,27 +536,23 @@ func seqMemberLess(aSeq int, aText string, bSeq int, bText string) bool {
 // 序号文本, true)；不匹配返回零值与 false。序号文本不要求纯整数——字母
 // 序号照常计入成套，数值化由 seqNumericPrefix 承担。
 func (p *SeqSubjectPattern) seqMemberKey(name string) (string, string, bool) {
-	m := p.re.FindStringSubmatch(name)
-	if m == nil {
+	idx := p.re.FindStringSubmatchIndex(name)
+	if idx == nil {
 		return "", "", false
 	}
-	groupIdx := make(map[string]int, len(p.re.SubexpNames()))
-	for i, g := range p.re.SubexpNames() {
-		if i > 0 && g != "" {
-			groupIdx[g] = i
-		}
-	}
-	seqIdx, ok := groupIdx[p.SeqName]
-	if !ok || seqIdx >= len(m) {
+	seq, _, _, ok := condxMatchedValue(p.re, idx, name, p.SeqName)
+	if !ok {
 		return "", "", false
 	}
-	var key string
+	var key strings.Builder
 	for _, part := range p.KeyParts {
-		if idx, ok := groupIdx[part]; ok && idx < len(m) {
-			key += m[idx]
+		value, _, _, ok := condxMatchedValue(p.re, idx, name, part)
+		if !ok {
+			return "", "", false
 		}
+		key.WriteString(value)
 	}
-	return key, m[seqIdx], true
+	return key.String(), seq, true
 }
 
 // Evaluate 先对自身求成员键与序号，再统计 Siblings（含自身）中同键且类型合格
@@ -636,27 +631,10 @@ func bindCondxCaptures(re *regexp.Regexp, text string, names []string, repeats [
 	if idx == nil {
 		return false
 	}
-	groupNames := re.SubexpNames()
 	for _, name := range names {
-		binding := CaptureBinding{Name: name, Segment: text}
-		found, participated := false, false
-		for i, groupName := range groupNames {
-			if i > 0 && groupName == name {
-				found = true
-				s, e := idx[2*i], idx[2*i+1]
-				if s >= 0 && e >= 0 {
-					binding.Value = text[s:e]
-					binding.Start, binding.End = s, e
-					participated = true
-				}
-				break
-			}
+		if value, start, end, ok := condxMatchedValue(re, idx, text, name); ok {
+			ctx.Captures = append(ctx.Captures, CaptureBinding{Name: name, Segment: text, Value: value, Start: start, End: end})
 		}
-		if found && !participated {
-			// 组在表达式内但本次匹配未参与：跳过绑定登记（缺席=无绑定）。
-			continue
-		}
-		ctx.Captures = append(ctx.Captures, binding)
 	}
 	for _, desc := range repeats {
 		bindRepeatUnits(text, idx, desc, ctx)
@@ -664,73 +642,41 @@ func bindCondxCaptures(re *regexp.Regexp, text string, names []string, repeats [
 	return true
 }
 
-// bindRepeatUnits 对单个重复段拆单元并逐条绑定：整段位置组（GroupIndex）本次
-// 匹配区间 [lo,hi) 内的子串跑单元子模式再拆（恰一个捕获组圈住单元值），每单元
-// 追加一条 Name=En 的绑定（区间=单元值在全文本中的区间，已含整段偏移）。0+ 段
-// 未参与（区间为 -1）时零绑定零报错——「取不到值零产出」语义直接成立。
-//
-// 包裹形态（[{标签+}]）的整段不含首开括号与末闭括号（1+ 档由组外字面段承载），
-// 裸拆覆盖不完备（首末单元缺括号无法终匹配）——先检裸拆覆盖（首起于 0 且末
-// 止于段尾），不完备时以整段前后相邻字符复原包裹后重拆，取命中更多的一组；
-// 裸词形态（{标签+;_}）整段天然首尾皆值，覆盖恒完备、不经复原。区间按复原
-// 偏移平移回全文本坐标（Segment 恒记全文本）。
+func condxMatchedValue(re *regexp.Regexp, idx []int, text, name string) (string, int, int, bool) {
+	for i, group := range re.SubexpNames() {
+		if i > 0 && group == name && idx[2*i] >= 0 {
+			start, end := idx[2*i], idx[2*i+1]
+			return text[start:end], start, end, true
+		}
+	}
+	return "", 0, 0, false
+}
+
 func bindRepeatUnits(text string, idx []int, desc condxRepeatDesc, ctx *ParseContext) {
-	if desc.GroupIndex <= 0 || 2*desc.GroupIndex+1 >= len(idx) {
-		return
-	}
 	lo, hi := idx[2*desc.GroupIndex], idx[2*desc.GroupIndex+1]
-	if lo < 0 || hi < 0 {
+	if lo < 0 || hi <= lo {
 		return
 	}
-	unitRe, err := regexp.Compile(desc.UnitPattern)
-	if err != nil {
-		// 推导管线保证单元子模式可编译；异常保守零绑定不报错。
+	if desc.replay == nil {
+		for _, value := range strings.Split(text[lo:hi], desc.separator) {
+			end := lo + len(value)
+			ctx.Captures = append(ctx.Captures, CaptureBinding{Name: desc.En, Value: value, Segment: text, Start: lo, End: end})
+			lo = end + len(desc.separator)
+		}
 		return
 	}
-	seg, base := text[lo:hi], lo
-	runs := unitRe.FindAllStringSubmatchIndex(seg, -1)
-	if len(runs) == 0 || runs[0][0] != 0 || runs[len(runs)-1][1] != len(seg) {
-		if open, ok := runeTailAt(text, lo); ok {
-			if closeCh, ok2 := runeHeadAt(text, hi); ok2 {
-				wrapped := open + seg + closeCh
-				if wRuns := unitRe.FindAllStringSubmatchIndex(wrapped, -1); len(wRuns) > len(runs) {
-					seg, base, runs = wrapped, lo-len(open), wRuns
-				}
-			}
+	re := desc.replay
+	for lo < hi {
+		piece := text[lo:hi]
+		match := re.FindStringSubmatchIndex(piece)
+		if match == nil {
+			return
 		}
-	}
-	for _, r := range runs {
-		if len(r) < 4 || r[2] < 0 || r[3] < 0 {
-			continue
+		// 第一捕获组圈住本次单元，剩余模式要求所有后续单元吃完整段。
+		end := match[3]
+		if value, from, to, ok := condxMatchedValue(re, match, piece, desc.En); ok {
+			ctx.Captures = append(ctx.Captures, CaptureBinding{Name: desc.En, Value: value, Segment: text, Start: lo + from, End: lo + to})
 		}
-		ctx.Captures = append(ctx.Captures, CaptureBinding{
-			Name: desc.En, Value: seg[r[2]:r[3]], Segment: text,
-			Start: base + r[2], End: base + r[3],
-		})
+		lo += end + len(desc.separator)
 	}
-}
-
-// runeTailAt 返回 s[:pos] 的末个 rune 原文（pos 为字节边界）；pos 越界或解码
-// 失败返回 false。
-func runeTailAt(s string, pos int) (string, bool) {
-	if pos <= 0 || pos > len(s) {
-		return "", false
-	}
-	r, size := utf8.DecodeLastRuneInString(s[:pos])
-	if r == utf8.RuneError && size <= 1 {
-		return "", false
-	}
-	return string(r), true
-}
-
-// runeHeadAt 返回 s[pos:] 的首个 rune 原文；pos 越界或解码失败返回 false。
-func runeHeadAt(s string, pos int) (string, bool) {
-	if pos < 0 || pos >= len(s) {
-		return "", false
-	}
-	r, size := utf8.DecodeRuneInString(s[pos:])
-	if r == utf8.RuneError && size <= 1 {
-		return "", false
-	}
-	return string(r), true
 }

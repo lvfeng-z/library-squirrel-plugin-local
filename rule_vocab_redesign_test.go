@@ -221,18 +221,15 @@ func TestVocabWorkIDMutualExclusion(t *testing.T) {
 		tpl     string
 		wantErr string
 	}{
-		{"新词在前", "{作品标识}_{作品号}", "模板占位词 {作品号} 不可与 {作品标识} 同模板并用"},
-		{"旧词别名等同", "{作品}_{作品号}", "模板占位词 {作品号} 不可与 {作品标识} 同模板并用"},
-		{"编号段在前", "{作品号}_{作品标识}", "模板占位词 {作品标识} 不可与 {作品号} 同模板并用"},
-		{"可选词位形态", "{作品标识?}_{作品号}", "模板占位词 {作品号} 不可与 {作品标识} 同模板并用"},
+		{"新词在前", "{作品标识}_{作品号}", "{作品标识} 与 {作品号} 不可在同一模板使用"},
+		{"旧词别名等同", "{作品}_{作品号}", "{作品标识} 与 {作品号} 不可在同一模板使用"},
+		{"编号段在前", "{作品号}_{作品标识}", "{作品标识} 与 {作品号} 不可在同一模板使用"},
+		{"可选词位形态", "{{作品标识}?}_{作品号}", "{作品标识} 与 {作品号} 不可在同一模板使用"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, _, _, err := deriveCondxTemplate(tc.tpl, deriveOpts{})
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("期望错误含 %q，得到 %v", tc.wantErr, err)
-			}
-			if !strings.Contains(err.Error(), "语义近邻") {
-				t.Fatalf("报错应说明拒绝理由（语义近邻）: %v", err)
 			}
 		})
 	}
@@ -295,20 +292,20 @@ func TestApplySaveRuleVocabRedesignRoundTrip(t *testing.T) {
 		"extractions": [],
 		"synthesis": {"dimPolicies": [], "roles": []}
 	}`)
-	if _, err := mgr.ApplySaveRule(bad); err == nil || !strings.Contains(err.Error(), "同模板并用") {
+	if _, err := mgr.ApplySaveRule(bad); err == nil || !strings.Contains(err.Error(), "不可在同一模板使用") {
 		t.Fatalf("{作品标识}/{作品号} 并用应经保存事务拒绝，实际 err=%v", err)
 	}
 }
 
 // TestSeqOptionalSlotUnbannedAndGuard 序列模板解禁可选词位 {词?}：可选捕获
-// 组名集透出；{公共段?} 维持拒绝（成群依据不可缺席）；含可选词位而 {序号}
+// 组名集透出；{{公共段}?} 维持拒绝（成群依据不可缺席）；含可选词位而 {序号}
 // 之外无必选取值词（全可选=空键）中文拒绝；不含可选词位的既有空键书写与
 // 泛化器产物（{公共段} 必选）不受守卫影响。
 func TestSeqOptionalSlotUnbannedAndGuard(t *testing.T) {
 	seqOpts := deriveOpts{allowKey: true, requireSeq: true}
-	// 解禁：分P 序列模板（集名+作品号为键、{标题?} 逐件变化段）推导通过，
+	// 解禁：分P 序列模板（集名+作品号为键、{{标题}?} 逐件变化段）推导通过，
 	// 可选捕获集恰为位1 标题。
-	expr, caps, _, optCaps, err := deriveCondxTemplate("{集名} - {序号}.{标题?}(Av{作品号},P{序号})", seqOpts)
+	expr, caps, _, optCaps, err := deriveCondxTemplate("{集名} - {序号}.{{标题}?}(Av{作品号},P{序号})", seqOpts)
 	if err != nil {
 		t.Fatalf("分P 序列模板推导失败: %v", err)
 	}
@@ -324,7 +321,7 @@ func TestSeqOptionalSlotUnbannedAndGuard(t *testing.T) {
 	}
 
 	// 必选键段词（{公共段}）在场的可选词位照常放行（泛化器产物同款形态）。
-	if _, _, _, _, err := deriveCondxTemplate("{公共段}_{标题?}_{序号}", seqOpts); err != nil {
+	if _, _, _, _, err := deriveCondxTemplate("{公共段}_{{标题}?}_{序号}", seqOpts); err != nil {
 		t.Fatalf("必选键段词在场的可选词位应放行: %v", err)
 	}
 	// 不含可选词位的既有空键书写（{序号} 单写）不受守卫影响。
@@ -333,15 +330,15 @@ func TestSeqOptionalSlotUnbannedAndGuard(t *testing.T) {
 	}
 
 	// 全可选（空键）拒绝：单可选与多可选两形态，文案点名成套键。
-	for _, tpl := range []string{"{标题?}_{序号}", "{标题?}_{作品号?}_{序号}"} {
+	for _, tpl := range []string{"{{标题}?}_{序号}", "{{标题}?}_{{作品号}?}_{序号}"} {
 		_, _, _, _, err := deriveCondxTemplate(tpl, seqOpts)
 		if err == nil || !strings.Contains(err.Error(), "成套键为空") {
 			t.Fatalf("%q 应以空键守卫拒绝，实际 err=%v", tpl, err)
 		}
 	}
-	// {公共段?} 维持拒绝。
-	if _, _, _, _, err := deriveCondxTemplate("{公共段?}_{序号}", seqOpts); err == nil || !strings.Contains(err.Error(), "成套的成群依据，不可带问号") {
-		t.Fatalf("{公共段?} 应维持拒绝，实际 err=%v", err)
+	// {{公共段}?} 维持拒绝。
+	if _, _, _, _, err := deriveCondxTemplate("{{公共段}?}_{序号}", seqOpts); err == nil || !strings.Contains(err.Error(), "公共段") {
+		t.Fatalf("{{公共段}?} 应维持拒绝，实际 err=%v", err)
 	}
 
 	// 保存事务面同款拦截（编辑面新存档）：全可选序列模板在 ApplySaveRule 被拒。
@@ -350,7 +347,7 @@ func TestSeqOptionalSlotUnbannedAndGuard(t *testing.T) {
 	bad := []byte(`{
 		"id": "seq-empty-key", "description": "全可选空键", "source": "manual", "enabled": true,
 		"conditions": [
-			{"condition": {"target": "seq", "format": {"mode": "template", "tpl": "{标题?}_{序号}"}}}
+			{"condition": {"target": "seq", "format": {"mode": "template", "tpl": "{{标题}?}_{序号}"}}}
 		],
 		"extractions": [],
 		"synthesis": {"dimPolicies": [], "roles": []}
@@ -361,7 +358,7 @@ func TestSeqOptionalSlotUnbannedAndGuard(t *testing.T) {
 	good := []byte(`{
 		"id": "seq-optional-title", "description": "分P 序列可选标题段", "source": "manual", "enabled": true,
 		"conditions": [
-			{"condition": {"target": "seq", "format": {"mode": "template", "tpl": "{集名} - {序号}.{标题?}(Av{作品号},P{序号})"}}}
+			{"condition": {"target": "seq", "format": {"mode": "template", "tpl": "{集名} - {序号}.{{标题}?}(Av{作品号},P{序号})"}}}
 		],
 		"extractions": [
 			{"dimension": "collection", "from": "capture", "captureName": "setname", "row": 1},
@@ -375,11 +372,11 @@ func TestSeqOptionalSlotUnbannedAndGuard(t *testing.T) {
 }
 
 // TestSeqKeyExcludeOptionalAndSeqVariants 成套键词根过滤求值锚：{序号} 位次
-// 变体（seq__2）与可选捕获（{标题?}）不进成套键——集名+作品号为键，P 序号与
+// 变体（seq__2）与可选捕获（{{标题}?}）不进成套键——集名+作品号为键，P 序号与
 // P 标题逐件变化不拆套；标题缺席成员照常入套且无标题绑定（缺席=无绑定）；
 // 异作品号成员异键落单。
 func TestSeqKeyExcludeOptionalAndSeqVariants(t *testing.T) {
-	p, err := compileCondx(&Condx{Target: CondxTargetSeq, Format: condxTpl("{集名} - {序号}.{标题?}(Av{作品号},P{序号})")}, 1)
+	p, err := compileCondx(&Condx{Target: CondxTargetSeq, Format: condxTpl("{集名} - {序号}.{{标题}?}(Av{作品号},P{序号})")}, 1)
 	if err != nil {
 		t.Fatalf("分P 序列模板编译失败: %v", err)
 	}

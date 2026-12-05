@@ -586,9 +586,9 @@ func TestBindRepeatFanoutChain(t *testing.T) {
 
 	// 包裹 1+·三标签名：[a][b][c] → r1.tag 三绑定（a/b/c，区间平移回全文本）→
 	// 标签三声明。
-	ctx, ok := run("[{标签+}]", "[a][b][c].png")
+	ctx, ok := run("{[{标签}]+}", "[a][b][c].png")
 	if !ok {
-		t.Fatalf("[{标签+}] 对 [a][b][c].png 应命中")
+		t.Fatalf("{[{标签}]+; } 对 [a][b][c].png 应命中")
 	}
 	bindings := tagValues(ctx)
 	if len(bindings) != 3 || bindings[0].Value != "a" || bindings[1].Value != "b" || bindings[2].Value != "c" {
@@ -612,9 +612,9 @@ func TestBindRepeatFanoutChain(t *testing.T) {
 	}
 
 	// 包裹 0+·零组：甲_ → 零绑定零声明零报错。
-	ctx0, ok0 := run("{标题}_[{标签*}]", "甲_.png")
+	ctx0, ok0 := run("{标题}_{[{标签}]*; }", "甲_.png")
 	if !ok0 {
-		t.Fatalf("{标题}_[{标签*}] 对 甲_ 应命中（0+ 段缺席）")
+		t.Fatalf("{标题}_{[{标签}]*; } 对 甲_ 应命中（0+ 段缺席）")
 	}
 	if got := tagValues(ctx0); len(got) != 0 {
 		t.Fatalf("0+ 段缺席应零绑定: %+v", got)
@@ -623,25 +623,25 @@ func TestBindRepeatFanoutChain(t *testing.T) {
 		t.Fatalf("0+ 段缺席应零声明零报错: %+v", got)
 	}
 	// 包裹 0+·在场单单元：甲_[x] → 1 绑定 x。
-	ctx1, ok1 := run("{标题}_[{标签*}]", "甲_[x].png")
+	ctx1, ok1 := run("{标题}_{[{标签}]*; }", "甲_[x].png")
 	if !ok1 {
-		t.Fatalf("{标题}_[{标签*}] 对 甲_[x] 应命中")
+		t.Fatalf("{标题}_{[{标签}]*; } 对 甲_[x] 应命中")
 	}
 	if got := tagValues(ctx1); len(got) != 1 || got[0].Value != "x" {
 		t.Fatalf("0+ 段在场单单元应 1 绑定 x: %+v", got)
 	}
 
 	// 裸词 1+·显式分隔：a_b_c 三值；ab 一值不拆。
-	ctxSep, okSep := run("{标题}={标签+;_}", "标题甲=a_b_c.png")
+	ctxSep, okSep := run("{标题}={{标签}+;_}", "标题甲=a_b_c.png")
 	if !okSep {
-		t.Fatalf("{标题}={标签+;_} 对 标题甲=a_b_c 应命中")
+		t.Fatalf("{标题}={{标签}+;_} 对 标题甲=a_b_c 应命中")
 	}
 	if got := tagValues(ctxSep); len(got) != 3 || got[0].Value != "a" || got[1].Value != "b" || got[2].Value != "c" {
 		t.Fatalf("显式分隔应拆三值 a/b/c: %+v", got)
 	}
-	ctxOne, okOne := run("{标题}={标签+;_}", "标题甲=ab.png")
+	ctxOne, okOne := run("{标题}={{标签}+;_}", "标题甲=ab.png")
 	if !okOne {
-		t.Fatalf("{标题}={标签+;_} 对 标题甲=ab 应命中")
+		t.Fatalf("{标题}={{标签}+;_} 对 标题甲=ab 应命中")
 	}
 	if got := tagValues(ctxOne); len(got) != 1 || got[0].Value != "ab" {
 		t.Fatalf("无分隔不拆应单值 ab: %+v", got)
@@ -662,7 +662,7 @@ func TestBindRepeatFanoutChain(t *testing.T) {
 }
 
 // TestExtractRepeatFanoutPipeline 管线层扇出锚定：重复段模板经真实提取段
-// （runExtractionStage，含门段）产 N 条声明——[{标签+}] 对 [a][b][c].png 三条
+// （runExtractionStage，含门段）产 N 条声明——{[{标签}]+; } 对 [a][b][c].png 三条
 // 标签声明 a/b/c 且命中登记单次；普通词模板同管线各维单声明回归（扇出面恒
 // 单条=管线行为不变）。
 func TestExtractRepeatFanoutPipeline(t *testing.T) {
@@ -686,8 +686,8 @@ func TestExtractRepeatFanoutPipeline(t *testing.T) {
 		return decision
 	}
 
-	// 重复段：[{标签+}] 对 [a][b][c].png → 3 条标签声明（值序=绑定序）。
-	repeat := rowRule("rule-rp", "[{标签+}]",
+	// 重复段：{[{标签}]+; } 对 [a][b][c].png → 3 条标签声明（值序=绑定序）。
+	repeat := rowRule("rule-rp", "{[{标签}]+}",
 		ExtractionAction{Dimension: DimTag, From: FromCapture, CaptureName: "tag", Row: 1})
 	decision := run([]RuleEntry{repeat}, "[a][b][c].png")
 	if len(decision.MatchedRuleIDs) != 1 || decision.MatchedRuleIDs[0] != "rule-rp" {
@@ -740,7 +740,7 @@ func TestMultiOccurExtractionFanoutFaces(t *testing.T) {
 	}
 
 	// 用户实例形态（位1 裸词 + 位2 包裹重复段）：提取行分别引用两处。
-	ctx, ok := run("({标签})_[{标签+}]", "(art)_[a] [b].jpg")
+	ctx, ok := run("({标签})_{[{标签}]+; }", "(art)_[a] [b].jpg")
 	if !ok {
 		t.Fatalf("位1/位2 形态应命中")
 	}
@@ -764,7 +764,7 @@ func TestMultiOccurExtractionFanoutFaces(t *testing.T) {
 	}
 
 	// 管线层：两条提取行（位1→标签、位2→作品集）各自产出，命中登记单次。
-	rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("({标签})_[{标签+}]")}}}
+	rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("({标签})_{[{标签}]+; }")}}}
 	pattern, err := CompileRuleConditions(rows)
 	if err != nil {
 		t.Fatalf("编译失败: %v", err)
@@ -791,7 +791,7 @@ func TestMultiOccurExtractionFanoutFaces(t *testing.T) {
 	}
 
 	// 0+ 位2 缺席：零绑定→位2 提取行零声明零报错（位1 照常产出）。
-	ctxAbs, okAbs := run("{标签}_[{标签*}]", "art_.jpg")
+	ctxAbs, okAbs := run("{标签}_{[{标签}]*; }", "art_.jpg")
 	if !okAbs {
 		t.Fatalf("0+ 位2 缺席应仍命中")
 	}

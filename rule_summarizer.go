@@ -326,7 +326,7 @@ type structDirPlan struct {
 // 不附绝对层级锚——同形异深由段内字面区分。全部槽位提取走 FromCapture
 //（跨段捕获的提取动作 Row 指向本行）；词池全条共用（同词跨段冲突即构造
 // 失配）。自检：样例文件上命中且各槽提取值复现赋值值。构造失配（词池冲突/
-// 花括号/编译失败/自检不过）返回假，调用方降级手工。
+// 编译失败/自检不过）返回假，调用方降级手工。
 func buildStructDirLevelRule(relPath, fileName string, plans []*structDirPlan) (RuleEntry, string, []structDirSlotLabel, bool) {
 	pool := newCondxWordPool()
 	wordOfPlan := make([]string, len(plans))
@@ -339,10 +339,7 @@ func buildStructDirLevelRule(relPath, fileName string, plans []*structDirPlan) (
 		wordOfPlan[i] = word
 		if p.shell != nil {
 			tailLit, swallowTail := structShellTail(p.name)
-			if !condxTemplateBraceOK(p.shell.Prefix) || !condxTemplateBraceOK(tailLit) {
-				return RuleEntry{}, "", nil, false
-			}
-			seg := p.shell.Prefix + "{" + word + "}" + tailLit
+			seg := escapeCondxLiteral(p.shell.Prefix) + "{" + word + "}" + escapeCondxLiteral(tailLit)
 			if swallowTail {
 				seg += "{任意}"
 			}
@@ -461,7 +458,7 @@ func structDirSegLabel(p *structDirPlan, pos string) string {
 // =闭括号+首组后间隙字面+{任意}（如 [{标签}] {任意}——首组内名由括号
 // 感知捕获类承载，首组后正文全部由吞位段承接）；无壳 → 目录名整名字面
 //（值为整名时走 FromAncestorDir 提取）。自检：样例文件上命中且各槽提取值
-// 复现赋值值；构造失配（花括号/词法）返回假由调用方降级手工。
+// 复现赋值值；构造失配（词法）返回假由调用方降级手工。
 func (p *structDirPlan) build(relPath, fileName string) (RuleEntry, bool) {
 	pool := newCondxWordPool()
 	var tpl string
@@ -473,20 +470,14 @@ func (p *structDirPlan) build(relPath, fileName string) (RuleEntry, bool) {
 			return RuleEntry{}, false
 		}
 		tailLit, swallowTail := structShellTail(p.name)
-		if !condxTemplateBraceOK(p.shell.Prefix) || !condxTemplateBraceOK(tailLit) {
-			return RuleEntry{}, false
-		}
-		tpl = p.shell.Prefix + "{" + word + "}" + tailLit
+		tpl = escapeCondxLiteral(p.shell.Prefix) + "{" + word + "}" + escapeCondxLiteral(tailLit)
 		if swallowTail {
 			tpl += "{任意}"
 		}
 		spanCapture = true
 		spanWord = word
 	} else {
-		if !condxTemplateBraceOK(p.name) {
-			return RuleEntry{}, false
-		}
-		tpl = p.name
+		tpl = escapeCondxLiteral(p.name)
 	}
 	rows := []CondxRow{{Condition: &Condx{
 		Target: CondxTargetDir,
@@ -649,33 +640,20 @@ func buildStructFilenameRule(relPath, fileName string, plan structFilenamePlan, 
 		wordOfSeg[s.segIndex] = word
 	}
 	var tpl strings.Builder
-	writeLiteral := func(s string) bool {
-		if !condxTemplateBraceOK(s) {
-			return false
-		}
-		tpl.WriteString(s)
-		return true
-	}
 	for j := 0; j < len(plan.forms); j++ {
 		form := plan.forms[j]
-		if !writeLiteral(form.gap) {
-			return RuleEntry{}, false
-		}
+		tpl.WriteString(escapeCondxLiteral(form.gap))
 		word, ok := wordOfSeg[j]
 		if !ok {
 			// 未引用段：{任意} 吞位词泛化消费（不占词池、可重复）。
 			word = "任意"
 		}
 		if form.bracket != nil {
-			if !writeLiteral(form.bracket.open) {
-				return RuleEntry{}, false
-			}
+			tpl.WriteString(escapeCondxLiteral(form.bracket.open))
 		}
 		tpl.WriteString("{" + word + "}")
 		if form.bracket != nil {
-			if !writeLiteral(form.bracket.close) {
-				return RuleEntry{}, false
-			}
+			tpl.WriteString(escapeCondxLiteral(form.bracket.close))
 		}
 	}
 	// 尾部正文（末段之后的残余）：前导分隔 run 留字面、剩余正文 {任意} 吞位
@@ -686,9 +664,7 @@ func buildStructFilenameRule(relPath, fileName string, plan structFilenamePlan, 
 		for sepRun < len(plan.tail) && plan.tail[sepRun] == '_' {
 			sepRun++
 		}
-		if !writeLiteral(plan.tail[:sepRun]) {
-			return RuleEntry{}, false
-		}
+		tpl.WriteString(escapeCondxLiteral(plan.tail[:sepRun]))
 		if plan.tail[sepRun:] != "" {
 			tpl.WriteString("{任意}")
 		}

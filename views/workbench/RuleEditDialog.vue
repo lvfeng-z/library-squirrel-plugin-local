@@ -664,7 +664,7 @@
                     class="li-red-ex-capture"
                     @update:model-value="row.captureName = $event"
                   >
-                    <el-option v-for="c in cardCaptureOptions(row)" :key="c.group" :label="`{${c.word}}`" :value="c.group" />
+                    <el-option v-for="c in cardCaptureOptions(row)" :key="c.value" :label="c.label" :value="c.value" />
                   </el-select>
                 </template>
                 <template v-else>
@@ -1035,6 +1035,7 @@ import {
   condxRefScopeProviders,
   condxRowsAllDirTarget,
   condxCaptures,
+  structureExtractionCaptureOptions,
   condxNormalizeRows,
   condxRemoveRow,
   condxFindRowList,
@@ -1991,17 +1992,8 @@ function structureCardRowsOf(row: ExtractionRow): CondxRowForm[] {
   return []
 }
 
-// 所引用卡的占位词候选（裸组名按声明序去重、剔除重复段词——与内核
-// structureRowCaptures 同口径；{所在目录} 不是命中行占位词，不在列）
-function cardCaptureOptions(row: ExtractionRow): CondxCaptureDecl[] {
-  const out: CondxCaptureDecl[] = []
-  const seen = new Set<string>()
-  for (const c of condxCaptures(structureCardRowsOf(row), { includeRepeat: false })) {
-    if (seen.has(c.group)) continue
-    seen.add(c.group)
-    out.push(c)
-  }
-  return out
+function cardCaptureOptions(row: ExtractionRow) {
+  return structureExtractionCaptureOptions(structureCardRowsOf(row))
 }
 
 // 按卡引用的卡名呈现片段（产出卡摘要与占位词选项分组头共用）
@@ -2378,8 +2370,9 @@ function extractionRowHint(row: ExtractionRow): string {
     if (row.from !== 'capture') return '结构规则的提取来源只支持占位词（capture）——请改回占位词来源'
     if (row.cardKind === '') return '须选择来源卡（轨卡/成员条件卡）'
     if (!row.captureName) return '须选择占位词'
-    const declared = new Set(cardCaptureOptions(row).map((c) => c.group))
-    if (!declared.has(row.captureName)) return '引用的占位词已不在所选卡的匹配模式声明面内'
+    if (!cardCaptureOptions(row).some((option) => option.value === row.captureName)) {
+      return '引用的占位词已不在所选卡的匹配模式声明面内'
+    }
     return ''
   }
   if (!row.dimension) return '须选择维度'

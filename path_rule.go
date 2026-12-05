@@ -308,14 +308,9 @@ func (c *PathClassifier) absorbResponse(level int, dirName string, resp *Classif
 		return
 	}
 
-	// v4 目录行：目录名整名字面模板（词法含花括号时放弃——占位词词法冲突）。
-	if !condxTemplateBraceOK(dirName) {
-		c.ctx.Warnf("目录名 %q 含花括号，与格式模板词法冲突，放弃生成规则", dirName)
-		return
-	}
 	rows := []CondxRow{{Condition: &Condx{
 		Target: CondxTargetDir,
-		Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: dirName},
+		Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: escapeCondxLiteral(dirName)},
 	}}}
 	pattern, err := CompileRuleConditions(rows)
 	if err != nil {

@@ -2,6 +2,8 @@
 package main
 
 import (
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -40,21 +42,22 @@ func TestExampleTemplatesSanity(t *testing.T) {
 		if _, err := CompileRuleConditions(rows); err != nil {
 			t.Errorf("词条 %q 的模板 %q 无法编译: %v", tpl.Name, tpl.Template, err)
 		}
+		tree, _, err := parseCondxSyntax(tpl.Template, deriveOpts{allowKey: target == CondxTargetSeq, requireSeq: target == CondxTargetSeq})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var literal strings.Builder
+		var visit func(*condxExpr)
+		visit = func(n *condxExpr) {
+			if n.kind == condxLiteral {
+				literal.WriteString(n.text)
+			}
+			for _, child := range n.children {
+				visit(child)
+			}
+		}
+		visit(tree)
 		for word := range condxVocab {
-			if !strings.Contains(tpl.Template, word) {
-				continue
-			}
-			// 占位写法核验：剔除全部占位词记号后的字面残余不得再含词根
-			//（出现于占位记号内即占位写法；{作品} 与 {作品号} 一类词根互为
-			// 前缀，记号内的出现不算字面误写）。
-			tokens, err := tokenizeCondx(tpl.Template)
-			if err != nil {
-				t.Fatalf("词条 %q 的模板 %q 词法失败: %v", tpl.Name, tpl.Template, err)
-			}
-			var literal strings.Builder
-			for _, tok := range tokens {
-				literal.WriteString(tok.literal)
-			}
 			if strings.Contains(literal.String(), word) {
 				t.Errorf("词条 %q 的模板 %q 内词 %q 未按 {%s} 占位写法出现", tpl.Name, tpl.Template, word, word)
 			}
@@ -84,13 +87,13 @@ func TestExampleTemplatesSanity(t *testing.T) {
 	// 位2 尾部重复段组，说明注记「标签·第2处」=尾部标签组。
 	var multiTag *exampleTemplate
 	for i := range templates {
-		if templates[i].Template == "({标签})[{作者}]{集名}{ ?}[{标签+}]" {
+		if templates[i].Template == "({标签})[{作者}]{集名}{ ?}{[{标签}]+; }" {
 			multiTag = &templates[i]
 			break
 		}
 	}
 	if multiTag == nil {
-		t.Fatal("例子模板表应含多处标签词条（模板 ({标签})[{作者}]{集名}{ ?}[{标签+}]）")
+		t.Fatal("例子模板表应含多处标签词条（模板 ({标签})[{作者}]{集名}{ ?}{[{标签}]+; }）")
 	}
 	if multiTag.Target != string(TargetFileName) {
 		t.Errorf("多处标签词条主体应为文件名，实际 %q", multiTag.Target)
@@ -99,5 +102,53 @@ func TestExampleTemplatesSanity(t *testing.T) {
 		if !strings.Contains(multiTag.Description, piece) {
 			t.Errorf("多处标签词条说明缺文案锚 %q: %q", piece, multiTag.Description)
 		}
+	}
+}
+
+func TestExampleTemplatesCaptureSamples(t *testing.T) {
+	tests := map[string]struct {
+		name     string
+		captures map[string][]string
+	}{
+		"【作者】标题":       {"【甲】雨景", map[string][]string{"author": {"甲"}, "title": {"雨景"}}},
+		"作者 - 标题":      {"甲 - 雨景", map[string][]string{"author": {"甲"}, "title": {"雨景"}}},
+		"pixiv 页级文件名":  {"123_p2", map[string][]string{"workid": {"123"}, "seq": {"2"}}},
+		"序列成套":         {"雨景_01", map[string][]string{"key": {"雨景"}, "seq": {"01"}}},
+		"序列成套·可选变化段":   {"画集 - 02.附图(Av123,P2)", map[string][]string{"setname": {"画集"}, "seq": {"02"}, "title": {"附图"}, "workid": {"123"}, "seq__2": {"2"}}},
+		"目录层作者":        {"Artist[甲]", map[string][]string{"author": {"甲"}}},
+		"首组内名":         {"[甲] 雨景", map[string][]string{"tag": {"甲"}}},
+		"括号标签×N":       {"[中国翻訳] [DL版]", map[string][]string{"tag": {"中国翻訳", "DL版"}}},
+		"连写标签×N（指定分隔）": {"a_b_c", map[string][]string{"tag": {"a", "b", "c"}}},
+		"任意段吞位":        {"雨景_尾部码", map[string][]string{"title": {"雨景"}}},
+		"可选分隔":         {"[甲] 画集", map[string][]string{"author": {"甲"}, "setname": {"画集"}}},
+		"可选作者组":        {"[甲] 画集", map[string][]string{"author": {"甲"}, "setname": {"画集"}}},
+		"多处标签":         {"(原画)[甲]画集 [夜景] [插画]", map[string][]string{"tag": {"原画"}, "author": {"甲"}, "setname": {"画集"}, "tag__2": {"夜景", "插画"}}},
+		"分P 双标题":       {"雨景 - 02.附图(Av123,P2)", map[string][]string{"title": {"雨景"}, "seq": {"02"}, "title__2": {"附图"}, "workid": {"123"}, "seq__2": {"2"}}},
+		"描述括号段":        {"雨景(简介)", map[string][]string{"title": {"雨景"}, "description": {"简介"}}},
+		"作品标识（带锚形态）":   {"ep01.zh", map[string][]string{"work": {"ep01"}}},
+	}
+	for _, example := range exampleTemplates() {
+		t.Run(example.Name, func(t *testing.T) {
+			tc, ok := tests[example.Name]
+			if !ok {
+				t.Fatal("内置示例缺少匹配样本")
+			}
+			seq := example.Target == "seq"
+			expr, captures, repeats, _, err := deriveCondxTemplate(example.Template, deriveOpts{allowKey: seq, requireSeq: seq})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := &ParseContext{}
+			if !bindCondxCaptures(regexp.MustCompile(expr), tc.name, captures, repeats, ctx) {
+				t.Fatalf("示例未命中样本 %q", tc.name)
+			}
+			got := map[string][]string{}
+			for _, b := range ctx.Captures {
+				got[b.Name] = append(got[b.Name], b.Value)
+			}
+			if !reflect.DeepEqual(got, tc.captures) {
+				t.Fatalf("样本取值=%v，期望=%v", got, tc.captures)
+			}
+		})
 	}
 }

@@ -148,7 +148,7 @@ func TestDeclaredConditionCaptures(t *testing.T) {
 }
 
 // TestBadgeRepeatWordForbidden 值校验三断言（库名单/相等/常量）引用重复段
-// 占位词一律拒绝：模板 {标签+;_} 的整段是多值产出，小标的单一值断言无定义；
+// 占位词一律拒绝：模板 {{标签}+;_} 的整段是多值产出，小标的单一值断言无定义；
 // 错误文案与生效条件/组合接线两面同形（关键词「重复段占位词」「多值产出」）。
 func TestBadgeRepeatWordForbidden(t *testing.T) {
 	badges := map[string]CondxBadge{
@@ -159,7 +159,7 @@ func TestBadgeRepeatWordForbidden(t *testing.T) {
 	for name, badge := range badges {
 		t.Run(name, func(t *testing.T) {
 			rows := []CondxRow{
-				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标题}_{标签+;_}"),
+				{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标题}_{{标签}+;_}"),
 					Badges: []CondxBadge{badge}}},
 			}
 			_, err := CompileRuleConditions(rows)
@@ -188,7 +188,7 @@ func TestBadgeRepeatWordForbidden(t *testing.T) {
 // 剔除重复段词、重复段词打标集单列；提取段引用重复段词照常放行（绿）。
 func TestValidateDeclaredConditionCaptureSets(t *testing.T) {
 	rows := []CondxRow{
-		{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标题}_{标签+;_}")}},
+		{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标题}_{{标签}+;_}")}},
 	}
 	all := declaredConditionCaptures(rows)
 	cond := declaredConditionOnlyCaptures(rows)

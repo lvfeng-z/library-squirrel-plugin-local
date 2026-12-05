@@ -1,3 +1,5 @@
+import { parseSyntaxSegment, type SyntaxSlot } from './condxSyntax'
+
 // 规则编辑弹窗（RuleEditDialog）的共享模型与纯函数：v4 条件行（三步漏斗）
 // 模型 + 提取段选项与「仅序列成员产出」when 原子构造/判别/并入/移除逻辑。
 // 纯前端模型，无 IO（全部为纯函数与常量）。
@@ -238,15 +240,13 @@ export interface CondxRowForm {
 // 聚合轨行模板用它捕获标识值；英文组名 work，与旧词 {作品} 同组同义；与 {作品号}
 // 同模板并用被拒——整词标识 vs 编号段语义近邻防混用）。{描述}=作品描述维度
 // 取值词（提取动作接「描述」维度，创建期接线 site_work_description）。
-// 量词变体（重复段，与内核 parseCondxVariant 同口径）：标签/作者/集名 三词位
-// 可带量词——{词+}=至少一组、{词*}=可零组；分隔记号写作「;分隔」紧跟量词
-// （如 {标签+;_}，分隔字面=首个分号起的全部、含分号本身）。变体词为多值产出，
-// 仅提取段可引用，生效条件/值校验/组合接线三面禁引。
+// 标签、作者和集名可以在重复单位中取多值，例如 {{标签}+;_}。
+// 多值位置只供提取动作引用。
 export const CONDX_VOCAB: { word: string; group: string; cls: 'lazy' | 'digit' | 'alnum'; refable: boolean; note: string }[] = [
-  { word: '作者', group: 'author', cls: 'lazy', refable: true, note: '贪婪取词（.+），相邻须有分隔文字；可带量词 +/*（{作者+} 一类重复段）' },
-  { word: '集名', group: 'setname', cls: 'lazy', refable: true, note: '贪婪取词；{集名} 一位盖段组合；可带量词 +/*（{集名*} 一类重复段）' },
+  { word: '作者', group: 'author', cls: 'lazy', refable: true, note: '贪婪取词（.+），相邻须有分隔文字；可带量词 +/*（{{作者}+;_} 一类重复段）' },
+  { word: '集名', group: 'setname', cls: 'lazy', refable: true, note: '贪婪取词；{集名} 一位盖段组合；可带量词 +/*（{{集名}*;_} 一类重复段）' },
   { word: '标题', group: 'title', cls: 'lazy', refable: true, note: '贪婪取词' },
-  { word: '标签', group: 'tag', cls: 'lazy', refable: true, note: '贪婪取词；可带量词 +/*（{标签+} 一类重复段）' },
+  { word: '标签', group: 'tag', cls: 'lazy', refable: true, note: '贪婪取词；可带量词 +/*（{{标签}+;_} 一类重复段）' },
   { word: '作品标识', group: 'work', cls: 'lazy', refable: true, note: '聚合标识专用取值词根（普通命名捕获槽，旧词 {作品} 为别名书写）：聚合条件行模板用它捕获标识值，如 {作品标识}.{任意} 配扩展名谓词 .srt；不可与 {作品号} 同模板并用' },
   { word: '序号', group: 'seq', cls: 'alnum', refable: true, note: '字母数字类（[0-9A-Za-z]+）：纯数字照常命中，字母序号（1a/1b）整词命中' },
   { word: '作品号', group: 'workid', cls: 'alnum', refable: true, note: '字母数字类（[0-9A-Za-z]+）：pixiv 作品号/BV 号等编号段整词捕获' },
@@ -356,87 +356,98 @@ export const CONDX_EXAMPLES: { name: string; template: string; target: 'file' | 
   { name: '作者 - 标题', template: '{作者} - {标题}', target: 'file', description: '连字符分隔（惰性取首个分隔位）' },
   { name: 'pixiv 页级', template: '{作品号}_p{序号}', target: 'file', description: '作品号字母数字类（[0-9A-Za-z]+）+ _p 页号' },
   { name: '序列成套', template: '{公共段}_{序号}', target: 'seq', description: '{公共段} 为公共部分白段词（不接元数据维度，只圈住公共部分文本）；成套判定键=全部非序号捕获按序拼接，同键 ≥2 件即归入同一作品集。{序号} 为序号位（序号词字母数字类）' },
-  { name: '序列成套·可选变化段', template: '{集名} - {序号}.{标题?}(Av{作品号},P{序号})', target: 'seq', description: '序列主体行的可选词位：{标题?} 逐件变化（如分P 标题）、不进成套键——成套键=集名+作品号（{序号} 两写时位2 也不进键）；该段缺席的成员照常入套（标题无声明）。须保留至少一个必选的非序号取值词（或 {公共段}），全部可选的序列模板会被拒绝' },
+  { name: '序列成套·可选变化段', template: '{集名} - {序号}.{{标题}?}(Av{作品号},P{序号})', target: 'seq', description: '序列主体行的可选词位：{{标题}?} 逐件变化（如分P 标题）、不进成套键——成套键=集名+作品号（{序号} 两写时位2 也不进键）；该段缺席的成员照常入套（标题无声明）。须保留至少一个必选的非序号取值词（或 {公共段}），全部可选的序列模板会被拒绝' },
   { name: '目录层作者', template: 'Artist[{作者}]', target: 'dir', description: '剥壳惯例：字面括号 + 作者词' },
   { name: '首组内名', template: '[{标签}]{任意}', target: 'dir', description: '多组括号目录名取首组内名、尾段吞掉（单组整名同样命中）' },
-  { name: '括号标签×N', template: '[{标签+}]', target: 'file', description: '方括号组连续出现一至多组、每组内名各取一标签（示例 [中国翻訳] [DL版] 两组双值；{标签*} 形态零组亦命中）。每组各取一值用本词条、只取第一组内名其余吞掉用「首组内名」' },
-  { name: '连写标签×N（指定分隔）', template: '{标签+;_}', target: 'file', description: '下划线分隔连写标签各取一值（a_b_c 三值、ab 不拆）。方括号包裹的标签组请用『括号标签×N』词条' },
+  { name: '括号标签×N', template: '{[{标签}]+; }', target: 'file', description: '方括号组连续出现一至多组、每组内名各取一标签（示例 [中国翻訳] [DL版] 两组双值；{[{标签}]*; } 形态零组亦命中）。每组各取一值用本词条、只取第一组内名其余吞掉用「首组内名」' },
+  { name: '连写标签×N（指定分隔）', template: '{{标签}+;_}', target: 'file', description: '下划线分隔连写标签各取一值（a_b_c 三值、ab 不拆）。方括号包裹的标签组请用『括号标签×N』词条' },
   { name: '任意段吞位', template: '{标题}_{任意}', target: 'file', description: '{任意} 吞掉标题之后的一切' },
   { name: '可选分隔', template: '[{作者}]{ ?}{集名}', target: 'file', description: '可选分隔字面 { ?} 表示可缺席的字面空格：一条规则通吃 [{作者}]{集名} 与 [{作者}] {集名} 两形态（两侧至少一侧须有字面锚）' },
-  { name: '可选作者组', template: '[{作者?}] {集名}', target: 'file', description: '可选词位：{作者?} 的方括号组整组可缺席、在场时单值可引用；缺席形态需保留包裹组后的字面空格' },
-  { name: '多处标签', template: '({标签})[{作者}]{集名}{ ?}[{标签+}]', target: 'file', description: '同占位词多次出现（位次分立）：圆括号内为位1「标签」、尾部方括号组为位2「标签·第2处」（重复段多值），各处独立产出与引用' },
+  { name: '可选作者组', template: '{[{作者}]?} {集名}', target: 'file', description: '可选词位：{[{作者}]?} 的方括号组整组可缺席、在场时单值可引用；缺席形态需保留包裹组后的字面空格' },
+  { name: '多处标签', template: '({标签})[{作者}]{集名}{ ?}{[{标签}]+; }', target: 'file', description: '同占位词多次出现（位次分立）：圆括号内为位1「标签」、尾部方括号组为位2「标签·第2处」（重复段多值），各处独立产出与引用' },
   { name: '分P 双标题', template: '{标题} - {序号}.{标题}(Av{作品号},P{序号})', target: 'file', description: 'bilibili 分P 形态：投稿标题（位1 标题）与 P标题（位2 标题）各自独立取值、序号双写同理（位≥2 组名带 __2 后缀，如 title__2/seq__2，提取/值校验按位寻址）；作品号为字母数字类，Av 前缀后的编号整词捕获（BV 号形态同理，无需拆字面前缀）' },
   { name: '描述括号段', template: '{标题}({描述})', target: 'file', description: '{描述} 为作品描述维度取值词：括号内简介段整词捕获，提取动作接「描述」维度（多值时创建期取首个）' },
   { name: '聚合标识（带锚形态）', template: '{作品标识}.{任意}', target: 'file', description: '聚合规则的条件行示例：{作品标识} 为聚合标识专用取值词根（命名捕获槽可用词，旧词 {作品} 为其别名、书写合法），`.` 字面锚+{任意} 吞掉语言段——配扩展名谓词 .srt 时 ep01.zh.srt 的标识取 ep01。须写带锚形态而非裸 {作品标识}（无锚时语言段并进标识、同作不同名不可并组）；扩展名由扩展名谓词承载、不写进模板（{作品标识}.srt 一类把扩展名写进模板的形态不命中）' }
 ]
 
-// 模板解析为 chips（literal/word 交替）：未闭合 { 报错（与内核同口径）。
-// 可选记号（阶段3 镜像）：{词?} 为可选词位 chip（opt='word'）、{字面?} 为可选
-// 分隔字面 chip（opt='sep'）——text 保留书写原文（含结尾 ?）；包裹组可选沿用
-// 既有「字面开括号 + 词 chip + 字面闭括号」形态，chip 上叠加可选标记。
 export interface TemplateChip {
   ph: boolean
   text: string
-  // 可选记号类别：'word'=可选词位 {作者?}；'sep'=可选分隔字面 { ?}（空根 {?}
-  // 也归此类，拒绝面由轻校验报「问号前无可选内容」）。
-  opt?: 'word' | 'sep'
-  // 可选记号的词根（剥去一个结尾 ?；opt='sep' 时即分隔字面本身，可为空）。
-  root?: string
+  opt?: 'word'
+  repeat?: boolean
+  posName?: string
 }
 
-// ? 后缀记号的词根（剥去一个结尾 ?）；非 ? 后缀返回 undefined。
-export function condxOptRootOfWord(word: string): string | undefined {
-  return word.endsWith('?') ? word.slice(0, -1) : undefined
+export function parseCondxFormSyntax(tpl: string, target?: 'file' | 'dir' | 'seq') {
+  try {
+    const split = target === 'dir' ? splitDirTplSegments(tpl) : { segs: [tpl], seps: [], error: undefined }
+    if (split.error) return { error: split.error }
+    if ((target === 'file' || target === 'seq') && tpl.includes('/')) {
+      return { error: '文件名模板不可含「/」' }
+    }
+    let offset = 0
+    const slots: SyntaxSlot[] = []
+    const groups = split.segs.map((segment, index) => {
+      const parsed = parseSyntaxSegment(segment, offset, condxVocabOf)
+      slots.push(...parsed.slots)
+      const sep = split.seps[index] || ''
+      const group = { ...parsed, offset, segment, sep }
+      offset += Array.from(segment + sep).length
+      return group
+    })
+    const counts = new Map<string, number>()
+    for (const slot of slots) {
+      const vocab = condxVocabOf(slot.word)!
+      const n = (counts.get(vocab.group) || 0) + 1
+      const { group } = vocab
+      let reason = ''
+      if ((target === 'file' || target === 'dir') && group === 'key') reason = `占位词 {${slot.word}} 仅可用于序列模板`
+      else if (target === 'seq' && !slot.required && (group === 'key' || (group === 'seq' && n === 1))) {
+        reason = `占位词 {${slot.word}} 必须在所有候选路径上参与匹配`
+      } else if (target === 'seq' && slot.repeat) reason = '序列模板不支持重复取值'
+      else if ((group === 'work' && counts.has('workid')) || (group === 'workid' && counts.has('work'))) {
+        reason = '{作品标识} 与 {作品号} 不可在同一模板使用'
+      } else if (n > 1 && !CONDX_REPEAT_GROUPS.includes(group)) reason = `模板占位词 {${slot.word}} 重复`
+      if (reason) return { error: `匹配模板第 ${slot.pos} 个字符：${reason}` }
+      counts.set(group, n)
+      slot.name = condxPosName(group, n)
+    }
+    if (target === 'seq') {
+      if (!counts.has('seq')) return { error: '匹配模板第 1 个字符：序列模板须包含 {序号}' }
+      const optional = slots.find((slot) => !slot.required)
+      if (optional && !slots.some((slot) => slot.required && condxVocabOf(slot.word)!.group !== 'seq')) {
+        return { error: `匹配模板第 ${optional.pos} 个字符：序列成员格式的成套键为空：可选词位不参与成套键，{序号} 之外须至少保留一个必选取值词（或 {公共段}）` }
+      }
+    }
+    return { slots, groups }
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    return { error: error.message }
+  }
 }
 
-// 可选词位词根判定：词根非空且在词表（含旧词别名 {键}）——与内核
-// condxOptWordEn 同口径；空根与词表外词根返回 undefined。
-export function condxOptWordRootOfWord(word: string): string | undefined {
-  const root = condxOptRootOfWord(word)
-  if (!root) return undefined
-  return condxVocabOf(root) ? root : undefined
-}
-
-// 可选分隔字面判定（与内核 condxOptSepPlaceholder 同口径）：非量词变体、
-// ? 后缀、剥壳后非空且不在词表。空根 {?} 不在此列（轻校验另报文案）。
-export function condxOptSepWord(word: string): boolean {
-  if (condxHasVariantMark(word)) return false
-  const root = condxOptRootOfWord(word)
-  return root !== undefined && root !== '' && !condxVocabOf(root)
-}
-
-// 占位词 chip 归类：量词变体优先（与内核解析顺序一致，{标签+?} 走既有变体
-// 报错），其次 ? 后缀（词表命中=可选词位、否则可选分隔字面），其余普通占位词。
-function condxChipOfPlaceholder(word: string): TemplateChip {
-  if (condxHasVariantMark(word)) return { ph: true, text: word }
-  const root = condxOptRootOfWord(word)
-  if (root === undefined) return { ph: true, text: word }
-  return { ph: true, text: word, opt: condxVocabOf(root) ? 'word' : 'sep', root }
+function syntaxChips(group: NonNullable<ReturnType<typeof parseCondxFormSyntax>['groups']>[number]): TemplateChip[] {
+  const chips: TemplateChip[] = []
+  const source = Array.from(group.segment)
+  let at = 0
+  for (const value of group.values) {
+    const slot = value.slot === undefined ? undefined : group.slots[value.slot]
+    const start = value.pos - group.offset - 1
+    if (start > at) chips.push({ ph: false, text: source.slice(at, start).join('') })
+    chips.push({
+      ph: true, text: value.text, posName: slot?.name,
+      repeat: slot?.repeat, opt: slot && !slot.required ? 'word' : undefined
+    })
+    at = value.end - group.offset
+  }
+  if (at < source.length) chips.push({ ph: false, text: source.slice(at).join('') })
+  return chips
 }
 
 export function condxTemplateChips(tpl: string): { chips?: TemplateChip[]; error?: string } {
-  const text = (tpl || '').trim()
-  if (!text) return { error: '模板为空' }
-  const chips: TemplateChip[] = []
-  let buf = ''
-  for (let i = 0; i < text.length; ) {
-    if (text[i] === '{') {
-      const close = text.indexOf('}', i + 1)
-      if (close < 0) return { error: '占位词缺少「}」' }
-      if (buf) {
-        chips.push({ ph: false, text: buf })
-        buf = ''
-      }
-      chips.push(condxChipOfPlaceholder(text.slice(i + 1, close)))
-      i = close + 1
-    } else {
-      buf += text[i]
-      i++
-    }
-  }
-  if (buf) chips.push({ ph: false, text: buf })
-  if (!chips.some((c) => c.ph)) return { error: '模板内没有占位词（如 {作者}）' }
-  return { chips }
+  const parsed = parseCondxFormSyntax(tpl, tpl.includes('/') ? 'dir' : undefined)
+  if (!parsed.groups) return { error: parsed.error }
+  return { chips: parsed.groups.flatMap((group) => [...syntaxChips(group), ...(group.sep ? [{ ph: false, text: group.sep }] : [])]) }
 }
 
 // —— 多段目录模板（决策1）：段切分前端镜像与直译句（决策7 前端镜像） ——
@@ -473,12 +484,16 @@ export function splitDirTplSegments(tpl: string): DirTplSegmentsForm {
       i++
       continue
     }
+    const pos = Array.from(text.slice(0, i)).length + 1
+    const invalid = (reason: string): DirTplSegmentsForm => ({
+      segs: [], gaps: [], seps: [], error: `匹配模板第 ${pos} 个字符：${reason}`
+    })
     // 分隔符候选：吃掉连续斜杠（>2 即夹空段）。
     let j = i
     while (j < text.length && text[j] === '/') j++
     const slashes = j - i
     if (slashes > 2) {
-      return { segs: [], gaps: [], seps: [], error: `目录模板在 ${slashes} 个连斜杠处存在空段：相邻分隔符之间没有目录名` }
+      return invalid(`目录模板在 ${slashes} 个连斜杠处存在空段：相邻分隔符之间没有目录名`)
     }
     let gap: DirSegGapForm = { any: false, n: 1 }
     let k = j
@@ -490,17 +505,17 @@ export function splitDirTplSegments(tpl: string): DirTplSegmentsForm {
       if (m > j + 1 && m < text.length && text[m] === '}') {
         const digits = text.slice(j + 1, m)
         const n = Number(digits)
-        if (!Number.isInteger(n) || n < 1) {
-          return { segs: [], gaps: [], seps: [], error: `目录模板层距记号 /{${digits}} 无效：层距须为 ≥1 的整数（紧邻写 /、之下任意层写 //）` }
+        if (n < 1 || BigInt(digits) > 9223372036854775807n) {
+          return invalid(`目录模板层距记号 /{${digits}} 无效：层距须为 ≥1 的整数（紧邻写 /、之下任意层写 //）`)
         }
         gap = { any: false, n }
         k = m + 1
       }
     }
     if (slashes === 2) gap = { any: true, n: 1 }
-    if (i === 0) return { segs: [], gaps: [], seps: [], error: '目录模板不得以分隔符开头：首段之前没有目录名' }
-    if (text.slice(start, i) === '') return { segs: [], gaps: [], seps: [], error: '目录模板存在空段：相邻分隔符之间没有目录名' }
-    if (k >= text.length) return { segs: [], gaps: [], seps: [], error: '目录模板不得以分隔符结尾：末段之后没有目录名' }
+    if (i === 0) return invalid('目录模板不得以分隔符开头：首段之前没有目录名')
+    if (text.slice(start, i) === '') return invalid('目录模板存在空段：相邻分隔符之间没有目录名')
+    if (k >= text.length) return invalid('目录模板不得以分隔符结尾：末段之后没有目录名')
     segs.push(text.slice(start, i))
     gaps.push(gap)
     seps.push(text.slice(i, k))
@@ -509,12 +524,6 @@ export function splitDirTplSegments(tpl: string): DirTplSegmentsForm {
   }
   segs.push(text.slice(start))
   return { segs, gaps, seps }
-}
-
-// condxStripGapNotation 层距记号剥离（校验用）：/{N} 显式层距记号折回「/」
-//——剥离后的模板可整体走既有词法校验（分隔符作字面、位次流跨段连续）。
-export function condxStripGapNotation(tpl: string): string {
-  return (tpl || '').replace(/\/\{([0-9]+)\}/g, '/')
 }
 
 // dirSegLevelPhrase 多段目录模板的人话句式（决策7 前端镜像，与后端
@@ -615,33 +624,21 @@ export function condxRowsAllDirTarget(rows: unknown): boolean {
   return any
 }
 
-// 模板词元切分 chips（位次角标供呈现）：字面段与占位词 chip 交替，同词根多位
-// 各自成 chip；可多次出现词根（九词根全集）的位≥2 标注位次 occur 与寻址
-// 组名 posName（呈现层据此出「第N处」角标——复用可选 chip 的角标样式先例）。
-// 与内核 condxPosOccur 同口径：量词变体/可选词位/普通词统一计数，{任意} 与
-// 可选分隔字面不计数。
+// 候选的物理词元共享逻辑位置。目录各段的编号连续。
 export interface CondxTplTok extends TemplateChip {
   occur?: number
-  posName?: string
-  repeat?: boolean
 }
 
 export function condxTplOccurChips(tpl: string): { chips?: CondxTplTok[]; error?: string } {
   const parsed = condxTemplateChips(tpl)
   if (parsed.error) return { error: parsed.error }
-  return { chips: condxApplyOccurs(parsed.chips || [], new Map<string, number>()) }
+  return { chips: condxApplyOccurs(parsed.chips || []) }
 }
 
-// chips 的出现序流（跨段连续编号——决策2：共享一次出现序计数，量词变体/
-// 可选词位/普通词统一计数，{任意} 与可选分隔字面不计数）。
-function condxApplyOccurs(chips: TemplateChip[], occ: Map<string, number>): CondxTplTok[] {
-  return chips.map((c): CondxTplTok => {
-    const hit = condxChipBase(c)
-    if (!hit) return { ...c }
-    const n = (occ.get(hit.base) || 0) + 1
-    occ.set(hit.base, n)
-    if (CONDX_REPEAT_GROUPS.indexOf(hit.base) < 0) return { ...c }
-    return { ...c, occur: n, posName: condxPosName(hit.base, n), repeat: hit.repeat }
+function condxApplyOccurs(chips: TemplateChip[]): CondxTplTok[] {
+  return chips.map((chip) => {
+    const suffix = chip.posName?.match(/__(\d+)$/)
+    return { ...chip, occur: suffix ? Number(suffix[1]) : chip.posName ? 1 : undefined }
   })
 }
 
@@ -656,21 +653,9 @@ export interface CondxTplSegGroup {
 }
 
 export function condxTplSegOccurChips(tpl: string): { groups?: CondxTplSegGroup[]; error?: string } {
-  const split = splitDirTplSegments(tpl)
-  if (split.error) return { error: split.error }
-  if (split.segs.length <= 1) {
-    const parsed = condxTemplateChips(tpl)
-    if (parsed.error) return { error: parsed.error }
-    return { groups: [{ toks: condxApplyOccurs(parsed.chips || [], new Map<string, number>()), sep: '' }] }
-  }
-  const occ = new Map<string, number>()
-  const groups: CondxTplSegGroup[] = []
-  for (let i = 0; i < split.segs.length; i++) {
-    const parsed = condxTemplateChips(split.segs[i])
-    if (parsed.error) return { error: parsed.error }
-    groups.push({ toks: condxApplyOccurs(parsed.chips || [], occ), sep: i < split.seps.length ? split.seps[i] : '' })
-  }
-  return { groups }
+  const parsed = parseCondxFormSyntax(tpl, tpl.includes('/') ? 'dir' : undefined)
+  if (!parsed.groups) return { error: parsed.error }
+  return { groups: parsed.groups.map((group) => ({ toks: condxApplyOccurs(syntaxChips(group)), sep: group.sep })) }
 }
 
 // 先序展平（Group 递归）：行号按内核口径 1 起连续计数（equal 的 againstRow、
@@ -1055,124 +1040,17 @@ function condxRowsShapeErrorAt(rows: CondxRowForm[], base: number): string {
   return ''
 }
 
-// —— 重复段词（占位词内部量词变体）前端轻量镜像（与内核 parseCondxVariant 同口径） ——
+const CONDX_REPEAT_GROUPS = ['tag', 'author', 'setname', 'title', 'seq', 'workid', 'date', 'work', 'description']
 
-// 可带量词的词位（与内核 condxRepeatable 同源：仅 标签/作者/集名 三词位）。
-export const CONDX_REPEAT_ROOTS = ['标签', '作者', '集名']
-
-// 可多次出现（位次分立）的词根英文组名全集（与内核 condxRepeatableEn 同源：
-// 标签/作者/集名/标题/序号/作品号/日期/作品标识/描述 九词根 → 全部取值词）——
-// 同词根多位各自成条目、位次独立；{公共段}（key）维持单次，第二次出现维持
-// 既有「重复」拒绝（轻校验镜像）；量词（+/*）仍限 CONDX_REPEAT_ROOTS 三词位，
-// 与多次出现全集解耦。
-export const CONDX_REPEAT_GROUPS = ['tag', 'author', 'setname', 'title', 'seq', 'workid', 'date', 'work', 'description']
-
-// 组界六对同型括号的开→闭映射（包裹单元判定用；与内核 condxOpenBrackets 同源）。
-const CONDX_OPEN_BRACKETS: Record<string, string> = {
-  '[': ']', '【': '】', '（': '）', '(': ')', '「': '」', '『': '』'
-}
-
-// 重复段量词变体：root=词根、group=词根英文组名、atLeastOne=量词档（+=true、
-// *=false）、sepSpecified/sep=分隔字面（自首个分号起、含分号本身）。
-export interface CondxRepeatVariant {
-  word: string
-  root: string
-  group: string
-  atLeastOne: boolean
-  sepSpecified: boolean
-  sep: string
-}
-
-// 占位词内部是否含量词变体标记（+、* 或 ;）：与内核 hasCondxVariantMark 同口径。
-export function condxHasVariantMark(word: string): boolean {
-  return /[+*;]/.test(word)
-}
-
-// 解析量词变体：返回 {variant} 或 {error}（中文文案与后端同口径）；非变体词
-// 返回空对象（走既有单词路径，既有行为零扰动）。
-export function condxVariantOfWord(word: string): { variant?: CondxRepeatVariant; error?: string } {
-  if (!condxHasVariantMark(word)) return {}
-  const q = word.search(/[+*]/)
-  const semi = word.indexOf(';')
-  if (q < 0 || (semi >= 0 && semi < q)) {
-    return { error: `模板占位词 {${word}} 语法错误：分隔字面须跟在量词（+ 或 *）之后` }
-  }
-  const root = word.slice(0, q)
-  const rest = word.slice(q + 1)
-  if (rest !== '' && rest[0] !== ';') {
-    return { error: `模板占位词 {${word}} 语法错误：量词后只能跟分号引出的分隔字面` }
-  }
-  const v = condxVocabOf(root)
-  if (!v) {
-    return { error: `模板占位词 {${word}} 的词根 {${root}} 不在词表（作者/集名/序号/标题/标签/作品标识/作品号/日期/描述/公共段/任意）` }
-  }
-  if (CONDX_REPEAT_ROOTS.indexOf(root) < 0) {
-    return { error: `模板占位词 {${word}} 的词根 {${root}} 不可重复：仅 标签/作者/集名 可带量词（+ 或 *）` }
-  }
-  return { variant: { word, root, group: v.group, atLeastOne: word[q] === '+', sepSpecified: rest !== '', sep: rest } }
-}
-
-// 后邻占位词是否需暂扣前字面段收尾开括号（包裹组可选的 chip 形态来源）：
-// 量词变体与可选词位两类；可选分隔字面不包裹任何词（与内核 condxHoldsTrailingOpen
-// 同口径）。
-function condxHoldsTrailingOpen(word: string): boolean {
-  return condxHasVariantMark(word) || !!condxOptWordRootOfWord(word)
-}
-
-// 字面段 chips[j] 的必选（非可缺）内容是否非空——可选分隔的右邻锚判定（与
-// 内核 condxLitMandatoryAnchor 同口径）：普通字面段恒非空；收尾开括号将被后邻
-// 0+ 包裹重复段或包裹可选词位收进可缺形态时，必选残留=去开括号（空则不作锚）。
-function condxLitMandatoryAnchor(chips: TemplateChip[], j: number): boolean {
-  const lit = chips[j].text
-  if (j + 1 >= chips.length || !lit) return true
-  const openCh = lit.slice(-1)
-  const closeCh = CONDX_OPEN_BRACKETS[openCh]
-  if (!closeCh) return true
-  const next = chips[j + 1]
-  const nextNext = j + 2 < chips.length && !chips[j + 2].ph ? chips[j + 2].text : ''
-  const wrapped = nextNext.startsWith(closeCh)
-  if (next.ph && condxHasVariantMark(next.text)) {
-    const pv = condxVariantOfWord(next.text)
-    if (pv.error || !pv.variant || pv.variant.atLeastOne || !wrapped) {
-      // 1+ 档与裸词档：暂扣开括号原样回放，仍必选；解析错误由变体分支报错。
-      return true
-    }
-    return Array.from(lit).length > 1 // 0+ 包裹档收进可缺形态：必选残留=去开括号。
-  }
-  if (next.ph && condxOptWordRootOfWord(next.text) && wrapped) {
-    return Array.from(lit).length > 1 // 包裹可选词位收进可缺形态：必选残留=去开括号。
-  }
-  return true // 非包裹形态：开括号按字面回放，仍必选。
-}
-
-// 可选分隔字面 chips[idx] 的位置约束（决策4）：左邻与右邻至少一侧须为非空
-// 必选字面段或模板首/尾，占位词不作锚；相邻两可选分隔互不作锚（{ ?}{_?}
-// 天然被拒）。左邻取前一字面段的必选残留（0+ 包裹重复段/包裹可选词位把起首
-// 闭括号收进可缺形态后残留为空，风险5 已知边界）；右邻取后一字面段的必选残留
-// 前瞻。与内核 condxOptSepAnchored 同口径。
-function condxOptSepAnchored(chips: TemplateChip[], idx: number, lastLitMandatory: string): boolean {
-  if (idx > 0 && chips[idx - 1].ph && condxOptSepWord(chips[idx - 1].text)) return false
-  if (idx + 1 < chips.length && chips[idx + 1].ph && condxOptSepWord(chips[idx + 1].text)) return false
-  const leftOK = idx === 0 || (!chips[idx - 1].ph && chips[idx - 1].text !== '' && lastLitMandatory !== '')
-  const rightOK =
-    idx === chips.length - 1 ||
-    (!chips[idx + 1].ph && chips[idx + 1].text !== '' && condxLitMandatoryAnchor(chips, idx + 1))
-  return leftOK || rightOK
-}
-
-// —— 同占位词多次出现（位次分立）前端镜像：位次化组名、位次表条目 ——
-
-// 位次化组名（与内核 condxPosName 同口径）：位1=裸组名（存量单出现模板零变化，
-// 决策6），位 N≥2=「组名__N」（双下划线+位次；全组名均无下划线、后缀无碰撞）。
 export function condxPosName(group: string, occur: number): string {
-  return occur > 1 ? `${group}__${occur}` : group
+  return occur <= 1 ? group : `${group}__${occur}`
 }
 
 // 位次表条目：模板内一个占位词出现（词元切分序）。group 为位次化组名=寻址键
 // （captureName/限定名按此寻址）；sig 为记号签名（词根+记号形态归一——旧词
 // {键} 与 {公共段} 同签名），供位次漂移 diff 判「指向变化」。
 export interface CondxOccEntry {
-  // word 为显示词：位1=词根现行词或变体书写原文；位≥2 追加「·第N处」。
+  // word 为显示词：位1=现行词根；位≥2 追加「·第N处」。
   word: string
   // baseWord 为词根现行词（如 标签；旧词 {键}/{作品} 归一为 公共段/作品标识）。
   baseWord: string
@@ -1180,67 +1058,32 @@ export interface CondxOccEntry {
   base: string
   // group 为位次化组名（tag / tag__2）——寻址与下拉取值口径。
   group: string
-  // occur 为位次（同词根从左到右出现序 1 起，量词变体/可选词位/普通词统一计数）。
+  // occur 为位次（同词根的逻辑位置，从 1 开始）。
   occur: number
   // repeat 为该位是否重复段（多值产出，三面禁引；提取段可引用）。
   repeat: boolean
-  // sig 为记号签名（普通词=词根、可选词位=词根?、重复段=词根+量词+分隔）。
+  // sig 为记号签名（词根及其单值、多值和可选标记）。
   sig: string
 }
 
-// 占位词 chip 的词根归类（供出现计数）：可选词位/量词变体/普通词 → 词根组名、
-// 现行词、是否重复段与显示词；{任意}（非引用）、可选分隔字面、词表外/变体
-// 解析错词返回 null（不计数——与内核 任意 提前返回、词表外报错同口径）。
-function condxChipBase(c: TemplateChip): { base: string; baseWord: string; repeat: boolean; display: string; sig: string } | null {
-  if (!c.ph || c.opt === 'sep') return null
-  if (c.opt === 'word') {
-    const v = condxVocabOf(c.root || '')
-    if (!v || !v.refable) return null
-    return { base: v.group, baseWord: v.word, repeat: false, display: v.word, sig: `${v.word}?` }
-  }
-  const pv = condxVariantOfWord(c.text)
-  if (pv.variant) {
-    const v = pv.variant
-    return {
-      base: v.group,
-      baseWord: v.root,
-      repeat: true,
-      display: c.text,
-      sig: `${v.root}${v.atLeastOne ? '+' : '*'}${v.sepSpecified ? v.sep : ''}`
-    }
-  }
-  const v = condxVocabOf(c.text)
-  if (!v || !v.refable) return null
-  return { base: v.group, baseWord: v.word, repeat: false, display: v.word, sig: v.word }
-}
-
-// 一行的全部占位词出现（含重复段位——多值产出，仅提取段可引用；含各位次）：
-// 同词根（可多次出现九词根全集）多位各自成条目、位次=出现序；{公共段} 第二次
-// 出现由轻校验报错（条目仍按位产出，供行内标红下的呈现完整性）。可选词位
-// {作者?} 按现行词登记——引用权由书写记号静态决定；可选分隔字面与 {任意}
-//（非引用吞位词）不产出条目、不计数（与内核 condxPosOccur 同口径）。
 export function condxRowAllPlaceholders(condx: CondxForm): CondxOccEntry[] {
   if (!condx || condx.format.mode !== 'template') return []
-  const parsed = condxTemplateChips(condx.format.tpl || '')
-  if (!parsed.chips) return []
-  const out: CondxOccEntry[] = []
-  const occ = new Map<string, number>()
-  for (const c of parsed.chips) {
-    const hit = condxChipBase(c)
-    if (!hit) continue
-    const n = (occ.get(hit.base) || 0) + 1
-    occ.set(hit.base, n)
-    out.push({
-      word: n > 1 ? `${hit.display}·第${n}处` : hit.display,
-      baseWord: hit.baseWord,
-      base: hit.base,
-      group: condxPosName(hit.base, n),
-      occur: n,
-      repeat: hit.repeat,
-      sig: hit.sig
-    })
-  }
-  return out
+  const slots = parseCondxFormSyntax(condx.format.tpl || '', condx.target).slots || []
+  const counts = new Map<string, number>()
+  return slots.map((slot) => {
+    const vocab = condxVocabOf(slot.word)!
+    const occur = (counts.get(vocab.group) || 0) + 1
+    counts.set(vocab.group, occur)
+    return {
+      word: occur > 1 ? `${vocab.word}·第${occur}处` : vocab.word,
+      baseWord: vocab.word,
+      base: vocab.group,
+      group: slot.name!,
+      occur,
+      repeat: slot.repeat,
+      sig: vocab.word + (slot.repeat ? (slot.required ? '+' : '*') : (slot.required ? '' : '?'))
+    }
+  })
 }
 
 // 一行的可引用占位词条目（剔除重复段位）：生效条件/值校验/组合接线三面禁引的
@@ -1300,167 +1143,10 @@ export function condxOccurDrift(before: CondxOccEntry[], after: CondxOccEntry[])
   return out
 }
 
-// 模板轻校验（与内核 deriveCondxTemplate 主要拒绝面同口径，构造期校验兜底
-// 真源）：词表外词（旧词别名合法）/ 引用词重复（按英文组名判重——{键} 与
-// {公共段}、{作品} 与 {作品标识} 同组，同模板并用即重复；可多次出现九词根
-// 多次出现放行、位次分立，{公共段} 维持单次）/ {作品标识} 与 {作品号} 同模板
-// 并用（语义近邻防混用）/ {公共段} 仅序列成员模板 / 相邻占位词无分隔 /
-// 重复段词（量词变体）语法与形态（越权词位带量词、裸词无分隔、序列成员不支持
-// 重复段）/ 可选记号拒绝面（{?} 空根、{任意?} 与 {公共段?}/{键?} 带问号、
-// 可选分隔两侧无字面锚）。可选词位在序列模板解禁（可选捕获不进成套键——
-// 全可选=空键守卫见 condxRowError）。target 传入时按主体镜像序列成员禁区；
-// 文件名/序列行模板含「/」即拒（剧本1 帧3——层级表达属目录行，行校验与保存
-// 闸同函数）；目录行模板的层距记号 /{N} 先折回「/」（段界合法性由
-// splitDirTplSegments 在行级校验先行，此处只管段内词法——分隔符作字面、
-// 位次流跨段连续）。返回中文错误（空串=通过）。
-export function condxTemplateError(tpl: string, target?: 'file' | 'dir' | 'seq'): string {
-  if ((target === 'file' || target === 'seq') && (tpl || '').indexOf('/') >= 0) {
-    return '文件名模板不可含「/」——层级表达属目录行；文件名里没有这个字符，写了永不命中'
-  }
-  const checkTpl = target === 'dir' ? condxStripGapNotation(tpl || '') : tpl
-  const parsed = condxTemplateChips(checkTpl)
-  if (parsed.error) return parsed.error
-  const chips = parsed.chips || []
-  const seen = new Set<string>()
-  // {作品标识} 与 {作品号} 同模板互斥登记（与内核 noteIDPair 同口径）：整词
-  // 标识 vs 编号段语义近邻，并用易混用——普通词与可选词位两种书写面统一经此
-  // 裁决（旧词 {作品} 经别名归组 work 同受约束）。
-  let sawWork = false
-  let sawWorkID = false
-  const noteIDPair = (word: string, en: string): string => {
-    if (en === 'work') {
-      if (sawWorkID) {
-        return `模板占位词 {${word}} 不可与 {作品号} 同模板并用：{作品标识} 取整词标识、{作品号} 取编号段，语义近邻易混用，请按文件名形态择一`
-      }
-      sawWork = true
-    } else if (en === 'workid') {
-      if (sawWork) {
-        return `模板占位词 {${word}} 不可与 {作品标识} 同模板并用：{作品标识} 取整词标识、{作品号} 取编号段，语义近邻易混用，请按文件名形态择一`
-      }
-      sawWorkID = true
-    }
-    return ''
-  }
-  let prevPlaceholder = false
-  let skipCloserHead = false
-  let lastLitMandatory = ''
-  for (let ci = 0; ci < chips.length; ci++) {
-    const c = chips[ci]
-    if (!c.ph) {
-      // 字面段：复刻内核编译期的「闭括号去重」状态（0+ 包裹重复段/包裹可选
-      // 词位把后字面段起首配对闭括号收进可缺形态）——仅供可选分隔的位置约束
-      // 判定左邻必选字面残留。
-      let lit = c.text
-      if (skipCloserHead) {
-        lit = lit.slice(1)
-        skipCloserHead = false
-      }
-      lastLitMandatory = lit
-      prevPlaceholder = false
-      continue
-    }
-    // 可选分隔字面自身即分隔：豁免相邻占位词检查（改受位置约束），也不作
-    // 后邻锚；其余占位词（含可选词位）照常受检。
-    const isOptSep = condxOptSepWord(c.text)
-    if (!isOptSep) {
-      if (prevPlaceholder) return '相邻占位词之间缺少分隔文字'
-      prevPlaceholder = true
-    } else {
-      prevPlaceholder = false
-    }
-    const pv = condxVariantOfWord(c.text)
-    if (pv.error) return pv.error
-    if (pv.variant) {
-      const v = pv.variant
-      if (target === 'seq') return `模板占位词 {${c.text}} 不可重复：序列成员格式不支持重复段`
-      // 位次分立：重复段词根恒为三词位（condxVariantOfWord 已拒绝越权词位），
-      // 同词根多次出现（含与普通词/可选词位混排）放行、位次独立——查重不再
-      // 按词根拒绝。
-      // 包裹判定：前字面段收尾开括号且后字面段起首为其配对闭括号（六对同型
-      // 括号映射）→ 包裹单元；否则裸词（裸词必须指定分隔字面）。
-      const prev = chips[ci - 1]
-      const next = chips[ci + 1]
-      const open = prev && !prev.ph ? prev.text.slice(-1) : ''
-      const close = next && !next.ph ? next.text.slice(0, 1) : ''
-      const wrapped = !!open && !!close && CONDX_OPEN_BRACKETS[open] === close
-      if (!wrapped) {
-        if (!v.sepSpecified) {
-          return `模板占位词 {${c.text}} 缺分隔字面：无包裹括号的重复词没有单元边界（贪婪并合），请用分号指定分隔（如 {${c.text};_}）或改用包裹括号成段（如 [{${c.text}}]）`
-        }
-        if (v.sep === ';') return `模板占位词 {${c.text}} 语法错误：分号引出的分隔字面不能为空`
-      } else if (!v.atLeastOne) {
-        // 0+ 包裹档把配对闭括号收进可缺形态：后一字面段起首闭括号去重。
-        skipCloserHead = true
-      }
-      continue
-    }
-    // 量词变体判定在前（{标签+?} 走既有「量词后只能跟分号引出的分隔字面」报错），
-    // 其后才是 ? 后缀两形态（词表命中=可选词位、未命中且非空=可选分隔字面）。
-    const optRoot = condxHasVariantMark(c.text) ? undefined : condxOptRootOfWord(c.text)
-    if (optRoot !== undefined) {
-      if (optRoot === '') return `模板占位词 {${c.text}}：问号前无可选内容`
-      const v = condxVocabOf(optRoot)
-      if (v) {
-        // 可选词位 {词?}：走普通命名组通路（引用权由书写记号静态决定，与
-        // {词*} 多值通路正交）；缺席=无绑定（绑定层由内核处理）。
-        if (optRoot === '任意') {
-          return `模板占位词 {${c.text}}：吞位词 {任意} 不产出声明、无可选语义，不可带问号`
-        }
-        if (optRoot === '键' || optRoot === '公共段') {
-          return `模板占位词 {${c.text}}：{公共段} 是序列成套的成群依据，不可带问号`
-        }
-        // 序列模板可选词位解禁（决策6）：可选捕获不进成套键、缺席成员照常入套
-        // ——全可选=空键守卫在 condxRowError 序列分支拦截。
-        const idErr = noteIDPair(c.text, v.group)
-        if (idErr) return idErr
-        // 位次分立：可多次出现九词根（标签/作者/集名/标题/序号/作品号/日期/
-        // 作品标识/描述）多次出现放行、位次独立；{公共段} 第二次出现维持既有
-        // 「重复」拒绝。
-        if (CONDX_REPEAT_GROUPS.indexOf(v.group) < 0) {
-          if (seen.has(v.group)) return `模板占位词 {${c.text}} 重复`
-          seen.add(v.group)
-        }
-        // 包裹组可选：可选作用域=整组（开括号+词+配对闭括号同进退），后一
-        // 字面段起首配对闭括号随组收进可缺形态（去重，同 0+ 包裹档机制）。
-        const prev = chips[ci - 1]
-        const next = chips[ci + 1]
-        const open = prev && !prev.ph ? prev.text.slice(-1) : ''
-        const close = next && !next.ph ? next.text.slice(0, 1) : ''
-        if (open && close && CONDX_OPEN_BRACKETS[open] === close) skipCloserHead = true
-        continue
-      }
-      // 可选分隔字面（{ ?}/{_?}/{ - ?}/{what??}）：位置约束=决策4（左邻与
-      // 右邻至少一侧须为非空必选字面段或模板首/尾，占位词不作锚；相邻两
-      // 可选分隔互不作锚）。空根 {?} 已在上方报错。
-      if (!condxOptSepAnchored(chips, ci, lastLitMandatory)) {
-        return '可选分隔两侧均无字面锚：两取值词之间的可选分隔在无分隔形态下切分位置任意，请将一侧落在字面（如括号或固定前后缀）后使用'
-      }
-      continue
-    }
-    const v = condxVocabOf(c.text)
-    if (!v) return `占位词「${c.text}」不在词表内（作者/集名/序号/标题/标签/作品标识/作品号/日期/描述/公共段/任意）`
-    if (!v.refable) continue
-    const idErr = noteIDPair(c.text, v.group)
-    if (idErr) return idErr
-    // {公共段} 仅序列成员模板（与内核 allowKey 同口径——target 缺省=迷你模板
-    // 校验，后端按 allowKey:true 校验，此处同样放行）。
-    if (target && target !== 'seq' && (c.text === '键' || c.text === '公共段')) {
-      return `模板占位词 {${c.text}}：{公共段} 仅适用于序列成员格式`
-    }
-    // 位次分立：可多次出现九词根（标签/作者/集名/标题/序号/作品号/日期/
-    // 作品标识/描述）多次出现放行、位次独立；{公共段} 重复维持既有报错文案
-    //（{标签2} 词表外报错由上一行维持）。
-    if (CONDX_REPEAT_GROUPS.indexOf(v.group) < 0) {
-      if (seen.has(v.group)) {
-        return `占位词「${c.text}」在同一模板内重复（引用词不可重复；同一词根重复取值请用重复段记号 {${v.word}+}，吞位用 {任意}）`
-      }
-      seen.add(v.group)
-    }
-  }
-  return ''
+export function condxTemplateError(tpl: string, target?: 'file' | 'dir' | 'seq'): string | undefined {
+  return parseCondxFormSyntax(tpl, target).error
 }
 
-// 单行校验（含附加/值校验字段族与跨行引用）：row 为该行展平行号，flat 为全表
 // 展平（equal 对方行须早于本行且对方行模板含该词位）。
 export function condxRowError(rowNum: number, condx: CondxForm | null | undefined, flat: { row: number; condx: CondxForm }[]): string {
   if (!condx) return '须选择目标与格式'
@@ -1471,37 +1157,9 @@ export function condxRowError(rowNum: number, condx: CondxForm | null | undefine
     if (target !== 'dir') return '「含这个词」仅目录名目标可用'
     if (!(condx.format.word || '').trim()) return '包含词为空'
     if ((condx.format.word || '').indexOf('/') >= 0) return '包含词不可含「/」——目录名里没有这个字符，写了永不命中'
-    if (condxTemplateChips(condx.format.word || '').chips) return '包含词须为纯文字（不含占位词）'
   } else {
-    // 目录行多段模板：段界合法性（首尾分隔符/空段/层距记号值域）先行——
-    // 与内核 splitDirTplSegments 同口径同文案。
-    if (target === 'dir' && (condx.format.tpl || '').indexOf('/') >= 0) {
-      const split = splitDirTplSegments(condx.format.tpl || '')
-      if (split.error) return split.error
-    }
     const err = condxTemplateError(condx.format.tpl || '', target)
     if (err) return err
-    if (target === 'seq') {
-      const chips = condxTemplateChips(condx.format.tpl || '').chips || []
-      if (!chips.some((c) => c.ph && c.text === '序号')) return '序列目标模板须含 {序号}（成套键=其余捕获按序拼接）'
-      // 全可选=空键守卫（新存档拦截，存量照旧）：与内核同口径——仅当模板含
-      // 可选词位时启用（可选词位此前在序列模板整体被拒、存量档案不含此形态，
-      // 无可选词位的既有书写不受新守卫影响）；可选捕获不进成套键，{序号} 之外
-      // 再无必选取值词时键恒为空——同目录内一切命中文件同键并套。必选取值词=
-      // 非可选词位/非可选分隔/非量词变体、词表内可引用且组名非 seq 的词
-      //（{公共段} 计入；{任意} 吞位词不产捕获不计入）。
-      const hasOptWord = chips.some((c) => c.ph && c.opt === 'word')
-      if (hasOptWord) {
-        const hasRequiredKeyWord = chips.some((c) => {
-          if (!c.ph || c.opt || condxHasVariantMark(c.text)) return false
-          const hit = condxVocabOf(c.text)
-          return !!hit && hit.refable && hit.group !== 'seq'
-        })
-        if (!hasRequiredKeyWord) {
-          return '序列成员格式的成套键为空：可选词位不参与成套键，{序号} 之外须至少保留一个必选取值词（或 {公共段}），否则同目录内所有命中文件会并成一套'
-        }
-      }
-    }
   }
   const allowed = (CONDX_ATTACH_OPTIONS[target] || []).map((o) => o.value)
   const placeholders = condxRowPlaceholders(condx)
@@ -1519,7 +1177,10 @@ export function condxRowError(rowNum: number, condx: CondxForm | null | undefine
     }
     const opt = (CONDX_ATTACH_OPTIONS[target] || []).find((o) => o.value === a.kind)
     for (const need of opt ? opt.needs : []) {
-      if (need === 'tpl' && condxTemplateError(a.tpl || '')) return `附加条件的迷你模板不完整`
+      if (need === 'tpl') {
+        const error = condxTemplateError(a.tpl || '')
+        if (error) return `附加条件的迷你模板：${error}`
+      }
       if (need === 'word' && !(a.word || '').trim()) return `附加条件的包含词为空`
       if (need === 'count' && !(a.minCount && a.minCount > 0)) return `附加条件的数量门槛须 ≥1`
       if (need === 'types' && !(a.types || []).length) return `附加条件须选择至少一个类型`
@@ -1570,7 +1231,7 @@ export function condxRowsError(rows: CondxRowForm[]): string {
 
 // 捕获声明清单（v4：行号+占位词+英文组名）：提取段「行N·{词}」选项与清单
 // 呈现用 word（现行词——旧词 {键}/{作品} 书写归一显示为 {公共段}/{作品标识}；
-// 重复段词为模板书写原文如 标签+）；captureName 落 JSON 用 group（内核寻址
+// 重复段保留词根显示）；captureName 落 JSON 用 group（内核寻址
 // 口径=英文组名）。
 // repeat=true 为重复段词（多值产出）：提取段可引用，三面（生效条件/值校验/
 // 组合接线）禁引——opts.includeRepeat=false 时剔除（组合接线的成员下拉口径）。
@@ -1593,13 +1254,27 @@ export function condxCaptures(rows: CondxRowForm[], opts?: { includeRepeat?: boo
   return out
 }
 
+// 卡片产出按裸组名引用，任一命中行均可提供同一逻辑位置的值。
+export function structureExtractionCaptureOptions(rows: CondxRowForm[]) {
+  const options = new Map<string, { value: string; label: string }>()
+  for (const capture of condxCaptures(rows)) {
+    if (options.has(capture.group)) continue
+    options.set(capture.group, { value: capture.group, label: `{${capture.word}}` })
+  }
+  return [...options.values()]
+}
+
 // —— 旧词归一（{键} → {公共段}、{作品} → {作品标识}：同一英文组名的同义词
 // 书写，语义等价） ——
 
 // 模板文本归一：整位占位词 {键} 替换为 {公共段}、{作品} 替换为 {作品标识}
 //（仅花括号整位匹配，字面文本不动）。
 export function condxNormalizeTpl(tpl: string): string {
-  return (tpl || '').replace(/\{键\}/g, '{公共段}').replace(/\{作品\}/g, '{作品标识}')
+  return (tpl || '').replace(/\\[\\{}+*|?;]|\{(?:键|作品)\}/g, (token) => {
+    if (token === '{键}') return '{公共段}'
+    if (token === '{作品}') return '{作品标识}'
+    return token
+  })
 }
 
 // 条件行树归一：行/括号子组递归遍历，格式模板（含附加条件迷你模板）整位
@@ -2275,30 +1950,15 @@ export function worksetGroupingValueOf(form: WorksetStructureForm | null | undef
   return { text: distinct.join(' / '), expressible: true }
 }
 
-// seqKeyExpressionsOf 成员条件各序列行的成套键写法（占位词按模板序、无分隔符）。
-// 与内核 KeyParts 同口径：跳过 {序号}（含位次变体）、可选词位 {词?}、吞位词
-// {任意} 与重复段量词词（序列模板禁写，防御跳过）；{公共段} 参与。行解析失败
-// 落空串（该行不贡献拼法，行级错误另有红字承担）。
+// 序列成套键按模板顺序拼接必选的非序号取值。任一候选可省略的位置都不参与。
 function seqKeyExpressionsOf(rows: CondxRowForm[]): string[] {
   const out: string[] = []
   for (const f of condxFlatRows(rows || [])) {
     const c = f.condx
     if (!c || c.target !== 'seq' || !c.format || c.format.mode !== 'template') continue
-    const parsed = condxTemplateChips(c.format.tpl || '')
-    if (parsed.error || !parsed.chips) {
-      out.push('')
-      continue
-    }
-    const words: string[] = []
-    for (const chip of parsed.chips) {
-      if (!chip.ph) continue
-      if (chip.opt) continue
-      if (condxHasVariantMark(chip.text)) continue
-      const vocab = condxVocabOf(chip.text)
-      if (!vocab || !vocab.refable || vocab.group === 'seq') continue
-      words.push(`{${vocab.word}}`)
-    }
-    out.push(words.join(''))
+    const slots = parseCondxFormSyntax(c.format.tpl || '', 'seq').slots || []
+    out.push(slots.filter((slot) => slot.required && condxVocabOf(slot.word)!.group !== 'seq')
+      .map((slot) => `{${condxVocabOf(slot.word)!.word}}`).join(''))
   }
   return out
 }
@@ -2766,14 +2426,8 @@ function worksetMemberRefScopeError(rows: CondxRowForm[]): string {
 // 另行拦截——condxRowsError）。{任意} 吞位词不产捕获不计入（refable=false）。
 function structureSeqRowKeyless(condx: CondxForm): boolean {
   const tpl = (condx && condx.format && condx.format.tpl) || ''
-  if (condxTemplateError(tpl, 'seq')) return true
-  const chips = condxTemplateChips(tpl).chips || []
-  const hasKeyCapture = chips.some((c) => {
-    if (!c.ph || c.opt || condxHasVariantMark(c.text)) return false
-    const hit = condxVocabOf(c.text)
-    return !!hit && hit.refable && hit.group !== 'seq'
-  })
-  return !hasKeyCapture
+  const slots = parseCondxFormSyntax(tpl, 'seq').slots || []
+  return !slots.some((slot) => slot.required && condxVocabOf(slot.word)!.group !== 'seq')
 }
 
 // —— 说明规则结构编辑模型（CF 决策26/27·文件间关系，✚21/✚24，照已审图

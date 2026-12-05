@@ -257,7 +257,7 @@ func TestRefScopeValidationMatrix(t *testing.T) {
 		// 供给方目录行带量词占位词 {标签+}（重复段词，多值产出）；消费规则
 		// refCapture 提取引用该重复段词 → 第二遍拒绝。
 		repeatProvider := scopeRuleJSON("repeat-provider", []CondxRow{
-			scopeDirRow("Tags({标签+})", nil),
+			scopeDirRow("Tags{({标签})+}", nil),
 		}, nil)
 		consumer := scopeRuleJSON("consumer", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach("repeat-provider", 1)})},
 			[]ExtractionAction{{Dimension: DimTag, From: FromRefCapture, RefRule: "repeat-provider", CaptureName: "tag", Row: 1}})
@@ -274,7 +274,7 @@ func TestRefScopeValidationMatrix(t *testing.T) {
 	})
 	t.Run("重复段接线拒绝·when限定名通道", func(t *testing.T) {
 		repeatProvider := scopeRuleJSON("repeat-provider", []CondxRow{
-			scopeDirRow("Tags({标签+})", nil),
+			scopeDirRow("Tags{({标签})+}", nil),
 		}, nil)
 		consumer := scopeRuleJSON("consumer", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach("repeat-provider", 1)})},
 			[]ExtractionAction{{Dimension: DimTag, From: FromConstant, Constant: "x", When: &CondExpr{

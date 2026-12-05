@@ -506,7 +506,7 @@ func TestWorkSetSeqKeySingleCharKeyAdjust(t *testing.T) {
 		CollectionSegRefs: []string{setClueSeqRef},
 		SeqSegRef:         "setSeg2",
 		MemberOnly:        true,
-	}); err == nil || !strings.Contains(err.Error(), "相邻占位词") {
+	}); err == nil || !strings.Contains(err.Error(), "切分边界") {
 		t.Fatalf("无分隔直连序号应拒绝模板化（v4 词法禁相邻占位词，识别侧建群不受影响、规则侧拒绝歧义形态）: %v", err)
 	}
 }

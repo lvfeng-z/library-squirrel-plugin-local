@@ -829,15 +829,20 @@ func validateStructureIdentityCaptures(ruleID, label string, parts []StructureId
 // structureRowCaptures 收集条件行列表声明面内的裸捕获组名（不含行号前缀与
 // 库名单规范名后缀）：结构声明的标识项按轨内名字引用，与提取
 // 引用的行号前缀口径（declaredConditionCaptures）不同源不同名。
-func structureRowCaptures(rows []CondxRow) map[string]bool {
+func structureRowCaptures(rows []CondxRow, includeRepeat bool) map[string]bool {
 	out := map[string]bool{}
 	for _, leaf := range condxLeafRowsOf(rows) {
-		caps, _, err := condxCapturesOf(leaf.row.Condition)
+		caps, repeats, err := condxCapturesOf(leaf.row.Condition)
 		if err != nil {
 			continue // 模板非法由行编译校验另行拦截
 		}
 		for _, en := range caps {
 			out[en] = true
+		}
+		if includeRepeat {
+			for _, repeat := range repeats {
+				out[repeat.En] = true
+			}
 		}
 	}
 	return out
@@ -939,7 +944,7 @@ func validateStructureExtractions(rule *RuleEntry) error {
 		if action.CaptureName == "" {
 			return fmt.Errorf("%s缺少占位词（captureName）：值取自所引用卡命中行里同名占位词的捕获", label)
 		}
-		if !structureRowCaptures(rows)[action.CaptureName] {
+		if !structureRowCaptures(rows, true)[action.CaptureName] {
 			return fmt.Errorf("%s引用的%s里占位词 %q 未在该卡匹配模式中声明（占位词须在被引用卡的模板里声明过）",
 				label, structureCardKindLabel(action.Card), action.CaptureName)
 		}
@@ -1032,7 +1037,7 @@ func validateWorkStructure(ruleID string, s *RuleStructure) error {
 		if err := validateStructureIdentityParts(ruleID, label, track.Identity); err != nil {
 			return err
 		}
-		if err := validateStructureIdentityCaptures(ruleID, label, track.Identity, structureRowCaptures(track.Rows)); err != nil {
+		if err := validateStructureIdentityCaptures(ruleID, label, track.Identity, structureRowCaptures(track.Rows, false)); err != nil {
 			return err
 		}
 	}
@@ -1173,7 +1178,7 @@ func validateWorksetStructure(ruleID string, s *RuleStructure) error {
 		if _, err := CompileRuleConditions(member.Rows); err != nil {
 			return fmt.Errorf("规则 %q 的第 %d 个成员条件匹配模式非法: %w", ruleID, i+1, err)
 		}
-		for name := range structureRowCaptures(member.Rows) {
+		for name := range structureRowCaptures(member.Rows, false) {
 			declared[name] = true
 		}
 		if structureRowsHaveSeqTarget(member.Rows) {
@@ -2128,11 +2133,15 @@ var knownFileExtsForTplTail = map[string]bool{
 // 最后一个点起的小写后缀命中白名单时返回该扩展名（带点形）。模板以占位词
 // 收尾（无尾字面）或点段不在白名单时第二个返回值为 false。
 func condxTplTailKnownExt(tpl string) (string, bool) {
-	tokens, err := tokenizeCondx(tpl)
-	if err != nil || len(tokens) == 0 {
+	root, _, err := parseCondxSyntax(tpl, deriveOpts{allowKey: true})
+	if err != nil || len(root.children) == 0 {
 		return "", false
 	}
-	tail := tokens[len(tokens)-1].literal
+	last := root.children[len(root.children)-1]
+	if last.kind != condxLiteral {
+		return "", false
+	}
+	tail := last.text
 	dot := strings.LastIndexByte(tail, '.')
 	if dot < 0 || dot == len(tail)-1 {
 		return "", false
@@ -2850,11 +2859,11 @@ func rewriteStripCaptureAction(rj *ruleEntryJSON, action *ExtractionAction) bool
 // barePlaceholderOf 判定模板是否为裸单占位词形态（恰一个占位词、无任何字面
 // 段，如 "{标签}"）；是则返回占位词的词表原文，否则返回 false。
 func barePlaceholderOf(tpl string) (string, bool) {
-	tokens, err := tokenizeCondx(tpl)
-	if err != nil || len(tokens) != 1 || tokens[0].placeholder == "" {
+	root, _, err := parseCondxSyntax(tpl, deriveOpts{allowKey: true})
+	if err != nil || len(root.children) != 1 || root.children[0].kind != condxValue {
 		return "", false
 	}
-	return tokens[0].placeholder, true
+	return root.children[0].text, true
 }
 
 // condxRowAt 返回条件行列表先序展平的第 n 个（1 起）条件行的行内条件；行号

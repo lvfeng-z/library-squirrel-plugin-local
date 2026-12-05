@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // CondxTargetKind 为条件的目标类别（三级词表·目标三分）。
@@ -255,31 +256,6 @@ type deriveOpts struct {
 	requireSeq bool
 }
 
-// condxToken 为模板的词法单元：literal（字面段）或 placeholder（占位词）。
-type condxToken struct {
-	literal     string
-	placeholder string
-}
-
-// tokenizeCondx 把模板原文切为字面段与占位词的交替序列。
-func tokenizeCondx(tpl string) ([]condxToken, error) {
-	var tokens []condxToken
-	re := regexp.MustCompile(`\{([^{}]+)\}`)
-	for len(tpl) > 0 {
-		loc := re.FindStringSubmatchIndex(tpl)
-		if loc == nil {
-			tokens = append(tokens, condxToken{literal: tpl})
-			break
-		}
-		if loc[0] > 0 {
-			tokens = append(tokens, condxToken{literal: tpl[:loc[0]]})
-		}
-		tokens = append(tokens, condxToken{placeholder: tpl[loc[2]:loc[3]]})
-		tpl = tpl[loc[1]:]
-	}
-	return tokens, nil
-}
-
 // condxRepeatable 为可带量词（+ / *）的词位集合（重复段表达方案；词法解析
 // 在本文件，正则生成由任务B 接入主流程时实现）。
 var condxRepeatable = map[string]bool{"标签": true, "作者": true, "集名": true}
@@ -347,187 +323,12 @@ func condxRepeatEnOfCapture(name string) string {
 	return name
 }
 
-// condxVariant 为占位词内部量词变体（如 标签+、标签*、标签+;_）的词法解析
-// 结果；包内可见，供任务B 消费生成正则。
-type condxVariant struct {
-	// En 为词根对应的英文捕获组名（标签→tag、作者→author、集名→setname）。
-	En string
-	// AtLeastOne 为量词档：true=至少一次（+），false=可零次（*）。
-	AtLeastOne bool
-	// SepSpecified 是否显式指定分隔字面（量词后以 ; 引出）。
-	SepSpecified bool
-	// Sep 为分隔字面原文：自首个分号起含分号本身（标签+; → ";"，标签+;_ → ";_"）。
-	Sep string
-}
-
-// hasCondxVariantMark 报告占位词内部是否含变体标记（+、* 或 ;）：含标记才走
-// 变体解析，否则维持既有单词路径，既有行为零扰动。
-func hasCondxVariantMark(word string) bool {
-	return strings.ContainsAny(word, "+*;")
-}
-
-// condxOptRoot 报告占位词内容是否 ? 后缀形态：是则返回剥去一个结尾 ? 的词根
-// （{作者?} → 作者、{what??} → what?——可选字面自身以 ? 结尾用双写表达）。
-// 词法无转义语法且不引入（2026-11-07 终审澄清1）：花括号外的 \ 与 ? 皆为
-// 普通字面，存量模板含 \ 的含义不变；成对花括号文本无法按字面表达属既有边界。
-func condxOptRoot(word string) (string, bool) {
-	if !strings.HasSuffix(word, "?") {
-		return "", false
-	}
-	return strings.TrimSuffix(word, "?"), true
-}
-
-// condxOptWordEn 返回 ? 后缀占位词的可选词位词根英文组名（词根在词表——含
-// 任意/键/公共段，三者随后由各自拒绝面拦下）；可选分隔字面与空词根返回 false。
-func condxOptWordEn(word string) (string, bool) {
-	root, ok := condxOptRoot(word)
-	if !ok || root == "" {
-		return "", false
-	}
-	en, known := condxVocab[root]
-	return en, known
-}
-
-// condxOptSepPlaceholder 报告占位词内容是否可选分隔字面形态（{字面?}）：非
-// 变体、剥去一个结尾 ? 后非空且不在词表（2026-11-07 终审澄清2 的词根判定
-// 顺序：先查词表命中=可选词位，未命中且非空=可选分隔字面）。
-func condxOptSepPlaceholder(word string) bool {
-	if hasCondxVariantMark(word) {
-		return false
-	}
-	root, ok := condxOptRoot(word)
-	if !ok || root == "" {
-		return false
-	}
-	_, known := condxVocab[root]
-	return !known
-}
-
-// condxHoldsTrailingOpen 报告后邻占位词是否需要暂扣前字面段收尾的开括号：
-// 量词变体（既有）与可选词位（包裹组可选——开括号随词进退）两类；可选分隔
-// 字面不包裹任何词，不暂扣。
-func condxHoldsTrailingOpen(next string) bool {
-	if hasCondxVariantMark(next) {
-		return true
-	}
-	_, ok := condxOptWordEn(next)
-	return ok
-}
-
-// condxOptSepAnchored 校验可选分隔字面（tokens[idx]，占位词内容 {字面?} 形态）
-// 的位置约束（决策4）：左邻与右邻中至少一侧须为非空必选字面段或模板首/尾，
-// 占位词不作锚。左邻取前一字面段的必选残留（0+ 包裹重复段/包裹可选词位把
-// 起首闭括号收进可缺形态后残留为空，风险5 已知边界）；右邻取后一字面段的
-// 必选残留前瞻（condxLitMandatoryAnchor）。相邻两可选分隔互不作锚——
-// { ?}{_?} 一类天然被拒。
-func condxOptSepAnchored(tokens []condxToken, idx int, lastLitMandatory string) bool {
-	if idx > 0 && condxOptSepPlaceholder(tokens[idx-1].placeholder) {
-		return false
-	}
-	if idx+1 < len(tokens) && condxOptSepPlaceholder(tokens[idx+1].placeholder) {
-		return false
-	}
-	leftOK := idx == 0 || (tokens[idx-1].literal != "" && lastLitMandatory != "")
-	rightOK := idx == len(tokens)-1 || (tokens[idx+1].literal != "" && condxLitMandatoryAnchor(tokens, idx+1))
-	return leftOK || rightOK
-}
-
-// condxLitMandatoryAnchor 报告字面段 tokens[j] 的必选（非可缺）内容是否非空
-// （作可选分隔的右邻锚）：普通字面段恒非空；收尾开括号将被后邻 0+ 包裹重复
-// 段或包裹可选词位收进可缺形态时，必选残留=去开括号（空则不作锚）；1+ 档与
-// 裸词形态的开括号按字面回放、仍必选。变体解析失败时保守作锚（由变体分支
-// 自身报错）。
-func condxLitMandatoryAnchor(tokens []condxToken, j int) bool {
-	rs := []rune(tokens[j].literal)
-	if j+1 >= len(tokens) || len(rs) == 0 || condxOpenBrackets[rs[len(rs)-1]] == 0 {
-		return true
-	}
-	openCh := rs[len(rs)-1]
-	closeCh := condxOpenBrackets[openCh]
-	nextNext := ""
-	if j+2 < len(tokens) {
-		nextNext = tokens[j+2].literal
-	}
-	wrapped := strings.HasPrefix(nextNext, string(closeCh))
-	if hasCondxVariantMark(tokens[j+1].placeholder) {
-		v, verr := parseCondxVariant(tokens[j+1].placeholder)
-		if verr != nil || v.AtLeastOne || !wrapped {
-			// 1+ 档与裸词档：暂扣开括号原样回放，仍必选；解析错误由变体分支报错。
-			return true
-		}
-		return len(rs) > 1 // 0+ 包裹档收进可缺形态：必选残留=去开括号。
-	}
-	if _, ok := condxOptWordEn(tokens[j+1].placeholder); ok && wrapped {
-		return len(rs) > 1 // 包裹可选词位收进可缺形态：必选残留=去开括号。
-	}
-	return true // 非包裹形态：开括号按字面回放，仍必选。
-}
-
-// parseCondxVariant 解析占位词内部的量词变体：词根 + 量词（+ 或 *）+ 可选
-// 分隔字面（; 引出，取首个分号起的全部、含分号本身）。仅 标签/作者/集名
-// 三词位可带量词；仅分隔无量词、量词后残留非分号开头、未知词根与越权词位
-// 均返回中文报错。
-func parseCondxVariant(word string) (condxVariant, error) {
-	var v condxVariant
-	q := strings.IndexAny(word, "+*")
-	semi := strings.Index(word, ";")
-	if q < 0 || (semi >= 0 && semi < q) {
-		// 含 ; 触发了变体解析，但量词缺失（标签;_）或位于分号之后（标签;+）。
-		return v, fmt.Errorf("模板占位词 {%s} 语法错误：分隔字面须跟在量词（+ 或 *）之后", word)
-	}
-	root, rest := word[:q], word[q+1:]
-	if rest != "" && !strings.HasPrefix(rest, ";") {
-		// 量词后残留非分号开头（如 标签++、标签+x）。
-		return v, fmt.Errorf("模板占位词 {%s} 语法错误：量词后只能跟分号引出的分隔字面", word)
-	}
-	en, known := condxVocab[root]
-	if !known {
-		return v, fmt.Errorf("模板占位词 {%s} 的词根 {%s} 不在词表（%s）", word, root, condxVocabHint)
-	}
-	if !condxRepeatable[root] {
-		return v, fmt.Errorf("模板占位词 {%s} 的词根 {%s} 不可重复：仅 %s 可带量词（+ 或 *）", word, root, condxRepeatableHint)
-	}
-	v.En = en
-	v.AtLeastOne = word[q] == '+'
-	if rest != "" {
-		v.SepSpecified = true
-		v.Sep = rest
-	}
-	return v, nil
-}
-
-// condxRepeatDesc 为重复段（{标签+} 一类量词占位词）的推导描述：整段在主正则
-// 中是恰一个位置捕获组（非命名——SubexpNames 该组名为空串，不进推导出的命名
-// 捕获组名清单；声明层由 declaredConditionRepeatCaptures 显式补入并打标，供
-// 三面引用禁区识别）；绑定层（阶段2）按 GroupIndex 取整段匹配文本，再用
-// UnitPattern 再拆出各单元值。
+// condxRepeatDesc 通过整段捕获组回放一个逻辑多值位置。
 type condxRepeatDesc struct {
-	// En 为词根英文组名（标签→tag）。仅作描述标识，不进推导命名组清单
-	//（声明层显式补入）。位次分立后可带 __N 后缀（同词根第 N 次出现的
-	// 重复段，如 tag__2）——扇出绑定与三面禁引声明名随之位次化。
-	En string
-	// GroupIndex 为整段位置捕获组在模板正则中的序号（1 起，含全部命名组）。
+	En         string
 	GroupIndex int
-	// UnitPattern 为单元子模式原文：含恰一个捕获组圈住单元值（带包裹为
-	// 「开括号(值类)闭括号」，裸词为「(值类)」），供 FindAllStringSubmatchIndex 再拆。
-	UnitPattern string
-	// Exclude 为单元值类排除集原文（未转义）：带包裹=配对闭括号，裸词=分隔
-	// 字面的全部字符（去重、按首现顺序）。
-	Exclude string
-}
-
-// condxDistinctRunes 返回字符串的去重 rune 序列（按首现顺序）。
-func condxDistinctRunes(s string) string {
-	var sb strings.Builder
-	seen := make(map[rune]bool)
-	for _, r := range s {
-		if seen[r] {
-			continue
-		}
-		seen[r] = true
-		sb.WriteRune(r)
-	}
-	return sb.String()
+	separator  string
+	replay     *regexp.Regexp
 }
 
 // condxClassEscape 转义字符在方括号字符类中的特殊字符（\ ] ^ -），使分隔
@@ -543,375 +344,13 @@ func condxClassEscape(s string) string {
 	return sb.String()
 }
 
-// deriveState 为模板推导的跨段共享状态（多段目录模板）：出现计数（位次分立，
-// 决策2 跨段连续编号——整条模板一次出现序流）与 {作品标识}×{作品号} 互斥登记
-// 均按整条模板计；单段推导不共享（每次新建），行为与既有完全一致。
-type deriveState struct {
-	occ       map[string]int
-	sawWork   bool
-	sawWorkID bool
-}
-
-// deriveCondxTemplate 把占位词模板推导为锚定正则：字面段转义；数字类 {日期}
-// 取 [0-9]+、字母数字类（序号/作品号）取 [0-9A-Za-z]+；前字面段以开括号收尾
-// 的占位词取排除配对
-// 闭括号的非空类；其余占位词取惰性段 .+?（2026-11-04 终审拍板：填充段
-// 让位一切占位词——leftmost-first 下惰性段取最短，后邻类词/重复段先取
-// 满足位，见函数体内注释）；末位 {任意} 取可空吞位段，括号包裹的 {任意}
-// 取排除配对闭括号的非空类（2026-11-04 终审修复批：括号字面为锚，通配段
-// 不跨括号组吞并——前邻惰性 span 赖此收界）。量词变体占位词（{标签+} 一类）
-// 推导为重复段：整段为恰一个位置捕获组（非命名、组内全非捕获）、单元值类为
-// 排除类（带包裹排除配对闭括号、裸词排除分隔字面全部字符）、分隔缺省为可选
-// 空白（仅限带包裹）、0+ 档整段含包裹括号外套可缺形态。? 后缀记号（相似
-// 模板可选分隔表达方案）：可选分隔字面 {字面?} 编译 (?:字面)?（QuoteMeta，
-// 受位置约束——两侧至少一侧非空必选字面段或模板首/尾）、可选词位 {词?} 编译
-// (?:(?P<组名>捕获类))?（捕获类沿用三分支；包裹判定复用量词变体的暂扣开
-// 括号/闭括号去重机制，开括号+词+闭括号整组同进退）。同词根多次出现（位次
-// 分立，2026-11-08 方案）：可多次出现全集（标签/作者/集名/标题/序号/作品号/
-// 日期/作品标识/描述）第 N 次出现即位 N（tokens 从左到右
-// 出现序，跨 普通词/可选词位/重复段变体 统一计数）——位1 保持裸组名（存量单
-// 出现零变化）、位 N≥2 组名 en__N；{公共段}/{键} 第二次出现维持既有拒绝；
-// {作品标识} 与 {作品号} 同模板并用拒绝（语义近邻防混用）。返回表达式
-// 原文、捕获组名列表、重复段描述列表与可选词位捕获组名列表；词表外/重复/
-// 相邻占位词与非法重复段返回中文错误。
+// deriveCondxTemplate 将模板解析为组合结构并生成整名匹配正则。
 func deriveCondxTemplate(tpl string, opts deriveOpts) (string, []string, []condxRepeatDesc, []string, error) {
-	return deriveCondxTemplateState(tpl, opts, nil)
-}
-
-// deriveCondxTemplateState 为带共享推导状态的推导入口：st 非 nil 时出现计数
-// 与 {作品标识}×{作品号} 互斥登记跨段延续（多段目录模板逐段推导共用一址——
-// 同一占位词跨段出现按整条模板出现序连续编号，决策2）；st 为 nil 时新建，
-// 单段行为与既有完全一致。
-func deriveCondxTemplateState(tpl string, opts deriveOpts, st *deriveState) (string, []string, []condxRepeatDesc, []string, error) {
-	if strings.TrimSpace(tpl) == "" {
-		return "", nil, nil, nil, fmt.Errorf("格式模板不能为空")
-	}
-	tokens, err := tokenizeCondx(tpl)
+	root, slots, err := parseCondxSyntax(tpl, opts)
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
-	if st == nil {
-		st = &deriveState{occ: make(map[string]int)}
-	}
-	// 同词根出现计数（位次分立）：可多次出现全集放行、组名按位次生成；
-	// {公共段}/{键} 第二次出现维持既有拒绝（condxPosOccur）。occ 住共享
-	// 状态——多段共享时跨段连续编号。
-	occ := st.occ
-	// {作品标识} 与 {作品号} 同模板互斥登记：整词标识 vs 编号段语义近邻，并用
-	// 易混用——普通词与可选词位两种书写面统一经此裁决（多段共享时按整条
-	// 模板计）。
-	noteIDPair := func(word, en string) error {
-		switch en {
-		case "work":
-			if st.sawWorkID {
-				return fmt.Errorf("模板占位词 {%s} 不可与 {作品号} 同模板并用：{作品标识} 取整词标识、{作品号} 取编号段，语义近邻易混用，请按文件名形态择一", word)
-			}
-			st.sawWork = true
-		case "workid":
-			if st.sawWork {
-				return fmt.Errorf("模板占位词 {%s} 不可与 {作品标识} 同模板并用：{作品标识} 取整词标识、{作品号} 取编号段，语义近邻易混用，请按文件名形态择一", word)
-			}
-			st.sawWorkID = true
-		}
-		return nil
-	}
-	var captures []string
-	var optCaptures []string // 可选词位捕获组名（序列模板成套键的排除集）
-	var repeats []condxRepeatDesc
-	var sb strings.Builder
-	sb.WriteString("^")
-	hasSeq := false
-	prevPlaceholder := false
-	pendingCloser := rune(0)
-	captureIdx := 0
-	heldOpen := rune(0)
-	skipCloserHead := false
-	lastLitMandatory := ""
-	for i, tok := range tokens {
-		if tok.literal != "" {
-			lit := tok.literal
-			if skipCloserHead {
-				// 0+ 包裹重复段/包裹可选词位已把后字面段起首的配对闭括号收进
-				// 可缺形态，去重。
-				lit = string([]rune(lit)[1:])
-				skipCloserHead = false
-			}
-			heldOpen = rune(0)
-			if i+1 < len(tokens) && condxHoldsTrailingOpen(tokens[i+1].placeholder) {
-				// 后邻量词变体/可选词位：暂扣字面段收尾开括号——0+ 包裹重复档
-				// 与包裹可选词位把它收进可缺形态（整组同进退），其余形态原样回放。
-				if rs := []rune(lit); len(rs) > 0 && condxOpenBrackets[rs[len(rs)-1]] != 0 {
-					heldOpen = rs[len(rs)-1]
-					lit = string(rs[:len(rs)-1])
-				}
-			}
-			if lit != "" {
-				sb.WriteString(regexp.QuoteMeta(lit))
-			}
-			lastLitMandatory = lit
-			prevPlaceholder = false
-			pendingCloser = tailClosingBracket(lit)
-			continue
-		}
-		word := tok.placeholder
-		// 可选分隔字面（{字面?}）自身即分隔：豁免相邻占位词检查（改受位置
-		// 约束 condxOptSepAnchored）；其余占位词（含可选词位）照常受检。
-		if !condxOptSepPlaceholder(word) {
-			if prevPlaceholder {
-				return "", nil, nil, nil, fmt.Errorf("相邻占位词 {%s} 与前一个占位词之间缺少分隔文字", word)
-			}
-			prevPlaceholder = true
-		}
-		if hasCondxVariantMark(word) {
-			// 重复段表达（任务B）：量词变体占位词不走词表单词路径。整段为恰
-			// 一个位置捕获组（非命名——SubexpNames 该组名为空串，不进推导出的
-			// 命名捕获组名清单；声明层另有显式补入与打标），词根组名只进重复段
-			// 描述、不进命名捕获组名清单。
-			v, verr := parseCondxVariant(word)
-			if verr != nil {
-				return "", nil, nil, nil, verr
-			}
-			if opts.requireSeq {
-				return "", nil, nil, nil, fmt.Errorf("模板占位词 {%s} 不可重复：序列成员格式不支持重复段", word)
-			}
-			// 位次分立：重复段变体计入出现序（词根恒为三词位——parseCondxVariant
-			// 已拒绝越权词位，多次出现恒放行）。
-			posName, perr := condxPosOccur(occ, word, v.En)
-			if perr != nil {
-				return "", nil, nil, nil, perr
-			}
-			// 包裹判定：前字面段收尾开括号且后字面段起首为其配对闭括号（六对
-			// 同型括号映射）→ 包裹单元；否则裸词。
-			nextLit := ""
-			if i+1 < len(tokens) {
-				nextLit = tokens[i+1].literal
-			}
-			nextRs := []rune(nextLit)
-			wrapped := heldOpen != 0 && len(nextRs) > 0 && nextRs[0] == condxOpenBrackets[heldOpen]
-			var desc condxRepeatDesc
-			// 位次写入单点构造点：desc.En 带位次后缀，扇出绑定/值校验拒绝集/
-			// 三面禁引声明名随组名后缀自动生效（rule_condition_subject.go 零改）。
-			desc.En = posName
-			if wrapped {
-				openCh, closeCh := heldOpen, condxOpenBrackets[heldOpen]
-				openRe, closeRe := regexp.QuoteMeta(string(openCh)), regexp.QuoteMeta(string(closeCh))
-				valueClass := "[^" + string(closeCh) + "]+"
-				sepRe := `\s*`
-				if v.SepSpecified {
-					sepRe = regexp.QuoteMeta(v.Sep[1:])
-				}
-				captureIdx++
-				desc.GroupIndex = captureIdx
-				desc.UnitPattern = openRe + "(" + valueClass + ")" + closeRe
-				desc.Exclude = string(closeCh)
-				// 单元核：首单元值 +（闭括号+分隔+开括号+后续值）*——中间单元
-				// 括号进组内；1+ 档首开括号由前字面段承载、末闭括号由后字面段
-				// 承载（括号留在组外字面段），0+ 档整段含包裹括号外套可缺形态。
-				group := "(" + valueClass + "(?:" + closeRe + sepRe + openRe + valueClass + ")*)"
-				if v.AtLeastOne {
-					sb.WriteString(openRe + group)
-				} else {
-					sb.WriteString("(?:" + openRe + group + closeRe + ")?")
-					skipCloserHead = true
-				}
-			} else {
-				if heldOpen != 0 {
-					// 暂扣的开括号不属裸词重复段，原样回放。
-					sb.WriteString(regexp.QuoteMeta(string(heldOpen)))
-				}
-				if !v.SepSpecified {
-					return "", nil, nil, nil, fmt.Errorf("模板占位词 {%s} 缺分隔字面：无包裹括号的重复词没有单元边界（贪婪并合），请用分号指定分隔（如 {%s;_}）或改用包裹括号成段（如 [{%s}]）", word, word, word)
-				}
-				sepLit := v.Sep[1:]
-				if sepLit == "" {
-					return "", nil, nil, nil, fmt.Errorf("模板占位词 {%s} 语法错误：分号引出的分隔字面不能为空", word)
-				}
-				sepRe := regexp.QuoteMeta(sepLit)
-				exclude := condxDistinctRunes(sepLit)
-				valueClass := "[^" + condxClassEscape(exclude) + "]+"
-				captureIdx++
-				desc.GroupIndex = captureIdx
-				desc.UnitPattern = "(" + valueClass + ")"
-				desc.Exclude = exclude
-				group := "(" + valueClass + "(?:" + sepRe + valueClass + ")*)"
-				if v.AtLeastOne {
-					sb.WriteString(group)
-				} else {
-					sb.WriteString("(?:" + group + ")?")
-				}
-			}
-			heldOpen = rune(0)
-			repeats = append(repeats, desc)
-			pendingCloser = rune(0)
-			continue
-		}
-		if optRoot, isOpt := condxOptRoot(word); isOpt {
-			// ? 后缀记号（相似模板可选分隔表达方案，阶段1）：判定居量词变体
-			// 之后；词根先查词表（命中=可选词位），未命中且非空=可选分隔字面。
-			if optRoot == "" {
-				return "", nil, nil, nil, fmt.Errorf("模板占位词 {%s}：问号前无可选内容", word)
-			}
-			if en, known := condxVocab[optRoot]; known {
-				// 可选词位 {词?}：走普通命名组通路（三面引用可用，引用权由
-				// 书写记号静态决定，与 {词*} 多值通路正交）；文件/目录/序列
-				// 模板同款可用——序列模板的可选捕获不进成套键（进键则在场/
-				// 缺席成员键不同必拆套，空键拦截见函数尾守卫）；缺席=无绑定。
-				if optRoot == "任意" {
-					return "", nil, nil, nil, fmt.Errorf("模板占位词 {%s}：吞位词 {任意} 不产出声明、无可选语义，不可带问号", word)
-				}
-				if optRoot == "键" || optRoot == "公共段" {
-					return "", nil, nil, nil, fmt.Errorf("模板占位词 {%s}：{公共段} 是序列成套的成群依据，不可带问号", word)
-				}
-				if err := noteIDPair(word, en); err != nil {
-					return "", nil, nil, nil, err
-				}
-				posName, perr := condxPosOccur(occ, word, en)
-				if perr != nil {
-					return "", nil, nil, nil, perr
-				}
-				captures = append(captures, posName)
-				optCaptures = append(optCaptures, posName)
-				captureIdx++
-				nextLit := ""
-				if i+1 < len(tokens) {
-					nextLit = tokens[i+1].literal
-				}
-				nextRs := []rune(nextLit)
-				if heldOpen != 0 && len(nextRs) > 0 && nextRs[0] == condxOpenBrackets[heldOpen] {
-					// 包裹词可选：开括号+词+闭括号整组同进退（复用量词变体的
-					// 暂扣开括号与闭括号去重机制），编译 (?:开(?P<词>[^闭]+)闭)?
-					// ——括号随词同缺席，不产「空括号命中」。
-					closeCh := condxOpenBrackets[heldOpen]
-					sb.WriteString("(?:" + regexp.QuoteMeta(string(heldOpen)) + "(?P<" + posName + ">[^" + string(closeCh) + "]+)" + regexp.QuoteMeta(string(closeCh)) + ")?")
-					skipCloserHead = true
-				} else {
-					if heldOpen != 0 {
-						// 暂扣的开括号不配对（后字面段非配对闭括号起首）：按字面
-						// 回放（同量词变体的开括号回放逻辑），词按裸词可选。
-						sb.WriteString(regexp.QuoteMeta(string(heldOpen)))
-					}
-					cls := ".+?"
-					switch {
-					case condxAlnum[optRoot]:
-						cls = "[0-9A-Za-z]+"
-					case condxDigits[optRoot]:
-						cls = "[0-9]+"
-					case heldOpen != 0:
-						cls = "[^" + string(condxOpenBrackets[heldOpen]) + "]+"
-					case pendingCloser != 0:
-						cls = "[^" + string(pendingCloser) + "]+"
-					}
-					sb.WriteString("(?:(?P<" + posName + ">" + cls + "))?")
-				}
-				heldOpen = rune(0)
-				pendingCloser = rune(0)
-				continue
-			}
-			// 可选分隔字面（{ ?} 可选空格、{_?} 可选下划线、{what??} 可选
-			// what?）：编译 (?:字面)?（QuoteMeta）；位置约束=决策4（两侧至少
-			// 一侧字面锚）。
-			if !condxOptSepAnchored(tokens, i, lastLitMandatory) {
-				return "", nil, nil, nil, fmt.Errorf("可选分隔两侧均无字面锚：两取值词之间的可选分隔在无分隔形态下切分位置任意，请将一侧落在字面（如括号或固定前后缀）后使用")
-			}
-			sb.WriteString("(?:" + regexp.QuoteMeta(optRoot) + ")?")
-			prevPlaceholder = false
-			continue
-		}
-		en, known := condxVocab[word]
-		if !known {
-			return "", nil, nil, nil, fmt.Errorf("模板占位词 {%s} 不在词表（%s）", word, condxVocabHint)
-		}
-		if err := noteIDPair(word, en); err != nil {
-			return "", nil, nil, nil, err
-		}
-		if (word == "键" || word == "公共段") && !opts.allowKey {
-			return "", nil, nil, nil, fmt.Errorf("模板占位词 {公共段} 仅适用于序列成员格式")
-		}
-		if word == "任意" {
-			// 非引用吞位词：非捕获吞位段、可重复、不进捕获组清单（提取
-			// 引用 any 会被未声明捕获名校验拒绝——词法天然保证只作消费）。
-			// 末位吞位段可空——[{词}]{任意} 一类模板须同时命中「首组+尾」
-			// 与「单组整名（尾空）」两类形态；中位吞位段保持非空。
-			// 中位吞位段惰性化（2026-11-04 终审拍板）：贪婪版会抢占后邻
-			// 类词/重复段的满足位，与 default 填充段让位原则同源。
-			// 括号包裹的 {任意}（前字面段以开括号收尾且后字面段以其配对
-			// 闭括号起首）编译为排除该闭括号的非空类（2026-11-04 终审
-			// 修复批）：旧通配段可跨括号组吞并，与填充段抢占同族缺陷；
-			// 类化后前邻惰性 span 经回溯扩到预期区间（workset 目录段
-			// 组合「{集名} [{任意}]」形态依赖此锚定收界）。同对嵌套在
-			// 首个闭括号处截断，与括号排除捕获类同口径（已知词法边界）。
-			nextLit := ""
-			if i+1 < len(tokens) {
-				nextLit = tokens[i+1].literal
-			}
-			if pendingCloser != 0 && strings.HasPrefix(nextLit, string(pendingCloser)) {
-				sb.WriteString("(?:[^" + string(pendingCloser) + "]+)")
-				continue
-			}
-			if i == len(tokens)-1 {
-				sb.WriteString("(?:.*)")
-			} else {
-				sb.WriteString("(?:.+?)")
-			}
-			continue
-		}
-		posName, perr := condxPosOccur(occ, word, en)
-		if perr != nil {
-			return "", nil, nil, nil, perr
-		}
-		captures = append(captures, posName)
-		captureIdx++
-		if word == "序号" {
-			hasSeq = true
-		}
-		sb.WriteString("(?P<" + posName + ">")
-		switch {
-		case condxAlnum[word]:
-			sb.WriteString("[0-9A-Za-z]+")
-		case condxDigits[word]:
-			sb.WriteString("[0-9]+")
-		case pendingCloser != 0:
-			// 括号感知捕获类：前字面段以开括号收尾时排除配对闭括号——括号内
-			// 名不跨界吞并后续括号组，多组名对 [{词}] 宁缺不命中，首组表达
-			// 由末位 {任意} 吞尾承载（[{词}]{任意}）。字符级排除无计数能力：
-			// 同对嵌套（如 [a[b]]）在首个闭括号处截断、捕获 a[b，与组界扫描
-			// 的最外层组界分歧，属已知词法边界。
-			sb.WriteString("[^" + string(pendingCloser) + "]+")
-		default:
-			// 惰性段 .+?（2026-11-04 终审拍板：填充段让位一切占位词）：
-			// leftmost-first 下取最短，后邻字面段/类词/重复段先取满足位——
-			// 值可含下划线等分隔符（如 kpop_dancer_wg），多值并合时由后邻
-			// 结构吞余段；尾随类词（字母数字类/日期数字类，类锚定不惰性化）
-			// 仍经回溯取到尾数（{标题}_{序号} 对 A_B_123 → 序号=123）。
-			sb.WriteString(".+?")
-		}
-		sb.WriteString(")")
-	}
-	if opts.requireSeq && !hasSeq {
-		return "", nil, nil, nil, fmt.Errorf("序列成员格式必须包含 {序号}")
-	}
-	// 序列模板空键守卫：可选词位捕获不进成套键，{序号} 之外再无必选取值词时
-	// 键恒为空串——同目录内一切命中文件同键并套。可选词位此前在序列模板整体
-	// 被拒，存量档案不含此形态，守卫只拦含可选词位的新书写；{公共段} 一类
-	// 必选键段词照常满足守卫。
-	if opts.requireSeq && len(optCaptures) > 0 {
-		optSet := make(map[string]bool, len(optCaptures))
-		for _, name := range optCaptures {
-			optSet[name] = true
-		}
-		hasMandatoryKeyWord := false
-		for _, name := range captures {
-			if !optSet[name] && condxRepeatEnOfCapture(name) != "seq" {
-				hasMandatoryKeyWord = true
-				break
-			}
-		}
-		if !hasMandatoryKeyWord {
-			return "", nil, nil, nil, fmt.Errorf("序列成员格式的成套键为空：可选词位不参与成套键，{序号} 之外须至少保留一个必选取值词（或 {公共段}），否则同目录内所有命中文件会并成一套")
-		}
-	}
-	sb.WriteString("$")
-	return sb.String(), captures, repeats, optCaptures, nil
+	return compileCondxSyntax(root, slots)
 }
 
 // dirTplSegment 多段目录模板的单段推导产物：段锚定正则（^…$，匹配单个目录
@@ -937,8 +376,15 @@ type dirSegGap struct {
 // 段内词法，由既有词表校验处置）。单段（无分隔符）返回单段切片、段距序列
 // 为空——调用方走现行单段路径零变化。
 func splitDirTplSegments(tpl string) ([]string, []dirSegGap, error) {
+	segs, gaps, _, err := splitDirTplSegmentsAt(tpl)
+	return segs, gaps, err
+}
+
+func splitDirTplSegmentsAt(tpl string) ([]string, []dirSegGap, []int, error) {
 	var segs []string
 	var gaps []dirSegGap
+	offsets := []int{0}
+	offset := 0
 	start := 0
 	i := 0
 	for i < len(tpl) {
@@ -952,8 +398,9 @@ func splitDirTplSegments(tpl string) ([]string, []dirSegGap, error) {
 			j++
 		}
 		slashes := j - i
+		pos := offset + utf8.RuneCountInString(tpl[start:i]) + 1
 		if slashes > 2 {
-			return nil, nil, fmt.Errorf("目录模板在 %d 个连斜杠处存在空段：相邻分隔符之间没有目录名", slashes)
+			return nil, nil, nil, condxSyntaxErr(pos, "目录模板在 %d 个连斜杠处存在空段：相邻分隔符之间没有目录名", slashes)
 		}
 		gap := dirSegGap{N: 1}
 		k := j
@@ -967,7 +414,7 @@ func splitDirTplSegments(tpl string) ([]string, []dirSegGap, error) {
 			if m > j+1 && m < len(tpl) && tpl[m] == '}' {
 				n, aerr := strconv.Atoi(tpl[j+1 : m])
 				if aerr != nil || n < 1 {
-					return nil, nil, fmt.Errorf("目录模板层距记号 /{%s} 无效：层距须为 ≥1 的整数（紧邻写 /、之下任意层写 //）", tpl[j+1:m])
+					return nil, nil, nil, condxSyntaxErr(pos, "目录模板层距记号 /{%s} 无效：层距须为 ≥1 的整数（紧邻写 /、之下任意层写 //）", tpl[j+1:m])
 				}
 				gap.N = n
 				k = m + 1
@@ -977,25 +424,27 @@ func splitDirTplSegments(tpl string) ([]string, []dirSegGap, error) {
 			gap = dirSegGap{Any: true}
 		}
 		if i == 0 {
-			return nil, nil, fmt.Errorf("目录模板不得以分隔符开头：首段之前没有目录名")
+			return nil, nil, nil, condxSyntaxErr(pos, "目录模板不得以分隔符开头：首段之前没有目录名")
 		}
 		if tpl[start:i] == "" {
-			return nil, nil, fmt.Errorf("目录模板存在空段：相邻分隔符之间没有目录名")
+			return nil, nil, nil, condxSyntaxErr(pos, "目录模板存在空段：相邻分隔符之间没有目录名")
 		}
 		if k >= len(tpl) {
-			return nil, nil, fmt.Errorf("目录模板不得以分隔符结尾：末段之后没有目录名")
+			return nil, nil, nil, condxSyntaxErr(pos, "目录模板不得以分隔符结尾：末段之后没有目录名")
 		}
 		segs = append(segs, tpl[start:i])
 		gaps = append(gaps, gap)
+		offset += utf8.RuneCountInString(tpl[start:k])
+		offsets = append(offsets, offset)
 		start = k
 		i = k
 	}
 	last := tpl[start:]
 	if len(segs) == 0 {
-		return []string{last}, nil, nil
+		return []string{last}, nil, offsets, nil
 	}
 	segs = append(segs, last)
-	return segs, gaps, nil
+	return segs, gaps, offsets, nil
 }
 
 // deriveDirTplSegments 多段目录模板逐段推导（段内词表/量词/可选词位/惰性段
@@ -1003,14 +452,13 @@ func splitDirTplSegments(tpl string) ([]string, []dirSegGap, error) {
 // 连续编号，段内出现序与段序拼接即整条书写序），返回段模式序列+段距序列。
 // 单段模板等价于 deriveCondxTemplate。
 func deriveDirTplSegments(tpl string) ([]dirTplSegment, []dirSegGap, error) {
-	segs, gaps, err := splitDirTplSegments(tpl)
+	segs, gaps, slots, err := parseDirCondxSyntax(tpl)
 	if err != nil {
 		return nil, nil, err
 	}
-	st := &deriveState{occ: make(map[string]int)}
 	out := make([]dirTplSegment, 0, len(segs))
 	for _, seg := range segs {
-		expr, captures, repeats, _, err := deriveCondxTemplateState(seg, deriveOpts{}, st)
+		expr, captures, repeats, _, err := compileCondxSyntax(seg, slots)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1435,7 +883,15 @@ func compileCondx(c *Condx, ordinal int) (Pattern, error) {
 // compileFileCondx 编译文件主体：格式模板 + fileExt（并入主体）+ 父目录两式
 // （并列子式）；fileSizeMin 显式拒绝（扫描快照数据缺口）。
 func compileFileCondx(c *Condx) (Pattern, error) {
-	expr, captures, repeats, _, err := deriveCondxTemplate(c.Format.Tpl, deriveOpts{})
+	var expr string
+	var captures []string
+	var repeats []condxRepeatDesc
+	var err error
+	if c.Format.Mode == CondxFormatContains {
+		expr, err = deriveCondxContains(c.Format.Word)
+	} else {
+		expr, captures, repeats, _, err = deriveCondxTemplate(c.Format.Tpl, deriveOpts{})
+	}
 	if err != nil {
 		return nil, err
 	}

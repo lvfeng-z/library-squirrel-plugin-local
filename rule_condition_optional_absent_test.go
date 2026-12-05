@@ -61,7 +61,7 @@ func TestBindCondxCapturesAbsentSkip(t *testing.T) {
 // TestCondxOptionalAbsentExtraction 提取面：FromCapture 引用缺席可选词 → 零绑定
 // → 零声明（缺席不产空值声明）。在场形态对照产出取值。
 func TestCondxOptionalAbsentExtraction(t *testing.T) {
-	rule := refFileRowRule(t, "rule-absent", "x{作者?}y", nil, []ExtractionAction{
+	rule := refFileRowRule(t, "rule-absent", "x{{作者}?}y", nil, []ExtractionAction{
 		{Dimension: DimAuthor, From: FromCapture, CaptureName: "author", Row: 1},
 	})
 	in := &MatchInput{FileName: "xy.jpg", RelPath: "xy.jpg"}
@@ -83,8 +83,8 @@ func TestCondxOptionalAbsentExtraction(t *testing.T) {
 // 文件行可选作者缺席，文件行相等小标把作者与目录行标签比对。
 func TestCondxOptionalAbsentBadgeGate(t *testing.T) {
 	rows := []CondxRow{
-		{Condition: &Condx{Target: CondxTargetDir, Format: condxTpl("Artist[{标签?}]")}},
-		{Connector: "and", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("x{作者?}y"),
+		{Condition: &Condx{Target: CondxTargetDir, Format: condxTpl("Artist{[{标签}]?}")}},
+		{Connector: "and", Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("x{{作者}?}y"),
 			Badges: []CondxBadge{{Placeholder: "作者", Kind: CondxBadgeEqual, AgainstRow: 1, AgainstPh: "标签"}}}},
 	}
 	p, err := compileCondxRows(rows)
@@ -100,7 +100,7 @@ func TestCondxOptionalAbsentBadgeGate(t *testing.T) {
 // TestCondxOptionalAbsentWhenCondition when 面：引用缺席可选词的条件操作数取不到
 // 值（ok=false）→ 比较为假 → 动作不产出；不能把缺席当空串去参与相等比较。
 func TestCondxOptionalAbsentWhenCondition(t *testing.T) {
-	rule := refFileRowRule(t, "rule-when", "x{作者?}y", nil, []ExtractionAction{
+	rule := refFileRowRule(t, "rule-when", "x{{作者}?}y", nil, []ExtractionAction{
 		{Dimension: DimTitle, From: FromConstant, Constant: "when产出",
 			When: refEqExpr("r1.author", "")},
 	})
@@ -115,7 +115,7 @@ func TestCondxOptionalAbsentWhenCondition(t *testing.T) {
 // TestCondxOptionalAbsentRefCapture 作用域接线面：供给方的可选词缺席 → 供给方
 // 捕获快照无该限定键 → 消费规则 refCapture 来源缺失零声明。
 func TestCondxOptionalAbsentRefCapture(t *testing.T) {
-	provider := refDirRowRule(t, "provider-absent", "x{作者?}y", nil, nil)
+	provider := refDirRowRule(t, "provider-absent", "x{{作者}?}y", nil, nil)
 	consumer := refDirRowRule(t, "consumer-absent", "{集名}", []CondxAttach{refScopeAttach("provider-absent", 1)},
 		[]ExtractionAction{
 			{Dimension: DimAuthor, From: FromRefCapture, RefRule: "provider-absent", CaptureName: "author", Row: 1},

@@ -499,12 +499,6 @@ func (m *SessionManager) markScopedAssignments(root string, scope []*SnapFile) e
 // 分隔符的非空类，其余用非点起头的非空正文段（与内置惯例同形）。仅泛化值出现
 // 在文件名中的维度（未出现在文件名中的维度维持会话赋值承载，不作为常量烧入
 // 文件名形态规则——避免把特异性值普适化）。
-// condxTemplateBraceOK 模板词法守卫：字面段/值含花括号会被占位词词法误读，
-// 返回假（调用方报「无法模板化」拒绝生成，宁缺勿错）。
-func condxTemplateBraceOK(s string) bool {
-	return !strings.ContainsAny(s, "{}")
-}
-
 // condxWordOfDim 赋值维度 → v4 占位词（词表封闭：标签仅一位）。
 func condxWordOfDim(dim MetadataDimension) (string, bool) {
 	switch dim {
@@ -553,10 +547,6 @@ func buildFilenameShapeRule(relPath, fileName string, assign *SessionAssignment)
 		if ref.value == "" {
 			continue
 		}
-		if !condxTemplateBraceOK(ref.value) {
-			return RuleEntry{}, ArchiveWriteGeneralize, fmt.Errorf(
-				"赋值值 %q 含花括号，与格式模板词法冲突，无法按文件名形态泛化", ref.value)
-		}
 		idx := strings.Index(base, ref.value)
 		if idx < 0 {
 			continue
@@ -584,18 +574,14 @@ func buildFilenameShapeRule(relPath, fileName string, assign *SessionAssignment)
 	}
 	slots = kept
 
-	// v4 模板拼接：字面段原样、值位落占位词（行1=文件目标行；捕获段语义由
+	// v4 模板拼接：字面段转义、值位落占位词（行1=文件目标行；捕获段语义由
 	// 贪婪回溯承载——右闭分隔符不再需要排除类，字面段锚定即切分）。
 	var tpl strings.Builder
 	cursor := 0
 	extractions := make([]ExtractionAction, 0, len(slots))
 	for _, slot := range slots {
 		literal := base[cursor:slot.start]
-		if !condxTemplateBraceOK(literal) {
-			return RuleEntry{}, ArchiveWriteGeneralize, fmt.Errorf(
-				"文件名 %q 的字面段 %q 含花括号，与格式模板词法冲突，无法泛化", fileName, literal)
-		}
-		tpl.WriteString(literal)
+		tpl.WriteString(escapeCondxLiteral(literal))
 		tpl.WriteString("{" + slot.word + "}")
 		cursor = slot.end
 		extractions = append(extractions, ExtractionAction{
@@ -603,11 +589,7 @@ func buildFilenameShapeRule(relPath, fileName string, assign *SessionAssignment)
 		})
 	}
 	tail := base[cursor:]
-	if !condxTemplateBraceOK(tail) {
-		return RuleEntry{}, ArchiveWriteGeneralize, fmt.Errorf(
-			"文件名 %q 的字面段 %q 含花括号，与格式模板词法冲突，无法泛化", fileName, tail)
-	}
-	tpl.WriteString(tail)
+	tpl.WriteString(escapeCondxLiteral(tail))
 
 	rows := []CondxRow{{Condition: &Condx{
 		Target: CondxTargetFile,
@@ -639,10 +621,6 @@ func buildDirLayerRule(relPath, dirRelKey string, assign *SessionAssignment) (Ru
 	}
 	segments := strings.Split(dirRelKey, "/")
 	parent := segments[len(segments)-1]
-	if !condxTemplateBraceOK(parent) {
-		return RuleEntry{}, ArchiveWriteGeneralize, fmt.Errorf(
-			"目录名 %q 含花括号，与格式模板词法冲突，无法按目录层泛化", parent)
-	}
 
 	type dimValue struct {
 		dim      MetadataDimension
@@ -678,7 +656,7 @@ func buildDirLayerRule(relPath, dirRelKey string, assign *SessionAssignment) (Ru
 	}
 	rows := []CondxRow{{Condition: &Condx{
 		Target: CondxTargetDir,
-		Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: parent},
+		Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: escapeCondxLiteral(parent)},
 	}}}
 	pattern, err := CompileRuleConditions(rows)
 	if err != nil {
@@ -736,9 +714,9 @@ func buildSequenceRule(relPath, fileName, groupKey string, group *SnapGroup) (Ru
 
 // seqMemberTemplateOf 由样本成员名推导 v4 序列成员模板：返回 (模板, 形态名, 错误)。
 // 结构形态群：键段=形态键提取式在样本上的命中段、序号段=形态序号提取式命中段，
-// 段外文本原样入字面段；规则定群群：{公共段}盖住公共前缀、尾缀数字段（含可选
-// 包裹符）入 {序号}。字面段含花括号、两段重叠或提取式不中样本时回退前缀路径；
-// 前缀路径再失败（无尾缀数字/花括号冲突）返回错误。
+// 段外文本转义为字面段；规则定群群：{公共段}盖住公共前缀、尾缀数字段（含可选
+// 包裹符）入 {序号}。两段重叠或提取式不中样本时回退前缀路径；
+// 前缀路径再失败（无尾缀数字）返回错误。
 func seqMemberTemplateOf(base, groupKey string, group *SnapGroup) (string, string, error) {
 	if group != nil && group.FormName != "" && group.FormKeyExpr != "" && group.FormSeqExpr != "" {
 		if tpl, ok, err := seqTemplateFromForm(base, group.FormKeyExpr, group.FormSeqExpr); err != nil {
@@ -783,9 +761,6 @@ func seqTemplateFromForm(base, keyExpr, seqExpr string) (string, bool, error) {
 // seqTemplateFromPrefix 前缀路径：{公共段}盖住公共前缀字面（群组键=前缀，集命名
 // 沿用），尾缀数字（可含单侧包裹符）为 {序号}。
 func seqTemplateFromPrefix(base, groupKey string) (string, error) {
-	if !condxTemplateBraceOK(groupKey) {
-		return "", fmt.Errorf("群前缀 %q 含花括号，与格式模板词法冲突", groupKey)
-	}
 	if !strings.HasPrefix(base, groupKey) {
 		return "", fmt.Errorf("样本 %q 不以群前缀 %q 开头，无法推导成员模板", base, groupKey)
 	}
@@ -800,10 +775,10 @@ func seqTemplateFromPrefix(base, groupKey string) (string, error) {
 	closeS, closeE := span(4)
 	var tpl strings.Builder
 	tpl.WriteString("{公共段}")
-	tpl.WriteString(rest[midS:midE])
-	tpl.WriteString(rest[openS:openE])
+	tpl.WriteString(escapeCondxLiteral(rest[midS:midE]))
+	tpl.WriteString(escapeCondxLiteral(rest[openS:openE]))
 	tpl.WriteString("{序号}")
-	tpl.WriteString(rest[closeS:closeE])
+	tpl.WriteString(escapeCondxLiteral(rest[closeS:closeE]))
 	return tpl.String(), nil
 }
 
@@ -814,18 +789,12 @@ func condxTemplateFromSpans(base string, spans [][2]int, words []string) (string
 	cursor := 0
 	for i, span := range spans {
 		literal := base[cursor:span[0]]
-		if !condxTemplateBraceOK(literal) {
-			return "", fmt.Errorf("字面段 %q 含花括号，与格式模板词法冲突", literal)
-		}
-		tpl.WriteString(literal)
+		tpl.WriteString(escapeCondxLiteral(literal))
 		tpl.WriteString("{" + words[i] + "}")
 		cursor = span[1]
 	}
 	tail := base[cursor:]
-	if !condxTemplateBraceOK(tail) {
-		return "", fmt.Errorf("字面段 %q 含花括号，与格式模板词法冲突", tail)
-	}
-	tpl.WriteString(tail)
+	tpl.WriteString(escapeCondxLiteral(tail))
 	return tpl.String(), nil
 }
 

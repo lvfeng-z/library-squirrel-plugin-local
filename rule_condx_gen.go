@@ -4,9 +4,16 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 )
+
+var condxLiteralEscaper = strings.NewReplacer(
+	`\`, `\\`, "{", `\{`, "}", `\}`, "+", `\+`, "*", `\*`, "|", `\|`, "?", `\?`, ";", `\;`,
+)
+
+func escapeCondxLiteral(text string) string {
+	return condxLiteralEscaper.Replace(text)
+}
 
 // condxWordPool 占位词位分配器：引用位（提取槽/语义位）显式占用——同词重
 // 复占用=词法禁止；泛化消费位不占池（一律 {任意} 吞位词，见 condxVocab）。
@@ -37,44 +44,32 @@ func (p *condxWordPool) Take(word string) bool {
 //   - 剥壳元素=开括号字面 + 占位词（盖内名）+ 闭括号字面（随后续间隙落位）；
 //   - 分隔 run 按原文字面。
 //
-// 字面段含花括号返回错误（词法冲突，调用方降级）；相邻占位词不在本层报错
-// （由条件编译层的 derive 校验承接，调用方以编译失败降级）。
+// 字面段使用模板转义，显式取值区间使用占位词。
 func condxTplFromEls(base string, els []SnapEl, off []int, cs, ce int, spanWord string, wordByEl map[int]string, pool *condxWordPool) (string, error) {
 	var b strings.Builder
-	writeLiteral := func(s string) error {
-		if !condxTemplateBraceOK(s) {
-			return fmt.Errorf("字面段 %q 含花括号，与格式模板词法冲突", s)
-		}
-		b.WriteString(s)
-		return nil
-	}
 	pos := 0
 	lastPlaceholder := false // 前一落位是否占位词（泛化消费位相邻并入判定）
 	// emitEl 单元素落位（泛化消费位词选择 + 剥壳括号留字面）。
-	emitEl := func(i int) error {
+	emitEl := func(i int) {
 		s, e := off[i], off[i+1]
 		if e <= pos {
-			return nil
+			return
 		}
 		el := els[i]
 		if el.Kind == elKindSep {
 			// 分隔 run 与其前残余间隙（前元素内名之后的闭括号等）一并字面。
-			if err := writeLiteral(base[pos:e]); err != nil {
-				return err
-			}
+			b.WriteString(escapeCondxLiteral(base[pos:e]))
 			pos = e
 			lastPlaceholder = false
-			return nil
+			return
 		}
 		if s < pos && pos < e {
 			// 元素前部已被消费（span 覆盖至内名边界后的闭括号残余等）：
 			// 只写残余字面，不再落占位词。
-			if err := writeLiteral(base[pos:e]); err != nil {
-				return err
-			}
+			b.WriteString(escapeCondxLiteral(base[pos:e]))
 			pos = e
 			lastPlaceholder = false
-			return nil
+			return
 		}
 		word, ok := wordByEl[i]
 		_, explicit := wordByEl[i]
@@ -120,41 +115,33 @@ func condxTplFromEls(base string, els []SnapEl, off []int, cs, ce int, spanWord 
 		// 仍可模板化）；显式捕获位相邻仍由编译期相邻占位词校验拒绝。
 		if !explicit && lastPlaceholder && pos == s {
 			pos = e
-			return nil
+			return
 		}
-		if err := writeLiteral(base[pos:covS]); err != nil {
-			return err
-		}
+		b.WriteString(escapeCondxLiteral(base[pos:covS]))
 		b.WriteString("{" + word + "}")
 		pos = covE
 		lastPlaceholder = true
-		return nil
+		return
 	}
 	if spanWord != "" && cs < ce {
 		// span 之前：元素逐一泛化走查（span 首元素的剥壳开括号等残余由
 		// base[pos:cs] 字面段承接）。
 		for i := range els {
 			if off[i+1] <= cs {
-				if err := emitEl(i); err != nil {
-					return "", err
-				}
+				emitEl(i)
 			}
 		}
-		if err := writeLiteral(base[pos:cs]); err != nil {
-			return "", err
-		}
+		b.WriteString(escapeCondxLiteral(base[pos:cs]))
 		b.WriteString("{" + spanWord + "}")
 		pos = ce
 	}
 	for i := range els {
-		if err := emitEl(i); err != nil {
-			return "", err
-		}
+		emitEl(i)
 	}
-	if err := writeLiteral(base[pos:]); err != nil {
-		return "", err
-	}
-	return b.String(), nil
+	b.WriteString(escapeCondxLiteral(base[pos:]))
+	tpl := b.String()
+	_, _, err := parseCondxSyntax(tpl, deriveOpts{})
+	return tpl, err
 }
 
 // condxWordOfSlot 显式捕获槽位 → 占位词（维度词表封闭；标签仅一位——多标签

@@ -1770,19 +1770,13 @@ func workSetAnchorTemplate(repRelPath string, anchor *SetRuleClue) (string, erro
 	if dirName == "" {
 		return "", fmt.Errorf("成员路径上无第 %d 层目录，目录锚定 %q 无法指派", n, anchor.Ref)
 	}
-	tpl := dirName
-	literalOK := condxTemplateBraceOK(dirName)
+	tpl := escapeCondxLiteral(dirName)
 	if anchor.Kind == structClueDirLevelStripped {
 		shell, inner, ok := stripShell(dirName)
 		if !ok || inner != anchor.Value {
 			return "", fmt.Errorf("目录锚定的剥壳线索 %q 与成员所在目录 %q 不符", anchor.Ref, dirName)
 		}
-		tpl = shell.Prefix + "{任意}" + shell.Suffix
-		// 花括号守卫只对字面段（structDirPlan 同款）：{任意} 为合法占位词。
-		literalOK = condxTemplateBraceOK(shell.Prefix) && condxTemplateBraceOK(shell.Suffix)
-	}
-	if !literalOK {
-		return "", fmt.Errorf("目录锚定名 %q 含花括号，与格式模板词法冲突", dirName)
+		tpl = escapeCondxLiteral(shell.Prefix) + "{任意}" + escapeCondxLiteral(shell.Suffix)
 	}
 	return tpl, nil
 }

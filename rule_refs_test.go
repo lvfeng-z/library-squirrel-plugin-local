@@ -183,12 +183,12 @@ func TestPlainProfileSerializesNoRefs(t *testing.T) {
 	}
 }
 
-// refsRepeatMember 构造带重复段词条件行的规则：模板 {标题}_{标签+;_}，模式由
+// refsRepeatMember 构造带重复段词条件行的规则：模板 {标题}_{{标签}+;_}，模式由
 // CompileRuleConditions 编译（rowPrefixed v4 形态；重复段词声明 r1.tag 供
 // 引用禁区用例消费）。
 func refsRepeatMember(t *testing.T, id string) RuleEntry {
 	t.Helper()
-	rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标题}_{标签+;_}")}}}
+	rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标题}_{{标签}+;_}")}}}
 	pat, err := CompileRuleConditions(rows)
 	if err != nil {
 		t.Fatalf("重复段词条件行应可编译: %v", err)
@@ -249,7 +249,7 @@ func TestRefsRepeatWordReferenceForbidden(t *testing.T) {
 	})
 
 	t.Run("作用域接线refCapture引用供给方重复段词拒载", func(t *testing.T) {
-		repeatProvider := refDirRowRule(t, "provider-repeat", "Tags({标签+})", nil, nil)
+		repeatProvider := refDirRowRule(t, "provider-repeat", "Tags{({标签})+}", nil, nil)
 		consumer := scopeRuleJSON("consumer", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach("provider-repeat", 1)})},
 			[]ExtractionAction{{Dimension: DimTag, From: FromRefCapture, RefRule: "provider-repeat", CaptureName: "tag", Row: 1}})
 		profile, errs := ParseProfile(refsProviderConsumerJSON(t, repeatProvider, consumer))
@@ -261,7 +261,7 @@ func TestRefsRepeatWordReferenceForbidden(t *testing.T) {
 	})
 
 	t.Run("作用域接线when限定名引用供给方重复段词拒载", func(t *testing.T) {
-		repeatProvider := refDirRowRule(t, "provider-repeat", "Tags({标签+})", nil, nil)
+		repeatProvider := refDirRowRule(t, "provider-repeat", "Tags{({标签})+}", nil, nil)
 		consumer := scopeRuleJSON("consumer", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach("provider-repeat", 1)})},
 			[]ExtractionAction{{
 				Dimension: DimTitle, From: FromParentDir,
@@ -296,11 +296,11 @@ func TestRefsRepeatWordReferenceForbidden(t *testing.T) {
 	})
 }
 
-// multiOccurRepeatMember 构造位次分立的重复段成员规则：模板 {标签}_[{标签+}]
+// multiOccurRepeatMember 构造位次分立的重复段成员规则：模板 {标签}_{[{标签}]+; }
 // （位1 单值 tag、位2 重复段 tag__2），供三面禁引按位锚定用例消费。
 func multiOccurRepeatMember(t *testing.T, id string) RuleEntry {
 	t.Helper()
-	rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标签}_[{标签+}]")}}}
+	rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标签}_{[{标签}]+; }")}}}
 	pat, err := CompileRuleConditions(rows)
 	if err != nil {
 		t.Fatalf("多位重复段条件行应可编译: %v", err)
@@ -338,7 +338,7 @@ func TestMultiOccurRepeatThreeFaceForbidden(t *testing.T) {
 	})
 
 	t.Run("作用域接线refCapture引用供给方位2重复段拒载", func(t *testing.T) {
-		provider := refDirRowRule(t, "mo-provider", "{标签}_[{标签+}]", nil, nil)
+		provider := refDirRowRule(t, "mo-provider", "{标签}_{[{标签}]+; }", nil, nil)
 		consumer := scopeRuleJSON("mo-consumer-ref", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach("mo-provider", 1)})},
 			[]ExtractionAction{
 				{Dimension: DimTag, From: FromRefCapture, RefRule: "mo-provider", CaptureName: "tag__2", Row: 1},
@@ -354,7 +354,7 @@ func TestMultiOccurRepeatThreeFaceForbidden(t *testing.T) {
 	})
 
 	t.Run("作用域接线when限定名引用供给方位2重复段拒载", func(t *testing.T) {
-		provider := refDirRowRule(t, "mo-provider", "{标签}_[{标签+}]", nil, nil)
+		provider := refDirRowRule(t, "mo-provider", "{标签}_{[{标签}]+; }", nil, nil)
 		consumer := scopeRuleJSON("mo-consumer-when", []CondxRow{scopeDirRow("{集名}", []CondxAttach{refScopeAttach("mo-provider", 1)})},
 			[]ExtractionAction{{
 				Dimension: DimTitle, From: FromConstant, Constant: "x",
@@ -397,7 +397,7 @@ func TestMultiOccurRepeatThreeFaceForbidden(t *testing.T) {
 		// 三面构造期已拒（上路三例）；此处锚求值层防御语义：位2 重复段 0+
 		// 缺席＝零绑定，引用取不到值＝条件不成立（when 面）/零产出（提取
 		// 面），不报错。
-		rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标签}_[{标签*}]")}}}
+		rows := []CondxRow{{Condition: &Condx{Target: CondxTargetFile, Format: condxTpl("{标签}_{[{标签}]*; }")}}}
 		pat, err := CompileRuleConditions(rows)
 		if err != nil {
 			t.Fatalf("0+ 多位条件行应可编译: %v", err)

@@ -146,9 +146,9 @@ func findSpecByRole(specs []*sdkdto.StoreSpec, role string) *sdkdto.StoreSpec {
 // 不可达历史代码，本测锚定其行为不回归。）
 func TestClassifyDirAbsorbsAnswerAsQnaRule(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "作者目录"), 0o755)
-	writeFile(t, filepath.Join(root, "作者目录", "a.png"), "a")
-	dirName := "作者目录"
+	os.MkdirAll(filepath.Join(root, "图{甲}"), 0o755)
+	writeFile(t, filepath.Join(root, "图{甲}", "a.png"), "a")
+	dirName := "图{甲}"
 
 	ctx := newQnaStubCtx(nil, map[string]*ClassifyResponse{
 		dirName: {Meanings: []PathMeaning{{Type: "localAuthor", Name: "首答作者"}}},
@@ -180,8 +180,13 @@ func TestClassifyDirAbsorbsAnswerAsQnaRule(t *testing.T) {
 	}
 	if len(rule.Conditions) != 1 || rule.Conditions[0].Condition == nil ||
 		rule.Conditions[0].Condition.Target != CondxTargetDir ||
-		rule.Conditions[0].Condition.Format.Tpl != dirName {
+		rule.Conditions[0].Condition.Format.Tpl != `图\{甲\}` {
 		t.Fatalf("行 1 应为目录名 %q 整名字面模板，实得 %+v", dirName, rule.Conditions)
+	}
+	for _, dir := range []string{dirName, "图甲"} {
+		if got := rule.Pattern.Evaluate(&MatchInput{FileName: "a.png", DirNames: []string{dir}}, nil, &ParseContext{}); got != (dir == dirName) {
+			t.Fatalf("重载问答规则后目录 %q 命中=%v", dir, got)
+		}
 	}
 	if rowRule.Ordinal != 1 {
 		t.Fatalf("目录行应锚定行 1，实得 %#v", rowRule)
