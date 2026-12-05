@@ -94,7 +94,7 @@ func TestWorkIdentityPathParsers(t *testing.T) {
 func TestLocalWorkIdentityOfStableAndDistinct(t *testing.T) {
 	dir := t.TempDir()
 	p1 := writeFile(t, filepath.Join(dir, "b01.png"), "same-bytes")
-	p2 := writeFile(t, filepath.Join(dir, "c01.png"), "same-bytes")
+	p2 := writeFile(t, filepath.Join(dir, "b01.pnf"), "same-bytes")
 	if err := os.MkdirAll(filepath.Join(dir, "另一卷内"), 0o755); err != nil {
 		t.Fatalf("建目录失败: %v", err)
 	}
@@ -115,7 +115,18 @@ func TestLocalWorkIdentityOfStableAndDistinct(t *testing.T) {
 		t.Fatalf("解析身份失败: %v", err)
 	}
 	if id2 == id1 {
-		t.Fatalf("同内容不同文件应各有独立 ID（验收1），实得同 %q", id1)
+		t.Fatalf("仅文件名末字符不同的文件应各有独立 ID，实得同 %q", id1)
+	}
+	key1, err := workIdentityCompareKey(p1)
+	if err != nil {
+		t.Fatalf("解析第一个文件的比较键失败: %v", err)
+	}
+	key2, err := workIdentityCompareKey(p2)
+	if err != nil {
+		t.Fatalf("解析第二个文件的比较键失败: %v", err)
+	}
+	if key1 == key2 {
+		t.Fatal("仅文件名末字符不同的文件应各有独立比较键")
 	}
 	id3, err := resolveLocalWorkID(p3)
 	if err != nil {
@@ -243,11 +254,11 @@ func TestCreateWorkInfoPayloadWorkIDVersionRules(t *testing.T) {
 	}
 }
 
-// TestCreateSameContentWorksIndependentPathIdentity 验收1 的创建流插件断言：
+// TestLocalWorkIdentityCreateSameContentWorks 验收1 的创建流插件断言：
 // 同内容两件（样本形态 b01.png/c01.png）同批创建成功、各有独立路径型作品 ID、
 // 轨道内容哈希仍相同（内容校验面保留）、载荷固化的 workId 与子行应答同源同值；
 // 同夹具换新拉取器再跑一轮（重复扫描/重启形态）ID 逐位不变（验收2）。
-func TestCreateSameContentWorksIndependentPathIdentity(t *testing.T) {
+func TestLocalWorkIdentityCreateSameContentWorks(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, root+"/画集/b01.png", "same-bytes")
 	writeTestFile(t, root+"/画集/c01.png", "same-bytes")

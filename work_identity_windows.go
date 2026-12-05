@@ -115,8 +115,8 @@ func finalPathByHandle(handle uintptr) (string, error) {
 		if n == 0 {
 			return "", fmt.Errorf("GetFinalPathNameByHandleW 失败: %v", callErr)
 		}
-		if int(n) <= len(buf) {
-			return syscall.UTF16ToString(buf[:n-1]), nil // n 含终止 NUL
+		if int(n) < len(buf) {
+			return syscall.UTF16ToString(buf[:n]), nil // 成功时 n 不含终止 NUL
 		}
 		buf = make([]uint16, n) // 重试：返回值=所需长度（含 NUL）
 	}
