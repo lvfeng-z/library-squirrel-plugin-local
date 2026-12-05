@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
@@ -1584,27 +1586,29 @@ func (res *structureMatchResult) applyWorkDeclarations(files []ScanFile, rules [
 	}
 }
 
-// resolveStructConflicts 冲突归组（按规范化主导文件身份）：对规则候选的主导文件
-// 逐个经 resolve 生成与本地作品 ID 同源的实际身份比较键，同键候选汇集一组
-// （组序=身份键首见序、组内候选按作品清单序）；解析失败的候选记入未识别清单
-// 并保留具体源路径（数据面——单文件候选与规则候选无共享主导的可能〔范围表
-// 排除面〕，不参与归组）。files 为匹配面（与文件行注记同序，主导文件按相对
-// 路径回取扫描完整路径）。
+// 不同库的识别归组共享进程内查询名额。
+var structConflictQuerySlots = make(chan struct{}, 4)
+
 func (res *structureMatchResult) resolveStructConflicts(files []ScanFile, resolve func(fullPath string) (string, error)) {
+	res.resolveStructConflictsWithProgress(files, resolve, structConflictQuerySlots, nil)
+}
+
+// 按扫描完整路径复用结果，再按原候选顺序登记实际身份与查询错误。
+func (res *structureMatchResult) resolveStructConflictsWithProgress(files []ScanFile, resolve func(string) (string, error), slots chan struct{}, progress func(done, total int)) (identityQueries, reusedResults, failedQueries int) {
 	if res == nil || resolve == nil {
-		return
+		return 0, 0, 0
 	}
 	idxByRel := make(map[string]int, len(files))
 	for i := range files {
 		idxByRel[files[i].RelPath] = i
 	}
-	type group struct {
-		key    string
-		cands  []string
-		placed bool
+	type candidateQuery struct {
+		work  int
+		query int
 	}
-	var order []string
-	groups := make(map[string]*group)
+	var candidates []candidateQuery
+	var paths []string
+	queryByPath := make(map[string]int)
 	for wi := range res.Works {
 		w := &res.Works[wi]
 		if w.RuleID == "" {
@@ -1618,28 +1622,89 @@ func (res *structureMatchResult) resolveStructConflicts(files []ScanFile, resolv
 		if full == "" {
 			continue // 匹配面无扫描完整路径（无定位面的防御形态），不归组
 		}
-		key, err := resolve(full)
-		if err != nil {
+		query, exists := queryByPath[full]
+		if !exists {
+			query = len(paths)
+			queryByPath[full] = query
+			paths = append(paths, full)
+		}
+		candidates = append(candidates, candidateQuery{work: wi, query: query})
+	}
+	if len(paths) == 0 {
+		return 0, 0, 0
+	}
+	results := queryStructConflictIdentities(paths, resolve, slots, progress)
+	for _, result := range results {
+		if result.err != nil {
+			failedQueries++
+		}
+	}
+	var order []string
+	groups := make(map[string][]string)
+	for _, candidate := range candidates {
+		w := &res.Works[candidate.work]
+		result := results[candidate.query]
+		if result.err != nil {
 			res.Unresolved = append(res.Unresolved, structureUnresolvedCandidate{
-				CandidateKey: w.Key, MainFile: w.MainFile, SourcePath: full, Reason: err.Error(),
+				CandidateKey: w.Key, MainFile: w.MainFile, SourcePath: paths[candidate.query], Reason: result.err.Error(),
 			})
 			continue
 		}
-		g := groups[key]
-		if g == nil {
-			g = &group{key: key}
-			groups[key] = g
-			order = append(order, key)
+		if groups[result.key] == nil {
+			order = append(order, result.key)
 		}
-		g.cands = append(g.cands, w.Key)
+		groups[result.key] = append(groups[result.key], w.Key)
 	}
 	for _, key := range order {
 		g := groups[key]
-		if len(g.cands) < 2 {
+		if len(g) < 2 {
 			continue // 组内唯一候选无争用，不落冲突组
 		}
-		res.Conflicts = append(res.Conflicts, structureConflictGroup{IdentityKey: key, CandidateKeys: g.cands})
+		res.Conflicts = append(res.Conflicts, structureConflictGroup{IdentityKey: key, CandidateKeys: g})
 	}
+	return len(results), len(candidates) - len(results), failedQueries
+}
+
+type structConflictIdentity struct {
+	key string
+	err error
+}
+
+func queryStructConflictIdentities(paths []string, resolve func(string) (string, error), slots chan struct{}, progress func(done, total int)) []structConflictIdentity {
+	results := make([]structConflictIdentity, len(paths))
+	workers := min(len(paths), cap(slots))
+	completed := make(chan struct{}, workers)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	if progress != nil {
+		progress(0, len(paths))
+	}
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(paths) {
+					return
+				}
+				slots <- struct{}{}
+				results[i].key, results[i].err = resolve(paths[i])
+				<-slots
+				completed <- struct{}{}
+			}
+		}()
+	}
+	last := time.Now()
+	for done := 1; done <= len(paths); done++ {
+		<-completed
+		if progress != nil && (done == len(paths) || time.Since(last) >= 100*time.Millisecond) {
+			progress(done, len(paths))
+			last = time.Now()
+		}
+	}
+	wg.Wait()
+	return results
 }
 
 // structureRuleHitFileSets 结构规则命中件集的纯函数投影（决策23 预览命中数的

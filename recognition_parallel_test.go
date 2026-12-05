@@ -15,14 +15,72 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"sync"
 	"testing"
 	"time"
+
+	sdkdto "github.com/lvfeng-z/library-squirrel-sdk/dto"
 )
+
+func TestRecognitionConflictProgress(t *testing.T) {
+	for _, name := range []string{"with-work", "without-work"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			m, ctx := newRecognitionFixture(t, root, nil)
+			ctx.resourceTypes = []*sdkdto.ResourceTypeSpec{videoTypeSpec()}
+			if err := SaveProfile(m.store, &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{smAliasConflictRule()}}); err != nil {
+				t.Fatal(err)
+			}
+			path := "unmatched.txt"
+			if name == "with-work" {
+				path = filepath.Join("video", "clip.mp4")
+			}
+			writeTestFile(t, filepath.Join(root, path), "sample")
+			if err := m.runFullRecognition(root); err != nil {
+				t.Fatal(err)
+			}
+			var counts []int
+			evaluated := false
+			for _, published := range ctx.publishedSnapshot() {
+				if published.topic != workbenchTopicEvent {
+					continue
+				}
+				var evt workbenchFrontendEvent
+				if err := json.Unmarshal([]byte(published.data), &evt); err != nil {
+					t.Fatal(err)
+				}
+				if evt.Kind != workbenchEventRecognitionProgress {
+					continue
+				}
+				switch evt.Phase {
+				case recogPhaseEvaluate:
+					if len(counts) > 0 {
+						t.Fatal("冲突检查后又发布了合并求值进度")
+					}
+					evaluated = evt.Done == evt.Total
+				case recogPhaseConflict:
+					if !evaluated || evt.Total != 1 {
+						t.Fatalf("冲突检查事件顺序或总数错误: %+v", evt)
+					}
+					counts = append(counts, evt.Done)
+				}
+			}
+			var want []int
+			if name == "with-work" {
+				want = []int{0, 1}
+			}
+			if !reflect.DeepEqual(counts, want) {
+				t.Fatalf("冲突检查进度 = %v, want %v", counts, want)
+			}
+		})
+	}
+}
 
 // parallelWorkersMulti 多工作子模式的固定工作子数：与机器核数解耦（低核环境
 // 不令锚点退化为串行路径）；配合夹具体量（文件数越过分块阈值 128、目录数 ≥4）

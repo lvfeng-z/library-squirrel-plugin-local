@@ -5615,3 +5615,94 @@ func TestStructureIncrementalMatchesFullRecognition(t *testing.T) {
 		t.Fatalf("整库轮作品形态不符: %+v", full2.Snapshot.Works)
 	}
 }
+func TestAssignmentIncrementalPreservesScannedConflicts(t *testing.T) {
+	root := t.TempDir()
+	m, ctx := newRecognitionFixture(t, root, nil)
+	ctx.resourceTypes = []*sdkdto.ResourceTypeSpec{videoTypeSpec()}
+	first := smAliasConflictRule()
+	second := first
+	second.ID = "rule-conflict-second"
+	if err := SaveProfile(m.store, &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{first, second}}); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(root, "video", "clip.mp4")
+	writeTestFile(t, video, "video")
+	writeTestFile(t, filepath.Join(root, "assign.txt"), "assignment")
+	if err := m.runFullRecognition(root); err != nil {
+		t.Fatal(err)
+	}
+	foundation := m.cachedFoundation(root)
+	if foundation == nil || !foundation.fromScan || len(foundation.snapshot.Conflicts) != 1 {
+		t.Fatalf("首轮未产生冲突: %+v", foundation)
+	}
+	conflict := foundation.snapshot.Conflicts[0]
+	if _, err := m.ArbitrateConflict(root, conflict.IdentityKey, conflict.CandidateKeys[0]); err != nil {
+		t.Fatal(err)
+	}
+	before, err := m.loadSessionFresh(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Arbitrations) != 1 {
+		t.Fatalf("首轮裁决未保存: %+v", before.Arbitrations)
+	}
+	// 注入实际扫描结果中的路径错误条目。
+	foundation.snapshot.Unresolved = []SnapStructUnresolved{{
+		CandidateKey: "another-candidate", MainFile: "video/missing.mp4", SourcePath: filepath.Join(root, "video", "missing.mp4"), Reason: "missing",
+	}}
+	wantUnresolved := foundation.snapshot.Unresolved[0]
+	if err := os.Remove(video); err != nil {
+		t.Fatal(err)
+	}
+	probes := assignIncrementalTaken.Load()
+	if _, err := m.SetAssignment(root, "assign.txt", SessionAssignment{Title: "assigned"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.runFullRecognition(root); err != nil {
+		t.Fatal(err)
+	}
+	if assignIncrementalTaken.Load() != probes+1 {
+		t.Fatal("已扫描候选未变时应完成赋值增量")
+	}
+	reopened := NewSessionManagerWithStore(ctx, nil, cloneFakeStore(m.store))
+	got, err := reopened.loadSessionFresh(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Arbitrations, before.Arbitrations) ||
+		!reflect.DeepEqual(got.Snapshot.Conflicts, []SnapStructConflict{conflict}) ||
+		!reflect.DeepEqual(got.Snapshot.Unresolved, []SnapStructUnresolved{wantUnresolved}) {
+		t.Fatalf("回读裁决、冲突组、路径错误: %+v %+v %+v", got.Arbitrations, got.Snapshot.Conflicts, got.Snapshot.Unresolved)
+	}
+}
+
+func TestAssignmentIncrementalCandidateMismatchFallsBack(t *testing.T) {
+	for _, mismatch := range []string{"source", "additional"} {
+		t.Run(mismatch, func(t *testing.T) {
+			root := t.TempDir()
+			m, _ := newRecognitionFixture(t, root, nil)
+			recognitionSampleTree(t, root)
+			if err := m.runFullRecognition(root); err != nil {
+				t.Fatal(err)
+			}
+			foundation := m.cachedFoundation(root)
+			switch mismatch {
+			case "source":
+				foundation.fromScan = false
+			default:
+				work := SnapStructWork{Key: "changed-key", RuleID: "changed-rule", MainFile: "changed-main"}
+				foundation.snapshot.Works = append([]SnapStructWork{work}, foundation.snapshot.Works...)
+			}
+			probes := assignIncrementalTaken.Load()
+			if _, err := m.SetAssignment(root, "顶层说明.txt", SessionAssignment{Title: "assigned"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.runFullRecognition(root); err != nil {
+				t.Fatal(err)
+			}
+			if assignIncrementalTaken.Load() != probes || m.cachedFoundation(root) == foundation {
+				t.Fatal("扫描来源或规则候选变化时应回退整库")
+			}
+		})
+	}
+}

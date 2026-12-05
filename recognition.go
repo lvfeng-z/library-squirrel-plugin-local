@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -577,6 +578,7 @@ func (l *previewRuleLayer) guardMatches(profileDigest, evaluatorBuildID string) 
 // 由此放行携带——见 matchesSnapshot）；indep 为规则无关层（本阶段三条建议卡
 // 路径消费），rule 为规则相关件（守卫键分层，后续阶段的求值复用增量消费）。
 type previewFoundation struct {
+	fromScan   bool
 	snapshot   *RecognitionSnapshot
 	fileSetKey string
 	indep      *evalSubstrate
@@ -776,7 +778,7 @@ func mintPreviewFoundation(snapshot *RecognitionSnapshot, harvest *evalHarvest, 
 	} else {
 		rule = freshRuleLayer(harvest, conclusions, liveRels, profileDigest, evaluatorBuildID, libDigest)
 	}
-	return &previewFoundation{snapshot: snapshot, fileSetKey: snapshotFileSetKey(snapshot), indep: buildEvalSubstrate(snapshot), rule: rule}
+	return &previewFoundation{fromScan: true, snapshot: snapshot, fileSetKey: snapshotFileSetKey(snapshot), indep: buildEvalSubstrate(snapshot), rule: rule}
 }
 
 // —— 库内谓词索引构造 ——
@@ -3347,6 +3349,7 @@ const (
 	recogPhaseScan     = "scan"     // 轻量枚举（含增量跳过）
 	recogPhaseIndex    = "index"    // 库内谓词索引构造
 	recogPhaseEvaluate = "evaluate" // 合并求值（档案 ∪ 会话赋值）
+	recogPhaseConflict = "conflict" // 检查作品冲突
 	recogPhaseSave     = "save"     // 快照入会话与状态迁移
 )
 
@@ -3555,7 +3558,7 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 		return false, nil
 	}
 	foundation := m.cachedFoundation(root)
-	if foundation == nil || !foundation.matchesSnapshot(prev) {
+	if foundation == nil || !foundation.fromScan || !foundation.matchesSnapshot(prev) {
 		return false, nil
 	}
 	layer := foundation.rule
@@ -3579,19 +3582,6 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 	policy := AggregateSynthesis(enabledRules)
 	files := sub.files
 	total := len(files)
-	assignIncrementalTaken.Add(1)
-	m.publishRecognitionEvent(&workbenchFrontendEvent{
-		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseScan,
-		Done: total, Total: total,
-	})
-	m.publishRecognitionEvent(&workbenchFrontendEvent{
-		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseIndex,
-		Done: indexSize(lib), Total: indexSize(lib),
-	})
-	m.publishRecognitionEvent(&workbenchFrontendEvent{
-		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
-		Done: 0, Total: total,
-	})
 	// 会话赋值就近解析预计算：与 mergedRecognition 同一构造（目录集=求值面全部
 	// 文件的所属目录键；解析序无关——逐目录 DP）。
 	var assignIdx *assignmentDirIndex
@@ -3677,10 +3667,6 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 			rebuildAt(i)
 		}
 	}
-	m.publishRecognitionEvent(&workbenchFrontendEvent{
-		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
-		Done: total, Total: total,
-	})
 	// 结构匹配段与整库轮同款（合成重放不含规则求值，结构匹配由本段对重建的
 	// 全量结论清单独立重导）；结构匹配只消费既有结论（群归属/元数据），不改写
 	// 合成重放产物。提取求值一步（决策22）在本路径不重跑：基座规则段的原始
@@ -3688,7 +3674,28 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 	// 明，见 applyStructureExtractionConclusions 的追加时点与 freshRuleLayer
 	// 的铸造时点），重跑会重复声明；本轮归集归属与上轮一致（档案指纹闸门——
 	// 规则未变、群归属与赋值无关），结构匹配产物逐位同值。
-	structs := runStructureMatchingOnConclusions(conclusions, files, files, enabledRules, lib, aggTypes, libraryGroupKeysOfConclusions(conclusions))
+	structs := matchStructuresOnConclusions(conclusions, files, files, enabledRules, lib, aggTypes, libraryGroupKeysOfConclusions(conclusions))
+	if !sameRuleWorkCandidates(structs, foundation.snapshot) {
+		return false, nil
+	}
+	assignIncrementalTaken.Add(1)
+	m.publishRecognitionEvent(&workbenchFrontendEvent{
+		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseScan,
+		Done: total, Total: total,
+	})
+	m.publishRecognitionEvent(&workbenchFrontendEvent{
+		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseIndex,
+		Done: indexSize(lib), Total: indexSize(lib),
+	})
+	m.publishRecognitionEvent(&workbenchFrontendEvent{
+		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
+		Done: 0, Total: total,
+	})
+	m.publishRecognitionEvent(&workbenchFrontendEvent{
+		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
+		Done: total, Total: total,
+	})
+
 	// 站点侧元数据回填（CE）：本路径的结构匹配输入面自快照基座重建、不携扫描
 	// 时间与伴随说明正文（零读盘），而档案指纹与文件集身份闸门保证规则与文件
 	// 集未变——作品级站点时间与说明文件正文来源的集简介与上轮同值，按作品键 /
@@ -3708,6 +3715,11 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 		// 快照复原（合成输入侧，见 prevContentDeclarations）。
 		contentCursors: prevCompanionContentCursors(prev),
 	})
+	snapshot.Conflicts = slices.Clone(foundation.snapshot.Conflicts)
+	for i := range snapshot.Conflicts {
+		snapshot.Conflicts[i].CandidateKeys = slices.Clone(snapshot.Conflicts[i].CandidateKeys)
+	}
+	snapshot.Unresolved = slices.Clone(foundation.snapshot.Unresolved)
 	diff := ComputeSnapshotDiff(prev, snapshot)
 	if _, err := m.CompleteRecognitionWithDiff(root, snapshot, diff); err != nil {
 		return true, err
@@ -3729,6 +3741,33 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 		ProfileChanged: m.profileChangedSince(digest),
 	})
 	return true, nil
+}
+
+// sameRuleWorkCandidates 按作品清单顺序核对实际扫描时的规则候选。
+func sameRuleWorkCandidates(structs *structureMatchResult, scanned *RecognitionSnapshot) bool {
+	next := 0
+	for _, work := range structs.Works {
+		if work.RuleID == "" {
+			continue
+		}
+		for next < len(scanned.Works) && scanned.Works[next].RuleID == "" {
+			next++
+		}
+		if next == len(scanned.Works) {
+			return false
+		}
+		prev := scanned.Works[next]
+		if work.Key != prev.Key || work.RuleID != prev.RuleID || work.MainFile != prev.MainFile {
+			return false
+		}
+		next++
+	}
+	for _, work := range scanned.Works[next:] {
+		if work.RuleID != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // enumerateResultOfSnapshot 上次快照 → 赋值增量重算的枚举产物重建（纯组织）：
@@ -4080,8 +4119,26 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	// 产出的内容声明随产物 NoteDecls 携带。库级成套归属索引并入上轮群卡
 	//（跳过复用目录的成员文件行不在本轮结论面，群键自群卡复原——与整库轮
 	// 同一口径）。
-	structs := runStructureMatchingOnConclusions(conclusions, treeScan, treeScan, enabledRules, lib, aggTypes,
+	m.publishRecognitionEvent(&workbenchFrontendEvent{
+		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
+		Done: len(conclusions), Total: len(evalFiles),
+	})
+	structs := matchStructuresOnConclusions(conclusions, treeScan, treeScan, enabledRules, lib, aggTypes,
 		appendLibraryGroupKeysOfSnapshot(libraryGroupKeysOfConclusions(conclusions), prev))
+	conflictStarted := time.Now()
+	identityQueries, reusedResults, failedQueries := structs.resolveStructConflictsWithProgress(treeScan, workIdentityCompareKey, structConflictQuerySlots, func(done, total int) {
+		m.publishRecognitionEvent(&workbenchFrontendEvent{
+			Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseConflict,
+			Done: done, Total: total,
+		})
+	})
+	// Windows 的身份解析每次尝试打开源文件，其他平台只规范化绝对路径。
+	fileOpenAttempts := 0
+	if runtime.GOOS == "windows" {
+		fileOpenAttempts = identityQueries
+	}
+	m.logf("作品冲突检查完成（身份查询 %d 次，源文件打开尝试 %d 次，复用结果 %d 次，查询失败 %d 次，并发上限 %d，耗时 %s）",
+		identityQueries, fileOpenAttempts, reusedResults, failedQueries, cap(structConflictQuerySlots), time.Since(conflictStarted).Round(time.Millisecond))
 	// 配对声明落位（决策26/27 内容声明合成——主文件上的声明走现行合成与赋值
 	// 覆盖，先于提取声明；提取求值一步的重合成以 rawDecls 为底，本步声明随之
 	// 带入）。旧「说明文件自己产声明、按作品挂靠流向」的第二相随声明落位整体
@@ -4091,10 +4148,6 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	// 成员文件（作品集规则取成员作品的主文件）按所引用卡的命中上下文取值产声
 	// 明，并入原始声明重走现行合成与赋值覆盖。
 	applyStructureExtractionConclusions(conclusions, treeScan, structs, enabledRules, sess.Assignments)
-	m.publishRecognitionEvent(&workbenchFrontendEvent{
-		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
-		Done: len(conclusions), Total: len(evalFiles),
-	})
 
 	// 候选分仓判据（会话态目标键，元素8）：ignored/confirmed 清单与确认旁路
 	ignoredTargets := make(map[string]bool, len(sess.IgnoredCandidates))
@@ -4162,9 +4215,14 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 // aggregateInput.structs 交给快照装配。groupKeys 为库级成套归属索引（相对路径
 // → 群卡分组键；nil=无库级兜底）。
 func runStructureMatchingOnConclusions(conclusions []FileConclusion, files, treeFiles []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, groupKeys libraryGroupKeyIndex) *structureMatchResult {
+	res := matchStructuresOnConclusions(conclusions, files, treeFiles, rules, lib, types, groupKeys)
+	res.resolveStructConflicts(files, workIdentityCompareKey)
+	return res
+}
+
+func matchStructuresOnConclusions(conclusions []FileConclusion, files, treeFiles []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, groupKeys libraryGroupKeyIndex) *structureMatchResult {
 	res := matchStructures(files, treeFiles, rules, lib, types, groupKeys)
 	res.applyWorkDeclarations(files, rules)
-	res.resolveStructConflicts(files, workIdentityCompareKey)
 	noteByRel := make(map[string]structureFileNote, len(res.Files))
 	for i := range res.Files {
 		noteByRel[res.Files[i].RelPath] = res.Files[i]

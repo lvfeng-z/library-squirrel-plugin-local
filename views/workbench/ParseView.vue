@@ -2800,6 +2800,7 @@ const phaseLabel = (phase: string): string => {
     case 'scan': return '扫描目录结构'
     case 'index': return '构造库内谓词索引'
     case 'evaluate': return '合并求值（档案 ∪ 会话赋值）'
+    case 'conflict': return '检查作品冲突'
     case 'save': return '写入识别快照'
     default: return '准备中'
   }
