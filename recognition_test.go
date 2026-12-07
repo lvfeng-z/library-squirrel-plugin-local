@@ -12,8 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
+	"runtime/pprof"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -5721,5 +5726,645 @@ func TestAssignmentIncrementalCandidateMismatchFallsBack(t *testing.T) {
 				t.Fatal("扫描来源或规则候选变化时应回退整库")
 			}
 		})
+	}
+}
+
+// —— 全量识别原算法基线（全量识别作品集序列匹配加速方案·阶段1）——
+//
+// 基线宿主 = 固定合成树（临时目录自建，零本机路径依赖）+ 仓库内既有规则声明
+// 源（PresetRules 全量预置：三条图集作品集规则的序列成员条件即阶段2 的缓存
+// 优化面；冲突夹具视频规则两条与预置视频规则同主文件成真实冲突组）+ 类型注
+// 册投影（video/videoTypeSpec、image 同构投影）。识别结果断言形态稳定（非空
+// 冲突组、作品集分组与成员构成、作品清单构成），分段计时从识别日志汇总——
+// 「结构匹配与候选声明」段即阶段3 的复测口径。换机重放（clone 后同口径）：
+//
+//	go -C library-squirrel-plugin-local test -run TestRunFullRecognitionBaseline -count=1 -v
+//
+// 耗时数值随机器浮动，形态断言与冲突组结构稳定。
+
+const (
+	// baselineDirsPerShape 三种图集形状（pixiv/twitter/fanbox 预置形状）各自
+	// 的目录数，一目录一投稿键一集。目录数取小、单目录成员数取大：序列条件
+	// 的兄弟扫描工作量随单目录成员数平方增长，同量级工作量下少写文件。
+	baselineDirsPerShape = 4
+	// baselineImagesPerDir 每目录序列成员文件数：作品集序列条件对每件作品重扫
+	// 全目录兄弟，工作量随目录成员数平方增长（阶段2 按条件+目录缓存的优化面）。
+	baselineImagesPerDir = 600
+	// baselineVideoDirs / baselineVideosPerDir 剧场目录与每目录视频数：冲突组
+	// 载体（预置视频规则 + 两条冲突夹具规则同主文件 → 每视频一组三候选）。
+	baselineVideoDirs    = 2
+	baselineVideosPerDir = 15
+	// baselineDumpEnvVar 基线证据落盘目录的环境变量名：指向已存在目录时写出
+	// 快照与基线摘要 JSON（证据采集用；缺省零磁盘写入）。
+	baselineDumpEnvVar = "RECOGNITION_BASELINE_DUMP"
+	// baselineStageStructural 结构匹配段的识别日志段名（阶段3 复测口径）。
+	baselineStageStructural = "结构匹配与候选声明"
+)
+
+// baselineSampleTree 基线合成树（固定形状、零随机）：
+//
+//	<root>/pixiv/pixiv投稿NN/12345NNN_pI.jpg   pixiv 投稿多页形状（预置规则命中）
+//	<root>/twitter/画师NN/userNNN_IIII.jpg     X 同帖形状（预置规则命中）
+//	<root>/fanbox/赞助NN/postNNN_IIII.jpg      FANBOX 同帖形状（预置规则命中）
+//	<root>/剧场版甲|乙/剧场版X NN.mp4           预置视频规则 + 两条冲突夹具规则同主文件
+//
+// 图集每目录成员同键（{公共段} 相同）；三形状目录链首段互异，视频名不含
+// 下划线，序列模板均不误配。返回写入文件总数。
+func baselineSampleTree(t *testing.T, root string) int {
+	t.Helper()
+	for d := 0; d < baselineDirsPerShape; d++ {
+		series := fmt.Sprintf("%03d", d)
+		for i := 0; i < baselineImagesPerDir; i++ {
+			writeTestFile(t, fmt.Sprintf("%s/pixiv/pixiv投稿%02d/12345%s_p%d.jpg", root, d, series, i), "p")
+			writeTestFile(t, fmt.Sprintf("%s/twitter/画师%02d/user%s_%04d.jpg", root, d, series, i+1), "t")
+			writeTestFile(t, fmt.Sprintf("%s/fanbox/赞助%02d/post%s_%04d.jpg", root, d, series, i+1), "f")
+		}
+	}
+	for d := 0; d < baselineVideoDirs; d++ {
+		venue := []string{"甲", "乙"}[d]
+		for i := 1; i <= baselineVideosPerDir; i++ {
+			writeTestFile(t, fmt.Sprintf("%s/剧场版%s/剧场版%s %02d.mp4", root, venue, venue, i), "v")
+		}
+	}
+	files := baselineDirsPerShape*baselineImagesPerDir*3 + baselineVideoDirs*baselineVideosPerDir
+	return files
+}
+
+// baselineImageTypeSpec 图片类型的注册表投影（主文件必含单例+缩略图可选单例，
+// 与结构锚测试 smTypeIndex 的 image 行同构）。
+func baselineImageTypeSpec() *sdkdto.ResourceTypeSpec {
+	return &sdkdto.ResourceTypeSpec{
+		ResourceType: sdkdto.ResourceTypeImage,
+		Roles: []*sdkdto.StoreRoleSpec{
+			{StoreType: sdkdto.StoreRoleImage, Min: 1, Max: 1},
+			{StoreType: sdkdto.StoreRoleThumbnail, Min: 0, Max: 1},
+		},
+	}
+}
+
+// baselineLogCapture 识别日志捕获桩：Infof 汇总分段计时与冲突检查行的解析面，
+// Warn/Error 留档（基线轮不应有告警，失败时随错误输出）。
+type baselineLogCapture struct {
+	mu   sync.Mutex
+	info []string
+	warn []string
+}
+
+func (l *baselineLogCapture) Debugf(string, ...any) {}
+
+func (l *baselineLogCapture) Infof(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.info = append(l.info, fmt.Sprintf(format, args...))
+}
+
+func (l *baselineLogCapture) Warnf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.warn = append(l.warn, fmt.Sprintf(format, args...))
+}
+
+func (l *baselineLogCapture) Errorf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.warn = append(l.warn, fmt.Sprintf(format, args...))
+}
+
+func (l *baselineLogCapture) Named(string) sdkdto.Logger { return l }
+
+// baselineStageRe 分段计时行的解析式（识别日志「识别分段 X 耗时 Y」）。
+var baselineStageRe = regexp.MustCompile(`识别分段 (.+) 耗时 (.+)$`)
+
+// baselineConflictRe 冲突检查行（recognition.go 干跑尾段）的解析式。
+var baselineConflictRe = regexp.MustCompile(`作品冲突检查完成（候选 (\d+) 个，主文件路径 (\d+) 条，冲突组 (\d+) 组，耗时 (.+?)）`)
+
+// baselineStageDurations 全部分段计时（段名 → 时长；同段多行取首行，解析失败
+// 的行跳过）。
+func (l *baselineLogCapture) baselineStageDurations() map[string]time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make(map[string]time.Duration, len(l.info))
+	for _, line := range l.info {
+		if m := baselineStageRe.FindStringSubmatch(line); m != nil {
+			if _, seen := out[m[1]]; seen {
+				continue
+			}
+			if d, err := time.ParseDuration(m[2]); err == nil {
+				out[m[1]] = d
+			}
+		}
+	}
+	return out
+}
+
+// baselineConflictMatches 全部冲突检查行的解析结果（候选数, 主路径数, 冲突组
+// 数, 耗时）——基线断言恰好一轮识别恰一行。
+func (l *baselineLogCapture) baselineConflictMatches() (matches [][4]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, line := range l.info {
+		if m := baselineConflictRe.FindStringSubmatch(line); m != nil {
+			matches = append(matches, [4]string{m[1], m[2], m[3], m[4]})
+		}
+	}
+	return matches
+}
+
+// baselineWarnLines 捕获的告警与错误行（基线轮应恒空）。
+func (l *baselineLogCapture) baselineWarnLines() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.warn...)
+}
+
+// baselineSummary 基线摘要（证据落盘的 JSON 形态；数值口径与 -v 输出一致）。
+type baselineSummary struct {
+	GeneratedAtMs    int64            `json:"generatedAtMs"`
+	TreeDirs         int              `json:"treeDirs"`
+	TreeImagesPerDir int              `json:"treeImagesPerDir"`
+	TreeVideos       int              `json:"treeVideos"`
+	TreeFiles        int              `json:"treeFiles"`
+	RuleCount        int              `json:"ruleCount"`
+	RuleIDs          []string         `json:"ruleIds"`
+	ResourceTypes    []string         `json:"resourceTypes"`
+	FileCount        int              `json:"fileCount"`
+	WorkCount        int              `json:"workCount"`
+	WorksetCount     int              `json:"worksetCount"`
+	ConflictGroups   int              `json:"conflictGroups"`
+	ConflictCands    int              `json:"conflictCandidates"`
+	StageTimingsMs   map[string]int64 `json:"stageTimingsMs"`
+	TotalMs          int64            `json:"totalMs"`
+}
+
+// TestRunFullRecognitionBaseline 原算法基线：固定输入跑完整全量识别，断言
+// 非空冲突组与结果形态，输出分段计时（详见文件头块注释）。
+func TestRunFullRecognitionBaseline(t *testing.T) {
+	root := t.TempDir()
+	treeFiles := baselineSampleTree(t, root)
+
+	store := newFakeSessionStore()
+	logs := &baselineLogCapture{}
+	ctx := &workbenchTestCtx{store: store, resourceTypes: []*sdkdto.ResourceTypeSpec{
+		videoTypeSpec(), baselineImageTypeSpec(),
+	}}
+	m := NewSessionManagerWithStore(ctx, logs, store)
+
+	preset := PresetRules()
+	aliasA, aliasB := smAliasConflictRule(), smAliasConflictRule()
+	aliasA.ID, aliasB.ID = "baseline-alias-a", "baseline-alias-b"
+	rules := append(append([]RuleEntry{}, preset...), aliasA, aliasB)
+	if err := SaveProfile(store, &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: rules}); err != nil {
+		t.Fatalf("写入基线规则档案失败: %v", err)
+	}
+	if _, err := m.CreateSession(root); err != nil {
+		t.Fatalf("建立基线会话失败: %v", err)
+	}
+
+	start := time.Now()
+	if err := m.runFullRecognition(root); err != nil {
+		t.Fatalf("基线全量识别失败: %v", err)
+	}
+	total := time.Since(start)
+	snap := mustSessionSnapshot(t, m, root)
+
+	// —— 识别日志面：恰一轮识别、冲突检查统计与快照一致、无告警 ——
+	conflictRows := logs.baselineConflictMatches()
+	if len(conflictRows) != 1 {
+		t.Fatalf("冲突检查行应恰一条（一轮识别）, 实际 %d 条: %v", len(conflictRows), conflictRows)
+	}
+	logCandidates, _ := strconv.Atoi(conflictRows[0][0])
+	logMainPaths, _ := strconv.Atoi(conflictRows[0][1])
+	logGroups, _ := strconv.Atoi(conflictRows[0][2])
+	if warns := logs.baselineWarnLines(); len(warns) > 0 {
+		t.Fatalf("基线轮不应有告警: %v", warns)
+	}
+	stages := logs.baselineStageDurations()
+	structStage, ok := stages[baselineStageStructural]
+	if !ok || structStage <= 0 {
+		t.Fatalf("识别日志缺少 %s 分段计时（基线复测口径）: %v", baselineStageStructural, stages)
+	}
+
+	// —— 非空冲突组（阶段1 退出标准）：每视频一组三候选（预置+两条夹具）——
+	wantConflicts := baselineVideoDirs * baselineVideosPerDir
+	if len(snap.Conflicts) == 0 || len(snap.Conflicts) != wantConflicts {
+		t.Fatalf("冲突组 %d 组, want %d（非空且每视频一组）", len(snap.Conflicts), wantConflicts)
+	}
+	conflictCandidates := 0
+	for i := range snap.Conflicts {
+		if len(snap.Conflicts[i].CandidateKeys) != 3 {
+			t.Fatalf("冲突组 %s 候选数 %d, want 3（预置+两夹具规则同主文件）: %v",
+				snap.Conflicts[i].IdentityKey, len(snap.Conflicts[i].CandidateKeys), snap.Conflicts[i].CandidateKeys)
+		}
+		if !strings.HasPrefix(snap.Conflicts[i].IdentityKey, "rel:") {
+			t.Fatalf("冲突组键应按主文件相对路径归组: %+v", snap.Conflicts[i])
+		}
+		conflictCandidates += len(snap.Conflicts[i].CandidateKeys)
+	}
+	if logGroups != len(snap.Conflicts) || logCandidates != conflictCandidates || logMainPaths != wantConflicts {
+		t.Fatalf("冲突检查日志（候选 %d/主路径 %d/冲突组 %d）与快照（候选 %d/冲突组 %d）不一致",
+			logCandidates, logMainPaths, logGroups, conflictCandidates, len(snap.Conflicts))
+	}
+
+	// —— 作品集分组：三形状各一目录一集，全员入集，集名取归集依据兜底 ——
+	wantWorksets := baselineDirsPerShape * 3
+	if len(snap.Worksets) != wantWorksets {
+		t.Fatalf("作品集 %d 个, want %d（三形状各目录一集）", len(snap.Worksets), wantWorksets)
+	}
+	for i := range snap.Worksets {
+		ws := &snap.Worksets[i]
+		if len(ws.MemberWorkKeys) != baselineImagesPerDir {
+			t.Fatalf("集 %s（%s）成员 %d 件, want %d（同目录同键全员入集）",
+				ws.IdentityValue, ws.RuleID, len(ws.MemberWorkKeys), baselineImagesPerDir)
+		}
+		if !ws.NameFromFallback || ws.Name == "" || ws.Name != ws.IdentityValue {
+			t.Fatalf("集 %s 集名应取归集依据兜底: name=%q fallback=%t", ws.IdentityValue, ws.Name, ws.NameFromFallback)
+		}
+	}
+
+	// —— 作品清单构成：每视频三件规则作品 + 每图页一件单文件作品 ——
+	wantWorks := wantConflicts*3 + wantWorksets*baselineImagesPerDir
+	if len(snap.Works) != wantWorks {
+		t.Fatalf("作品 %d 件, want %d（规则作品 %d + 单文件作品 %d）",
+			len(snap.Works), wantWorks, wantConflicts*3, wantWorksets*baselineImagesPerDir)
+	}
+
+	// —— 基线记录：-v 输出即基线报告 ——
+	ruleIDs := make([]string, 0, len(rules))
+	for i := range rules {
+		ruleIDs = append(ruleIDs, rules[i].ID)
+	}
+	typeNames := make([]string, 0, len(ctx.resourceTypes))
+	for _, spec := range ctx.resourceTypes {
+		typeNames = append(typeNames, spec.ResourceType)
+	}
+	t.Logf("基线规则 %d 条（预置 %d + 冲突夹具 2）: %v", len(rules), len(preset), ruleIDs)
+	t.Logf("资源类型投影: %v；合成树 %d 文件（图集 %d 目录 × %d 件 × 3 形状 + 视频 %d 目录 × %d 件）",
+		typeNames, treeFiles, baselineDirsPerShape, baselineImagesPerDir, baselineVideoDirs, baselineVideosPerDir)
+	stageOrder := []string{"合并求值", "说明内容采集", "群索引", baselineStageStructural, "冲突归组",
+		"说明声明合成", "结构提取", "全景汇总", "摘要与快照差异", "会话持久化", "预览数据构建"}
+	for _, name := range stageOrder {
+		if d, ok := stages[name]; ok {
+			t.Logf("分段 %-10s %s", name, d)
+		}
+	}
+	t.Logf("结构匹配段（复测口径）%s；全量识别墙钟 %s", structStage, total)
+	t.Logf("结果：文件 %d、作品 %d、作品集 %d、冲突候选 %d、冲突组 %d",
+		len(snap.Files), len(snap.Works), len(snap.Worksets), conflictCandidates, len(snap.Conflicts))
+
+	// —— 可选证据落盘：快照与基线摘要 JSON（采集方指定目录，测试本体零写入）——
+	if dir := os.Getenv(baselineDumpEnvVar); dir != "" {
+		summary := baselineSummary{
+			GeneratedAtMs:    time.Now().UnixMilli(),
+			TreeDirs:         baselineDirsPerShape,
+			TreeImagesPerDir: baselineImagesPerDir,
+			TreeVideos:       baselineVideoDirs * baselineVideosPerDir,
+			TreeFiles:        treeFiles,
+			RuleCount:        len(rules),
+			RuleIDs:          ruleIDs,
+			ResourceTypes:    typeNames,
+			FileCount:        len(snap.Files),
+			WorkCount:        len(snap.Works),
+			WorksetCount:     len(snap.Worksets),
+			ConflictGroups:   len(snap.Conflicts),
+			ConflictCands:    conflictCandidates,
+			StageTimingsMs:   map[string]int64{},
+			TotalMs:          total.Milliseconds(),
+		}
+		for name, d := range stages {
+			summary.StageTimingsMs[name] = d.Milliseconds()
+		}
+		summaryJSON, err := json.MarshalIndent(summary, "", "  ")
+		if err != nil {
+			t.Fatalf("基线摘要序列化失败: %v", err)
+		}
+		snapshotJSON, err := json.MarshalIndent(snap, "", "  ")
+		if err != nil {
+			t.Fatalf("快照序列化失败: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "baseline.json"), summaryJSON, 0o644); err != nil {
+			t.Fatalf("基线摘要落盘失败: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "snapshot.json"), snapshotJSON, 0o644); err != nil {
+			t.Fatalf("快照落盘失败: %v", err)
+		}
+		t.Logf("基线证据已落盘 %s（baseline.json + snapshot.json）", dir)
+	}
+}
+
+// —— 阶段3 性能采样（全量识别作品集序列匹配加速方案·阶段3）——
+//
+// 固定输入（阶段1 同款合成树与规则档案）预热一轮，随后整库采样三轮：每轮全新
+// 存储/管理器/会话（prev 快照缺席 → 整库重算路径，口径与阶段1 基线单轮一致，
+// 不落 mtime 增量复用）。每轮报告识别日志「结构匹配与候选声明」分段（阶段1
+// 复测口径）、全量识别墙钟、堆峰值与轮内分配总量；三轮快照以
+// assertSnapshotsCongruent 全等互证，冲突组另作定向 DeepEqual。匹配段作用域
+// CPU profile 以识别进度相事件为边界（匹配相首拍开档、终拍或冲突相首拍收档，
+// 两拍恰夹住 matchStructuresOnConclusions 调用），预热轮另采整轮 profile 供
+// 归因对照。RECOGNITION_BASELINE_DUMP 指向已有目录时额外落盘 perf.json、
+// snapshot-final.json 与两份 pprof（证据采集用，缺省零磁盘写入）。重放：
+//
+//	go -C library-squirrel-plugin-local test -run 'TestRunFullRecognition|TestRecognitionSnapshot' -count=1 -v
+//
+// 阶段1 基线（同机 2026-12-07，runs/20261207-fullrec-baseline）：结构匹配段
+// 三次 2.903/2.916/3.124s，中位 2.916s——阶段3 门槛=中位下降 ≥50%。
+
+// perfBaselineMedianMs 阶段1 基线结构匹配段中位（同机 2026-12-07 实测，仅供
+// -v 报告对照，不参与断言）。
+const perfBaselineMedianMs = 2916
+
+// perfSampleCtx 事件驱动的匹配段 CPU profile 闸：PublishToFrontend 同步拦截
+// （桩的发布路径即同步调用），匹配相首拍（相位切换拍，先于匹配调用发布）开
+// 档；匹配相终拍（done=total——阶段结束前不提前显示完成的不变量保证其为匹
+// 配收尾拍）或冲突相首拍（兜底）收档。
+type perfSampleCtx struct {
+	*workbenchTestCtx
+	profilePath string
+	file        *os.File
+	started     bool
+	stopped     bool
+	err         error
+}
+
+func (c *perfSampleCtx) PublishToFrontend(topic string, data []byte) error {
+	if topic == workbenchTopicEvent && c.profilePath != "" && !c.stopped {
+		var evt workbenchFrontendEvent
+		if json.Unmarshal(data, &evt) == nil && evt.Kind == workbenchEventRecognitionProgress {
+			if c.started && (evt.Phase == recogPhaseConflict ||
+				(evt.Phase == recogPhaseMatch && evt.Total > 0 && evt.Done >= evt.Total)) {
+				pprof.StopCPUProfile()
+				c.file.Close()
+				c.stopped = true
+			}
+			if !c.started && evt.Phase == recogPhaseMatch {
+				f, err := os.Create(c.profilePath)
+				if err != nil {
+					c.err = err
+				} else if err := pprof.StartCPUProfile(f); err != nil {
+					f.Close()
+					c.err = err
+				} else {
+					c.file, c.started = f, true
+				}
+			}
+		}
+	}
+	return c.workbenchTestCtx.PublishToFrontend(topic, data)
+}
+
+// stopProfile 兜底收档（冲突相首拍缺席时由调用方在轮末调用）。
+func (c *perfSampleCtx) stopProfile() {
+	if c.started && !c.stopped {
+		pprof.StopCPUProfile()
+		c.file.Close()
+		c.stopped = true
+	}
+}
+
+// perfMemSampler 单轮堆观测：ReadMemStats 周期采样 HeapAlloc 峰值（ReadMemStats
+// 短暂 STW，采样间隔的计时扰动可忽略）；stop 返回（峰值, 轮内分配总量——
+// TotalAlloc 差值，精确口径）。
+func perfMemSampler(interval time.Duration) (stop func() (peak, allocTotal uint64)) {
+	var (
+		ms     runtime.MemStats
+		peak   uint64
+		alloc0 uint64
+		alloc1 uint64
+	)
+	runtime.ReadMemStats(&ms)
+	peak, alloc0 = ms.HeapAlloc, ms.TotalAlloc
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	ticker := time.NewTicker(interval)
+	go func() {
+		defer close(finished)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				runtime.ReadMemStats(&ms)
+				if ms.HeapAlloc > peak {
+					peak = ms.HeapAlloc
+				}
+				alloc1 = ms.TotalAlloc
+				return
+			case <-ticker.C:
+				runtime.ReadMemStats(&ms)
+				if ms.HeapAlloc > peak {
+					peak = ms.HeapAlloc
+				}
+			}
+		}
+	}()
+	return func() (uint64, uint64) {
+		close(done)
+		<-finished
+		return peak, alloc1 - alloc0
+	}
+}
+
+// perfRunRecord 单轮采样记录（perf.json 落盘形态；毫秒取整与日志口径一致）。
+type perfRunRecord struct {
+	Index              int              `json:"index"`
+	StructuralMatchMs  int64            `json:"structuralMatchMs"`
+	TotalWallMs        int64            `json:"totalWallMs"`
+	PeakHeapAllocBytes uint64           `json:"peakHeapAllocBytes"`
+	TotalAllocBytes    uint64           `json:"totalAllocBytes"`
+	LiveHeapAfterGc    uint64           `json:"liveHeapAfterGcBytes"`
+	ConflictGroups     int              `json:"conflictGroups"`
+	ConflictCands      int              `json:"conflictCandidates"`
+	StageTimingsMs     map[string]int64 `json:"stageTimingsMs"`
+}
+
+// TestRunFullRecognitionPerf 固定输入预热一轮 + 整库采样三轮（详见文件头块注释）。
+func TestRunFullRecognitionPerf(t *testing.T) {
+	dumpDir := os.Getenv(baselineDumpEnvVar)
+	root := t.TempDir()
+	treeFiles := baselineSampleTree(t, root)
+
+	// runOnce 单轮完整识别（全新存储/管理器/会话=整库路径）；matchProfilePath
+	// 非空时对匹配段作用域采 CPU profile（事件边界）。
+	runOnce := func(index int, matchProfilePath string) (*RecognitionSnapshot, perfRunRecord) {
+		store := newFakeSessionStore()
+		var logs baselineLogCapture
+		pctx := &perfSampleCtx{workbenchTestCtx: &workbenchTestCtx{
+			store:         store,
+			resourceTypes: []*sdkdto.ResourceTypeSpec{videoTypeSpec(), baselineImageTypeSpec()},
+		}, profilePath: matchProfilePath}
+		m := NewSessionManagerWithStore(pctx, &logs, store)
+
+		preset := PresetRules()
+		aliasA, aliasB := smAliasConflictRule(), smAliasConflictRule()
+		aliasA.ID, aliasB.ID = "baseline-alias-a", "baseline-alias-b"
+		rules := append(append([]RuleEntry{}, preset...), aliasA, aliasB)
+		if err := SaveProfile(store, &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: rules}); err != nil {
+			t.Fatalf("写入采样规则档案失败: %v", err)
+		}
+		if _, err := m.CreateSession(root); err != nil {
+			t.Fatalf("建立采样会话失败: %v", err)
+		}
+
+		runtime.GC() // 轮前归零垃圾面，堆峰值口径跨轮可比
+		stopMem := perfMemSampler(100 * time.Millisecond)
+		start := time.Now()
+		if err := m.runFullRecognition(root); err != nil {
+			t.Fatalf("采样全量识别失败: %v", err)
+		}
+		total := time.Since(start)
+		peakHeap, allocTotal := stopMem()
+		pctx.stopProfile()
+		if pctx.err != nil {
+			t.Fatalf("匹配段 CPU profile 失败: %v", pctx.err)
+		}
+
+		snap := mustSessionSnapshot(t, m, root)
+		rows := logs.baselineConflictMatches()
+		if len(rows) != 1 {
+			t.Fatalf("冲突检查行应恰一条（一轮识别）, 实际 %d 条: %v", len(rows), rows)
+		}
+		logCands, _ := strconv.Atoi(rows[0][0])
+		logGroups, _ := strconv.Atoi(rows[0][2])
+		if warns := logs.baselineWarnLines(); len(warns) > 0 {
+			t.Fatalf("采样轮不应有告警: %v", warns)
+		}
+		stages := logs.baselineStageDurations()
+		structStage, ok := stages[baselineStageStructural]
+		if !ok || structStage <= 0 {
+			t.Fatalf("识别日志缺少 %s 分段计时（复测口径）: %v", baselineStageStructural, stages)
+		}
+
+		// —— 形态断言（阶段1 基线同款口径，锚结果等价）——
+		wantConflicts := baselineVideoDirs * baselineVideosPerDir
+		wantWorksets := baselineDirsPerShape * 3
+		wantWorks := wantConflicts*3 + wantWorksets*baselineImagesPerDir
+		if len(snap.Files) != treeFiles {
+			t.Fatalf("文件 %d 行, want %d", len(snap.Files), treeFiles)
+		}
+		if len(snap.Worksets) != wantWorksets {
+			t.Fatalf("作品集 %d 个, want %d（三形状各目录一集）", len(snap.Worksets), wantWorksets)
+		}
+		for i := range snap.Worksets {
+			if len(snap.Worksets[i].MemberWorkKeys) != baselineImagesPerDir {
+				t.Fatalf("集 %s 成员 %d 件, want %d", snap.Worksets[i].IdentityValue,
+					len(snap.Worksets[i].MemberWorkKeys), baselineImagesPerDir)
+			}
+		}
+		if len(snap.Works) != wantWorks {
+			t.Fatalf("作品 %d 件, want %d", len(snap.Works), wantWorks)
+		}
+		if len(snap.Conflicts) != wantConflicts || logGroups != wantConflicts || logCands != wantConflicts*3 {
+			t.Fatalf("冲突组 %d（日志 %d 组）候选 %d, want %d 组 %d 候选",
+				len(snap.Conflicts), logGroups, logCands, wantConflicts, wantConflicts*3)
+		}
+		for i := range snap.Conflicts {
+			if len(snap.Conflicts[i].CandidateKeys) != 3 {
+				t.Fatalf("冲突组 %s 候选数 %d, want 3", snap.Conflicts[i].IdentityKey, len(snap.Conflicts[i].CandidateKeys))
+			}
+		}
+
+		stageMs := make(map[string]int64, len(stages))
+		for name, d := range stages {
+			stageMs[name] = d.Milliseconds()
+		}
+		runtime.GC() // 轮后 GC 的活跃堆（含会话内快照，辅助口径）
+		var post runtime.MemStats
+		runtime.ReadMemStats(&post)
+		return snap, perfRunRecord{
+			Index:              index,
+			StructuralMatchMs:  structStage.Milliseconds(),
+			TotalWallMs:        total.Milliseconds(),
+			PeakHeapAllocBytes: peakHeap,
+			TotalAllocBytes:    allocTotal,
+			LiveHeapAfterGc:    post.HeapAlloc,
+			ConflictGroups:     len(snap.Conflicts),
+			ConflictCands:      logCands,
+			StageTimingsMs:     stageMs,
+		}
+	}
+
+	// —— 预热轮：整轮 CPU profile（归因对照，不进入门槛统计）——
+	warmStart := time.Now()
+	var warmProfileFile *os.File
+	if dumpDir != "" {
+		var err error
+		warmProfileFile, err = os.Create(filepath.Join(dumpDir, "full-run.pprof"))
+		if err != nil {
+			t.Fatalf("整轮 profile 建档失败: %v", err)
+		}
+		if err := pprof.StartCPUProfile(warmProfileFile); err != nil {
+			t.Fatalf("整轮 CPU profile 启动失败: %v", err)
+		}
+	}
+	runOnce(0, "")
+	warmWall := time.Since(warmStart)
+	if warmProfileFile != nil {
+		pprof.StopCPUProfile()
+		warmProfileFile.Close()
+	}
+
+	// —— 采样三轮（第 3 轮携带匹配段作用域 CPU profile）——
+	snaps := make([]*RecognitionSnapshot, 0, 3)
+	records := make([]perfRunRecord, 0, 3)
+	structurals := make([]time.Duration, 0, 3)
+	for i := 1; i <= 3; i++ {
+		matchProfile := ""
+		if dumpDir != "" && i == 3 {
+			matchProfile = filepath.Join(dumpDir, "match-segment.pprof")
+		}
+		snap, rec := runOnce(i, matchProfile)
+		snaps = append(snaps, snap)
+		records = append(records, rec)
+		structurals = append(structurals, time.Duration(rec.StructuralMatchMs)*time.Millisecond)
+		t.Logf("采样轮 %d：结构匹配段 %dms（墙钟 %dms，堆峰值 %.1f MiB，轮内分配 %.2f GiB）",
+			i, rec.StructuralMatchMs, rec.TotalWallMs,
+			float64(rec.PeakHeapAllocBytes)/(1<<20), float64(rec.TotalAllocBytes)/(1<<30))
+	}
+
+	// —— 等价互证：三轮快照全等（排除且仅排除生成时间/跳过目录数）+ 冲突组定向等 ——
+	assertSnapshotsCongruent(t, snaps[0], snaps[1])
+	assertSnapshotsCongruent(t, snaps[0], snaps[2])
+	if !reflect.DeepEqual(snaps[0].Conflicts, snaps[1].Conflicts) ||
+		!reflect.DeepEqual(snaps[0].Conflicts, snaps[2].Conflicts) {
+		t.Fatal("三轮冲突组不一致")
+	}
+
+	slices.Sort(structurals)
+	median := structurals[1]
+	t.Logf("预热墙钟 %s；三轮结构匹配段中位 %s（阶段1 基线中位 %dms，同机 2026-12-07）",
+		warmWall, median, perfBaselineMedianMs)
+	t.Logf("结果：文件 %d、作品 %d、作品集 %d、冲突候选 %d、冲突组 %d（三轮互等，快照全等）",
+		treeFiles, len(snaps[0].Works), len(snaps[0].Worksets), records[0].ConflictCands, records[0].ConflictGroups)
+
+	// —— 可选证据落盘：perf 摘要 + 末轮快照（测试本体零写入，同基线钩子口径）——
+	if dumpDir != "" {
+		summary := struct {
+			GeneratedAtMs      int64           `json:"generatedAtMs"`
+			TreeFiles          int             `json:"treeFiles"`
+			WarmupWallMs       int64           `json:"warmupWallMs"`
+			Runs               []perfRunRecord `json:"runs"`
+			MedianStructuralMs int64           `json:"medianStructuralMs"`
+			BaselineMedianMs   int64           `json:"baselineMedianMs"`
+		}{
+			GeneratedAtMs:      time.Now().UnixMilli(),
+			TreeFiles:          treeFiles,
+			WarmupWallMs:       warmWall.Milliseconds(),
+			Runs:               records,
+			MedianStructuralMs: median.Milliseconds(),
+			BaselineMedianMs:   perfBaselineMedianMs,
+		}
+		summaryJSON, err := json.MarshalIndent(summary, "", "  ")
+		if err != nil {
+			t.Fatalf("perf 摘要序列化失败: %v", err)
+		}
+		snapshotJSON, err := json.MarshalIndent(snaps[2], "", "  ")
+		if err != nil {
+			t.Fatalf("快照序列化失败: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dumpDir, "perf.json"), summaryJSON, 0o644); err != nil {
+			t.Fatalf("perf 摘要落盘失败: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dumpDir, "snapshot-final.json"), snapshotJSON, 0o644); err != nil {
+			t.Fatalf("快照落盘失败: %v", err)
+		}
+		t.Logf("采样证据已落盘 %s（perf.json + snapshot-final.json + match-segment.pprof + full-run.pprof）", dumpDir)
 	}
 }

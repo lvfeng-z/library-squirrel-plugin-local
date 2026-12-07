@@ -414,6 +414,10 @@ type SeqSubjectPattern struct {
 	MemberTypes []string `json:"memberTypes,omitempty"`
 	// re 为编译缓存，不参与序列化。
 	re *regexp.Regexp `json:"-"`
+	// worksetCounts 为作品集分组调用局部的序列成员计数缓存（借持指针，不参与
+	// 序列化）：作品集求值入口在本规则求值前挂载、规则求值结束摘除——nil=未
+	// 挂缓存，Evaluate 走原逐项扫描求值。缓存不进匹配输入数据模型。
+	worksetCounts *worksetSeqCountsCache `json:"-"`
 }
 
 // newSeqSubjectPattern 构造序列主体模式：正则编译失败或模板无 {序号} 捕获组
@@ -558,6 +562,9 @@ func (p *SeqSubjectPattern) seqMemberKey(name string) (string, string, bool) {
 // Evaluate 先对自身求成员键与序号，再统计 Siblings（含自身）中同键且类型合格
 // 的成员数；达到 MinSize 时绑定自身捕获、写入 GroupAnalysis（Key/Prefix 取键、
 // Seq 取序号数值前缀、Size 取合格成员数）并返回 true；落单返回 false。
+// 成员数两条同口径路径——未挂调用局部计数缓存时按兄弟清单逐项扫描；挂缓存时
+// 查（本条件，本目录）的计数表（表由作品集求值入口首见构表，逐项计数与扫描
+// 同口径），命中值、捕获与群产物两路一致。
 func (p *SeqSubjectPattern) Evaluate(in *MatchInput, lib *LibraryIndex, ctx *ParseContext) bool {
 	if p.re == nil {
 		return false
@@ -571,12 +578,16 @@ func (p *SeqSubjectPattern) Evaluate(in *MatchInput, lib *LibraryIndex, ctx *Par
 		return false
 	}
 	size := 0
-	for _, sibling := range in.Siblings {
-		if !p.memberAllowed(sibling) {
-			continue
-		}
-		if k, _, ok := p.seqMemberKey(BaseNameWithoutExt(sibling)); ok && k == key {
-			size++
+	if p.worksetCounts != nil {
+		size = p.worksetCounts.countsOf(p, dirGroupKey(in.DirNames), in.Siblings)[key]
+	} else {
+		for _, sibling := range in.Siblings {
+			if !p.memberAllowed(sibling) {
+				continue
+			}
+			if k, _, ok := p.seqMemberKey(BaseNameWithoutExt(sibling)); ok && k == key {
+				size++
+			}
 		}
 	}
 	if size < p.MinSize {
@@ -585,6 +596,22 @@ func (p *SeqSubjectPattern) Evaluate(in *MatchInput, lib *LibraryIndex, ctx *Par
 	bindCondxCaptures(p.re, selfName, p.Captures, p.Repeats, ctx)
 	ctx.Group = &GroupAnalysis{Key: key, Prefix: key, Seq: seqNumericPrefix(seqText), Size: size}
 	return true
+}
+
+// seqMemberCounts 按兄弟文件清单构造 序列键→合格成员数 计数表：复用成员过滤、
+// 文件名去扩展名与序列键解析逻辑逐项计数，清单中重复文件照原有口径逐次计入
+// （与 Evaluate 的逐项扫描同值）。
+func (p *SeqSubjectPattern) seqMemberCounts(siblings []string) map[string]int {
+	counts := make(map[string]int)
+	for _, sibling := range siblings {
+		if !p.memberAllowed(sibling) {
+			continue
+		}
+		if k, _, ok := p.seqMemberKey(BaseNameWithoutExt(sibling)); ok {
+			counts[k]++
+		}
+	}
+	return counts
 }
 
 // ParentNamePattern 父目录名谓词（file/seq 目标的 parentFormat / parentContains）：

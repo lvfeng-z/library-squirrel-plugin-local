@@ -1,4 +1,7 @@
 // 规则匹配阶段的输入快照与解析上下文：纯数据模型与无副作用方法，无 IO。
+// 本文件声明的模型（MatchInput/LibraryIndex/ParseContext 等）不携带任何求值
+// 缓存——求值加速所需的调用局部状态（如作品集分组的序列成员计数缓存）由求
+// 值入口借持在模式实例上，随调用现场生存，不进匹配输入契约。
 package main
 
 import (
@@ -249,7 +252,7 @@ func (c *ParseContext) refCaptureValue(memberID, bindingName string) (string, bo
 // parseRefCaptureName 解析限定键形捕获名「成员ID.rN.组名」（when 条件操作数的
 // 显式限定形）：首段为成员规则 ID（生成器产出的 ID 仅含字母/数字/连字符，
 // 不含点），次段为行号前缀 rN（与 rowCaptureName 同型），末段为捕获组名
-//（可带 #canon 规范名后缀——规范名变体是普通限定键、按书写名直接命中）。
+// （可带 #canon 规范名后缀——规范名变体是普通限定键、按书写名直接命中）。
 // 返回成员 ID 与行号前缀形态的捕获绑定名（rN.组名 原样，供 refCaptureValue
 // 直接消费）。非该形态（段数不是三、次段非行号前缀、首/末段为空）返回
 // ok=false，调用方按自有捕获名处理（非限定名照旧走自有捕获，行为零变化）。

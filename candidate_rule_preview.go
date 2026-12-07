@@ -310,7 +310,7 @@ func (index *candidateRuleIndex) preview(candidate SnapCandidate, rule *RuleEntr
 		if !saved.Enabled || saved.Structure == nil {
 			continue
 		}
-		for _, group := range matcher.worksetGroups(saved, taken) {
+		for _, group := range matcher.worksetGroups(saved, taken, nil) {
 			for _, member := range group.members {
 				key := matcher.res.Works[member.workIdx].Key
 				outcome := outcomes[key]
@@ -324,7 +324,7 @@ func (index *candidateRuleIndex) preview(candidate SnapCandidate, rule *RuleEntr
 	result := &candidateRulePreview{MemberTotal: len(candidate.Members), Sets: []candidateRuleSet{}, Rows: []candidateRuleRow{}}
 	setIndexes := make(map[string]int)
 	if rule.Enabled {
-		for _, group := range matcher.worksetGroups(rule, taken) {
+		for _, group := range matcher.worksetGroups(rule, taken, nil) {
 			name, _ := group.nameOf(rule.Structure.Name)
 			setIndexes[group.key] = len(result.Sets)
 			result.Sets = append(result.Sets, candidateRuleSet{ID: group.key, IdentityValue: group.value, Name: name, WorkCount: len(group.members)})

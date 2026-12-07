@@ -435,12 +435,13 @@ func structureComposeDisplay(parts []StructureIdentityPart, ctx *ParseContext, r
 // 不回写输入）。
 
 type structureMatcher struct {
-	surface   *evalSurface
-	files     []ScanFile
-	lib       *LibraryIndex
-	types     *resourceTypeIndex
-	groupKeys libraryGroupKeyIndex
-	res       *structureMatchResult
+	surface         *evalSurface
+	files           []ScanFile
+	lib             *LibraryIndex
+	types           *resourceTypeIndex
+	groupKeys       libraryGroupKeyIndex
+	worksetProgress func(done, total int)
+	res             *structureMatchResult
 	// hits 为各卡命中上下文的登记面（提取求值一步的取值基座，决策22——结构
 	// 匹配已算出的各卡命中上下文在此留账，提取求值复用、不重求值）。
 	hits *structureHitLedger
@@ -468,13 +469,14 @@ type structureMatcher struct {
 // 档案（档案序）；lib 为谓词求值的库内数据快照；types 为资源类型注册表投影
 // 索引（缺席时作品规则按类型悬空跳过）；groupKeys 为库级成套归属索引（相对
 // 路径 → 群卡分组键；nil=无库级兜底）。
-func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, groupKeys libraryGroupKeyIndex) *structureMatchResult {
+func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, groupKeys libraryGroupKeyIndex, worksetProgress ...func(done, total int)) *structureMatchResult {
 	m := &structureMatcher{
 		surface:         newEvalSurface(files, treeFiles),
 		files:           files,
 		lib:             lib,
 		types:           types,
 		groupKeys:       groupKeys,
+		worksetProgress: firstProgressCallback(worksetProgress),
 		res:             &structureMatchResult{Files: make([]structureFileNote, len(files))},
 		hits:            &structureHitLedger{work: make(map[string]*structureWorkHits), workset: make(map[string]*structureWorksetHits)},
 		workClaimed:     make([]bool, len(files)),
@@ -508,14 +510,26 @@ func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *Librar
 		}
 	}
 	m.applySingleFileScope()
+	// 作品集匹配相的进度分母（任务计数步骤，无副作用——只按匹配循环同一口径
+	// 数任务：启用的作品集规则数 × 作品清单数，作品清单在此已全部物化）：相开
+	// 始发 0 拍、规则循环内逐作品推进、相尾发终拍。无回调时分母为 0，整段不发
+	// 布（任务流扫描等无进度消费面的调用零开销）。
+	beat := &worksetProgressBeat{publish: m.worksetProgress}
+	for ri := range rules {
+		if rule := &rules[ri]; rule.Enabled && rule.Category == RuleCategoryWorkset && rule.Structure != nil {
+			beat.total += len(m.res.Works)
+		}
+	}
+	beat.start()
 	takenSets := make(map[string]bool) // 作品集先到先得（作品键 → 已归属在先规则）
 	for ri := range rules {
 		rule := &rules[ri]
 		if !rule.Enabled || rule.Category != RuleCategoryWorkset || rule.Structure == nil {
 			continue
 		}
-		m.applyWorksetRule(rule, takenSets)
+		m.applyWorksetRule(rule, takenSets, beat)
 	}
+	beat.finish()
 	// 作品级站点时间（CE·决策2；作品清单已成型——规则作品与单文件作品的轨成员
 	// 都已物化）。
 	m.applyWorkSiteTimes()
@@ -526,6 +540,17 @@ func matchStructures(files, treeFiles []ScanFile, rules []RuleEntry, lib *Librar
 	}
 	m.res.hits = m.hits
 	return m.res
+}
+
+// firstProgressCallback 取首个非空的进度回调（可变参缺省形态：无回调时回 nil，
+// 调用方按 nil 判空跳过发布）。
+func firstProgressCallback(callbacks []func(done, total int)) func(done, total int) {
+	for _, cb := range callbacks {
+		if cb != nil {
+			return cb
+		}
+	}
+	return nil
 }
 
 // structureMatchInputOf 构造单文件求值输入（聚合求值面同键同序 + 逐文件循环
@@ -980,6 +1005,112 @@ func dirLeafNameOf(dirNames []string) string {
 	return dirNames[len(dirNames)-1]
 }
 
+// worksetSeqCountsCache 作品集分组调用局部的序列成员计数缓存：键=（条件身份，
+// 目录键），值=该目录兄弟清单按成员过滤后的 序列键→成员数 计数表。缓存随单条
+// 作品集规则生存（求值入口挂载到组内序列主体模式、规则求值结束摘除），跨规则
+// 不共享；目录键取完整目录聚合键（同名子目录各成各表）。结构匹配求值单线程，
+// 表读写无需互斥。
+type worksetSeqCountsCache struct {
+	tables map[worksetSeqCountsKey]map[string]int
+}
+
+// worksetSeqCountsKey 计数表缓存键：条件身份=序列主体模式实例（每组成员条件
+// 每条规则现场编译，实例即该条件在本规则生存期内的稳定身份），目录键=完整目
+// 录聚合键。
+type worksetSeqCountsKey struct {
+	cond   *SeqSubjectPattern
+	dirKey string
+}
+
+func newWorksetSeqCountsCache() *worksetSeqCountsCache {
+	return &worksetSeqCountsCache{tables: make(map[worksetSeqCountsKey]map[string]int)}
+}
+
+// countsOf 取（条件，目录）的成员计数表：首见构表（seqMemberCounts 按兄弟清
+// 单逐项计数），后续直接查表。
+func (c *worksetSeqCountsCache) countsOf(cond *SeqSubjectPattern, dirKey string, siblings []string) map[string]int {
+	key := worksetSeqCountsKey{cond: cond, dirKey: dirKey}
+	if counts, ok := c.tables[key]; ok {
+		return counts
+	}
+	counts := cond.seqMemberCounts(siblings)
+	c.tables[key] = counts
+	if worksetSeqCountsBuildProbe != nil {
+		worksetSeqCountsBuildProbe(cond, dirKey)
+	}
+	return counts
+}
+
+// worksetSeqCountsBuildProbe 计数表构建的测试探针（测试钩子；生产路径保持 nil、
+// 不消费、不保留探针状态）：每次构表回调（条件，目录键），供等价性测试断言
+// 每条件与目录最多构表一次。
+var worksetSeqCountsBuildProbe func(cond *SeqSubjectPattern, dirKey string)
+
+// collectSeqPatterns 收集模式树内全部序列主体模式（成员条件组可多行——序列行
+// 嵌在行包装内，或行间且/或/非组合），供作品集求值入口挂载调用局部计数缓存。
+func collectSeqPatterns(p Pattern, out []*SeqSubjectPattern) []*SeqSubjectPattern {
+	switch t := p.(type) {
+	case *SeqSubjectPattern:
+		out = append(out, t)
+	case *RowSubjectPattern:
+		out = collectSeqPatterns(t.Inner, out)
+		for _, gate := range t.Gates {
+			out = collectSeqPatterns(gate, out)
+		}
+	case And:
+		for _, sub := range t {
+			out = collectSeqPatterns(sub, out)
+		}
+	case Or:
+		for _, sub := range t {
+			out = collectSeqPatterns(sub, out)
+		}
+	case Not:
+		out = collectSeqPatterns(t.Inner, out)
+	}
+	return out
+}
+
+// worksetProgressStride 作品集匹配相进度步长：作品主文件检查每累计推进这么多
+// 件发一拍（万级作品 × 多条规则的相内拍频控制，与求值相步长同一量级）。
+const worksetProgressStride = 2000
+
+// worksetProgressBeat 作品集匹配相的进度拍：分母在相开始时按任务计数步骤定稳
+// （启用的作品集规则数 × 作品清单数），推进点在规则循环内每件作品至多一次
+// （步长内累计、跨步长发拍，相尾补发终拍）。publish 为 nil 时全程空操作（无
+// 进度消费面的调用零开销）；beat 为 nil 的调用（候选试算面）同此。
+type worksetProgressBeat struct {
+	publish func(done, total int)
+	done    int
+	total   int
+}
+
+func (b *worksetProgressBeat) start() {
+	if b == nil || b.publish == nil {
+		return
+	}
+	b.publish(0, b.total)
+}
+
+func (b *worksetProgressBeat) advance() {
+	if b == nil || b.publish == nil {
+		return
+	}
+	b.done++
+	if b.done%worksetProgressStride == 0 {
+		b.publish(b.done, b.total)
+	}
+}
+
+// finish 相尾终拍：补发最后一个步长内未满的累计值——阶段结束前的计数如实发
+// 布（终值可小于分母：被在先规则归属的作品不再重查，不虚报完成）。
+func (b *worksetProgressBeat) finish() {
+	if b == nil || b.publish == nil || b.done%worksetProgressStride == 0 {
+		return
+	}
+	b.publish(b.done, b.total)
+}
+
 // applyWorksetRule 一条作品集规则的求值：候选是一切作品，以成员作品的主文件
 // 求成员条件（成员条件组按声明序求值，首个命中且归集依据取值可得（非空）的
 // 组承载取值面——命中但取值不可得时换下一组）；按所选归集依据取值（决策20
@@ -993,7 +1124,7 @@ type worksetGroup struct {
 	members    []worksetCandidate
 }
 
-func (m *structureMatcher) worksetGroups(rule *RuleEntry, taken map[string]bool) []worksetGroup {
+func (m *structureMatcher) worksetGroups(rule *RuleEntry, taken map[string]bool, beat *worksetProgressBeat) []worksetGroup {
 	s := rule.Structure
 	type compiledMember struct {
 		rows    []CondxRow
@@ -1014,6 +1145,22 @@ func (m *structureMatcher) worksetGroups(rule *RuleEntry, taken map[string]bool)
 	if len(members) == 0 {
 		return nil
 	}
+	// 序列成员计数缓存（本规则求值期生效）：挂载到全部成员条件组内的序列主体
+	// 模式、返回前摘除——缓存随单条规则生存（模式实例为本规则现场编译，跨规
+	// 则不共享），摘除后序列条件回到原逐项扫描求值。
+	cache := newWorksetSeqCountsCache()
+	var seqs []*SeqSubjectPattern
+	for i := range members {
+		seqs = collectSeqPatterns(members[i].pattern, seqs)
+	}
+	for _, sp := range seqs {
+		sp.worksetCounts = cache
+	}
+	defer func() {
+		for _, sp := range seqs {
+			sp.worksetCounts = nil
+		}
+	}()
 	var groups []worksetGroup
 	groupByKey := make(map[string]int)
 	for wi := range m.res.Works {
@@ -1025,6 +1172,7 @@ func (m *structureMatcher) worksetGroups(rule *RuleEntry, taken map[string]bool)
 		if !ok {
 			continue
 		}
+		beat.advance() // 每件作品至多推进一次（成员条件尝试次数不计数）
 		in := structureMatchInputOf(m.surface, m.files[fi])
 		for mi := range members {
 			ctx := &ParseContext{DirNames: m.files[fi].DirNames, Depth: len(m.files[fi].DirNames)}
@@ -1062,8 +1210,8 @@ func (g worksetGroup) nameOf(parts []StructureIdentityPart) (name string, fallba
 	return name, false
 }
 
-func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bool) {
-	groups := m.worksetGroups(rule, taken)
+func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bool, beat *worksetProgressBeat) {
+	groups := m.worksetGroups(rule, taken, beat)
 	if len(groups) == 0 {
 		return
 	}

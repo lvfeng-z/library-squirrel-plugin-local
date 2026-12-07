@@ -3364,6 +3364,7 @@ const (
 	recogPhaseScan     = "scan"     // 轻量枚举（含增量跳过）
 	recogPhaseIndex    = "index"    // 库内谓词索引构造
 	recogPhaseEvaluate = "evaluate" // 合并求值（档案 ∪ 会话赋值）
+	recogPhaseMatch    = "match"    // 匹配作品与作品集（结构匹配段：已检查作品主文件计数）
 	recogPhaseConflict = "conflict" // 检查作品冲突
 	recogPhaseSave     = "save"     // 快照入会话与状态迁移
 )
@@ -4106,6 +4107,11 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 		})
 		evalProgressMu.Unlock()
 	}
+	stageStart := time.Now()
+	logStage := func(name string) {
+		m.logf("识别分段 %s 耗时 %s", name, time.Since(stageStart).Round(time.Millisecond).String())
+		stageStart = time.Now()
+	}
 	publishEvalProgress(0, len(evalFiles))
 	evalScan := buildScanFiles(evalFiles)
 	treeScan := buildScanFiles(enumRes.AllFiles)
@@ -4118,6 +4124,7 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	// 描不经本通路）。命中集并集上轮被采集的活文件（档案指纹闸门——规则未变，
 	// 跳过复用目录的说明来源仍是命中，其正文供全量树面的配对求值；游标失配的
 	// 目录已被强制重算，不在此列）。采集同步铸文件级游标入快照，供下轮增量比对。
+	logStage("合并求值")
 	companionHits := companionContentHitSet(enabledRules, conclusions)
 	if incremental && prev != nil && len(prevSkipped) > 0 {
 		live := make(map[string]bool, len(enumRes.AllFiles))
@@ -4141,8 +4148,22 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
 		Done: len(conclusions), Total: len(evalFiles),
 	})
+	logStage("说明内容采集")
 	groupKeys := appendLibraryGroupKeysOfSnapshot(libraryGroupKeysOfConclusions(conclusions), prev)
-	structs := matchStructuresOnConclusions(conclusions, treeScan, treeScan, enabledRules, lib, aggTypes, groupKeys)
+	logStage("群索引")
+	// 匹配相切换拍（0/0 只切相位——分母由匹配函数按任务计数步骤定稳后经回调
+	// 补发）：结构匹配段的进度以「匹配作品与作品集」发布已检查作品主文件数，
+	// 相结束进入冲突相。作品集规则循环单线程，发布无需互斥。
+	m.publishRecognitionEvent(&workbenchFrontendEvent{
+		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseMatch,
+	})
+	structs := matchStructuresOnConclusions(conclusions, treeScan, treeScan, enabledRules, lib, aggTypes, groupKeys, func(done, total int) {
+		m.publishRecognitionEvent(&workbenchFrontendEvent{
+			Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseMatch,
+			Done: done, Total: total,
+		})
+	})
+	logStage("结构匹配与候选声明")
 	conflictStarted := time.Now()
 	candidateCount, pathCount := structs.resolveStructConflicts(treeScan, func(done, total int) {
 		m.publishRecognitionEvent(&workbenchFrontendEvent{
@@ -4156,13 +4177,16 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	// 覆盖，先于提取声明；提取求值一步的重合成以 rawDecls 为底，本步声明随之
 	// 带入）。旧「说明文件自己产声明、按作品挂靠流向」的第二相随声明落位整体
 	// 退役（CF 决策2——决策25 的关联方式作废）。
+	logStage("冲突归组")
 	applyNoteContentConclusions(conclusions, structs, enabledRules, sess.Assignments)
 	// 提取求值一步（决策22·技术要点十第 1 条：结构匹配之后、独立求值）——对
 	// 成员文件（作品集规则取成员作品的主文件）按所引用卡的命中上下文取值产声
 	// 明，并入原始声明重走现行合成与赋值覆盖。
+	logStage("说明声明合成")
 	applyStructureExtractionConclusions(conclusions, treeScan, structs, enabledRules, sess.Assignments)
 
 	// 候选分仓判据（会话态目标键，元素8）：ignored/confirmed 清单与确认旁路
+	logStage("结构提取")
 	ignoredTargets := make(map[string]bool, len(sess.IgnoredCandidates))
 	for _, t := range sess.IgnoredCandidates {
 		ignoredTargets[t] = true
@@ -4182,6 +4206,7 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 		confirmedSetIDs: sess.ConfirmedSetIDs,
 		contentCursors:  contentCursors,
 	})
+	logStage("全景汇总")
 	libDigest := libraryIndexDigest(lib)
 	snapshot.CandidateRuleContext = &candidateRuleContext{GroupKeys: groupKeys, LibraryDigest: libDigest}
 
@@ -4192,6 +4217,7 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 		diff = ComputeSnapshotDiff(prev, snapshot)
 	}
 
+	logStage("摘要与快照差异")
 	if _, err := m.CompleteRecognitionWithDiff(root, snapshot, diff); err != nil {
 		return err
 	}
@@ -4199,7 +4225,9 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	// 规则相关层按增量资格携带或全量铸造——浅层组织+引用拷贝，无重求值），
 	// 保存成功的新缓存条目内置入；条目被逐出等置入失配时弃置，下次预览回退
 	// 现行路径，下一轮识别重铸。
+	logStage("会话持久化")
 	m.attachPreviewFoundation(root, mintPreviewFoundation(snapshot, &harvest, conclusions, evalScan, digest, evalBuildID, libDigest, prevFoundation, incremental))
+	logStage("预览数据构建")
 	m.publishRecognitionEvent(&workbenchFrontendEvent{
 		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseSave,
 		Done: snapshot.Stats.TotalFiles, Total: snapshot.Stats.TotalFiles,
@@ -4235,8 +4263,8 @@ func runStructureMatchingOnConclusions(conclusions []FileConclusion, files, tree
 	return res
 }
 
-func matchStructuresOnConclusions(conclusions []FileConclusion, files, treeFiles []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, groupKeys libraryGroupKeyIndex) *structureMatchResult {
-	res := matchStructures(files, treeFiles, rules, lib, types, groupKeys)
+func matchStructuresOnConclusions(conclusions []FileConclusion, files, treeFiles []ScanFile, rules []RuleEntry, lib *LibraryIndex, types *resourceTypeIndex, groupKeys libraryGroupKeyIndex, worksetProgress ...func(done, total int)) *structureMatchResult {
+	res := matchStructures(files, treeFiles, rules, lib, types, groupKeys, worksetProgress...)
 	res.applyWorkDeclarations(files, rules)
 	noteByRel := make(map[string]structureFileNote, len(res.Files))
 	for i := range res.Files {
