@@ -3863,6 +3863,7 @@ func testAggTypeIndex() *resourceTypeIndex {
 	return newResourceTypeIndex([]*sdkdto.ResourceTypeSpec{
 		{ResourceType: sdkdto.ResourceTypeVideo, Roles: []*sdkdto.StoreRoleSpec{
 			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: sdkdto.StoreRoleAudioTrack},
 			{StoreType: contract.StoreTypeSubtitle, Min: 0, Max: 0},
 		}},
 		{ResourceType: sdkdto.ResourceTypeArticle, Roles: []*sdkdto.StoreRoleSpec{
@@ -4157,6 +4158,7 @@ func TestStructureTypeDanglingAnchor(t *testing.T) {
 	videoOnly := newResourceTypeIndex([]*sdkdto.ResourceTypeSpec{
 		{ResourceType: sdkdto.ResourceTypeVideo, Roles: []*sdkdto.StoreRoleSpec{
 			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: sdkdto.StoreRoleAudioTrack},
 			{StoreType: contract.StoreTypeSubtitle, Min: 0, Max: 0},
 		}},
 	})
@@ -4191,11 +4193,7 @@ func TestStructureTypeDanglingAnchor(t *testing.T) {
 	}
 }
 
-// TestStructurePresetSeedFirstInitToggleRestore 预置种子锚（旧预置种子锚的新模
-// 型对应物；阶段3 两条预置按作品规则新形态重发；决策25 拆分后为三条——图片
-// 作品规则与说明规则两条）：首次档案初始化入档（来源=预置、与用户条目同权）；
-// 启停生效（禁用后求值不出该规则的轨）；恢复预置按 ID 补缺席（在场条目不动）；
-// 已有档案不再重复初始化。
+// TestStructurePresetSeedFirstInitToggleRestore 核对预置初始化、启停和按 ID 补缺。
 func TestStructurePresetSeedFirstInitToggleRestore(t *testing.T) {
 	store := newFakeProfileStore()
 	seeded, err := EnsurePresetSeeded(store)
@@ -4203,13 +4201,12 @@ func TestStructurePresetSeedFirstInitToggleRestore(t *testing.T) {
 		t.Fatalf("空档案首次初始化应写入预置种子: seeded=%v err=%v", seeded, err)
 	}
 	profile, errs := LoadProfile(store)
-	if len(errs) != 0 || len(profile.Rules) != 3 {
-		t.Fatalf("初始化后档案应含三条预置种子: errs=%v rules=%d", errs, len(profile.Rules))
+	if len(errs) != 0 || len(profile.Rules) != len(PresetRules()) {
+		t.Fatalf("初始化后档案应含全部预置种子: errs=%v rules=%d", errs, len(profile.Rules))
 	}
 	for _, rule := range profile.Rules {
-		if rule.Source != RuleSourcePreset || !rule.Enabled || rule.Structure == nil ||
-			(rule.Category != RuleCategoryWork && rule.Category != RuleCategoryNote) {
-			t.Fatalf("预置种子应以预置来源的结构规则入档（作品/说明规则）: %+v", rule)
+		if rule.Source != RuleSourcePreset || !rule.Enabled {
+			t.Fatalf("预置种子应以预置来源启用入档: %+v", rule)
 		}
 	}
 
@@ -4234,9 +4231,15 @@ func TestStructurePresetSeedFirstInitToggleRestore(t *testing.T) {
 		t.Fatalf("禁用的种子不应参与求值（回落单文件作品）: %+v", resAfter.Works)
 	}
 
-	// 恢复预置：删除视频种子后按 ID 补回（图片作品与说明规则两条种子在场不动，
-	// 补回缺席的视频种子=1 条；种子表恰三条）。
-	trimmed := &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: []RuleEntry{disabled.Rules[1], disabled.Rules[2]}}
+	// 补回缺席的视频种子并保留已有说明规则的改写与停用。
+	for i := range disabled.Rules {
+		if disabled.Rules[i].ID == presetNoteCompanionTextID {
+			disabled.Rules[i].Description = "自定义说明规则"
+			disabled.Rules[i].Enabled = false
+			disabled.Rules[i].Structure.Notes[0].Link.SameDirectory = false
+		}
+	}
+	trimmed := &RuleProfile{SchemaVersion: CurrentSchemaVersion, Rules: disabled.Rules[1:]}
 	if err := SaveProfile(store, trimmed); err != nil {
 		t.Fatalf("保存删减档案失败: %v", err)
 	}
@@ -4245,8 +4248,18 @@ func TestStructurePresetSeedFirstInitToggleRestore(t *testing.T) {
 		t.Fatalf("恢复预置应补回 1 条缺席种子: added=%d err=%v", added, err)
 	}
 	restored, _ := LoadProfile(store)
-	if len(restored.Rules) != 3 {
-		t.Fatalf("恢复后档案应回到三条种子: %d", len(restored.Rules))
+	if len(restored.Rules) != len(PresetRules()) {
+		t.Fatalf("恢复后档案应回到全部种子: %d", len(restored.Rules))
+	}
+
+	for _, rule := range restored.Rules {
+		if rule.ID == presetNoteCompanionTextID &&
+			(rule.Enabled || rule.Description != "自定义说明规则" || rule.Structure.Notes[0].Link.SameDirectory) {
+			t.Fatalf("恢复应保留在场说明规则的内容和停用状态: %+v", rule)
+		}
+	}
+	if added, err := RestorePresetRules(store); err != nil || added != 0 {
+		t.Fatalf("重复恢复应无缺项: added=%d err=%v", added, err)
 	}
 
 	// 已有档案不再重复初始化。
@@ -4452,27 +4465,38 @@ func TestStructureSnapshotNoteMark(t *testing.T) {
 	}
 }
 
-// TestStructureEvalPresetImageCompanionSeed 预置种子「单图」+「说明文本配同
-// 名单图」的求值收口锚（CF 决策26/27 正式锚——配对求值与声明落位已接线）：
-// 预置三条经求值管线，同名说明文本的正文落到 jpg（图片作品主文件）的描述；
+// TestStructureEvalPresetImageCompanionSeed 验证内建单图识别与预置说明规则。同名说明文本的正文落到 jpg（图片作品主文件）的描述；
 // cover.txt 配对成功、notes.txt 配对零成——两份都是说明文件（source 模式命中）
 // 认领不导入、不回落文档作品（CG：不再记未成件）。
 func TestStructureEvalPresetImageCompanionSeed(t *testing.T) {
-	files := aggScanFiles("img/cover.jpg", "img/cover.txt", "img/notes.txt")
+	files := aggScanFiles("img/cover.jpg", "img/cover.txt", "img/notes.txt", "另一目录/cover.jpg", "另一目录/cover.txt", "缺说明/cover.jpg")
 	files[1].CompanionText = "简述：封面说明"
+	files[4].CompanionText = "另一目录的说明"
 	rules := PresetRules()
 	conclusions := MergedRecognition(files, rules, nil, nil)
 	res := runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, testAggTypeIndex(), nil)
 	applyNoteContentConclusions(conclusions, res, rules, nil)
 
-	// jpg=预置图片作品的主文件，同名说明文本的正文落为它的描述（主导位终选）。
-	cover := aggStructWorksOf(res)[structureRuleWorkKey(presetWorkImageID, "img/cover.jpg")]
-	if cover == nil || cover.RuleID != presetWorkImageID || cover.WorkType != sdkdto.ResourceTypeImage {
-		t.Fatalf("同名 jpg 应为预置作品的图片作品: %+v", res.Works)
+	// jpg 是内建单文件识别产出的作品主文件，同名说明文本的正文落为它的描述（主导位终选）。
+	cover := aggStructWorksOf(res)[structureSingleFileWorkKey("img/cover.jpg")]
+	if cover == nil || cover.RuleID != "" || cover.WorkType != sdkdto.ResourceTypeImage {
+		t.Fatalf("同名 jpg 应由内建单文件识别成图: %+v", res.Works)
 	}
 	coverConclusion := aggConclusionOf(t, conclusions, "img/cover.jpg")
 	if !finalHasDecl2(coverConclusion.Final, DimDescription, "简述：封面说明", SourceContent) {
 		t.Fatalf("说明文本正文应落为 jpg 的描述声明: %+v", coverConclusion.Final)
+	}
+	other := aggConclusionOf(t, conclusions, "另一目录/cover.jpg")
+	if !finalHasDecl2(other.Final, DimDescription, "另一目录的说明", SourceContent) ||
+		finalHasDecl2(other.Final, DimDescription, "简述：封面说明", SourceContent) ||
+		finalHasDecl2(coverConclusion.Final, DimDescription, "另一目录的说明", SourceContent) {
+		t.Fatalf("两张同名图应只读取各自目录的正文: %v / %v", coverConclusion.Final, other.Final)
+	}
+	missing := aggConclusionOf(t, conclusions, "缺说明/cover.jpg")
+	for _, decl := range missing.Final {
+		if decl.Dimension == DimDescription && decl.Source == SourceContent {
+			t.Fatalf("缺少本目录说明的图片不应读取其他目录正文: %+v", missing.Final)
+		}
 	}
 	// cover.txt 配对成功（NoteTargets=1）、notes.txt 配对零成（NoteTargets=0，
 	// 解析视图注明「没有配到任何文件」的数据位）——两份都是说明文件：行注记
@@ -4647,6 +4671,7 @@ func TestRecognitionStructSnapshotFullRound(t *testing.T) {
 	ctx := &workbenchTestCtx{store: store, resourceTypes: []*sdkdto.ResourceTypeSpec{
 		{ResourceType: sdkdto.ResourceTypeVideo, Roles: []*sdkdto.StoreRoleSpec{
 			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: sdkdto.StoreRoleAudioTrack},
 			{StoreType: contract.StoreTypeSubtitle, Min: 0, Max: 0},
 		}},
 		{ResourceType: sdkdto.ResourceTypeImage, Roles: []*sdkdto.StoreRoleSpec{
@@ -4705,6 +4730,7 @@ func TestRecognitionStructParallelDeterminism(t *testing.T) {
 		ctx := &workbenchTestCtx{store: store, resourceTypes: []*sdkdto.ResourceTypeSpec{
 			{ResourceType: sdkdto.ResourceTypeVideo, Roles: []*sdkdto.StoreRoleSpec{
 				{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+				{StoreType: sdkdto.StoreRoleAudioTrack},
 				{StoreType: contract.StoreTypeSubtitle, Min: 0, Max: 0},
 			}},
 			{ResourceType: sdkdto.ResourceTypeImage, Roles: []*sdkdto.StoreRoleSpec{
@@ -4967,6 +4993,7 @@ func videoTypeSpec() *sdkdto.ResourceTypeSpec {
 		ResourceType: sdkdto.ResourceTypeVideo,
 		Roles: []*sdkdto.StoreRoleSpec{
 			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: sdkdto.StoreRoleAudioTrack},
 			{StoreType: contract.StoreTypeSubtitle},
 		},
 	}
@@ -5491,6 +5518,7 @@ func TestStructureIncrementalMatchesFullRecognition(t *testing.T) {
 	ctx := &workbenchTestCtx{store: store, resourceTypes: []*sdkdto.ResourceTypeSpec{
 		{ResourceType: sdkdto.ResourceTypeVideo, Roles: []*sdkdto.StoreRoleSpec{
 			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: sdkdto.StoreRoleAudioTrack},
 			{StoreType: contract.StoreTypeSubtitle, Min: 0, Max: 0},
 		}},
 	}}

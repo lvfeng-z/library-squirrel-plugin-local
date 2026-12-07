@@ -58,6 +58,7 @@ func smTypeIndex() *resourceTypeIndex {
 	return newResourceTypeIndex([]*sdkdto.ResourceTypeSpec{
 		{ResourceType: sdkdto.ResourceTypeVideo, Roles: []*sdkdto.StoreRoleSpec{
 			{StoreType: sdkdto.StoreRoleVideoMain, Min: 1, Max: 1},
+			{StoreType: sdkdto.StoreRoleAudioTrack},
 			{StoreType: "subtitle", Min: 0, Max: 0},
 			{StoreType: sdkdto.StoreRoleThumbnail, Min: 0, Max: 1},
 		}},
@@ -1798,5 +1799,97 @@ func TestStructureExtractionIsolationSharedTrack(t *testing.T) {
 	fileDecls := smExtractDeclsOf(t, decisions, "001.zh.srt")
 	if fileDecls["author=001"] != "rule-a" || fileDecls["author=zh"] != "rule-b" {
 		t.Fatalf("共享文件的文件级声明应双规则并存: %v", fileDecls)
+	}
+}
+
+func TestPresetMixedDirectory(t *testing.T) {
+	files := []ScanFile{
+		smFile("甲/海岸.mp4"), smFile("甲/海岸.zh-CN.srt"), smFile("甲/海岸.zh-CN.m4a"), smFile("甲/海岸.ja.m4a"), smFile("甲/海岸.trailer.m4a"), smFile("甲/poster.jpg"), smFile("甲/movie.nfo"),
+		smFile("乙/海岸.mp4"), smFile("乙/海岸.zh-CN.srt"), smFile("乙/海岸.zh-CN.m4a"), smFile("乙/出发.mp4"), smFile("乙/poster.jpg"),
+		smFile("画册甲/001.jpg"), smFile("画册甲/010.jpg"), smFile("画册甲/002.jpg"),
+		smFile("画册乙/010.jpg"), smFile("画册乙/001.jpg"),
+		smFile("散图/001.jpg"), smFile("散图/002.jpg"),
+		smFile("海岸/Season 01/海岸 - S01E10.mp4"), smFile("海岸/Season 01/海岸 - S01E02.mp4"), smFile("海岸/Season 01/海岸 - S01E02.srt"),
+		smFile("海岸/Season 02/海岸 - S02E02.mp4"), smFile("海岸/Season 02/海岸 - S02E02.srt"),
+		smFile("pixiv/42 ao/8100_p0.jpg"), smFile("pixiv/42 ao/8100_p10.jpg"), smFile("pixiv/42 ao/8100_p2.png"), smFile("pixiv/42 ao/8101_p0.jpg"),
+		smFile("散图/8100_p0.jpg"), smFile("twitter/ao/8300_1.jpg"), smFile("fanbox/ao/8300_1.jpg"), smFile("散图/8300_1.jpg"),
+		smFile("twitter/ao/8300_10.jpg"), smFile("twitter/ao/8300_2.png"), smFile("twitter/ao/8301_1.jpg"),
+		smFile("fanbox/ao/8300_10.jpg"), smFile("fanbox/ao/8300_2.png"), smFile("fanbox/ao/8301_1.jpg"),
+		smFile("散图/8300_2.png"), smFile("散图/8300_10.jpg"),
+	}
+	store := newFakeProfileStore()
+	if _, err := EnsurePresetSeeded(store); err != nil {
+		t.Fatal(err)
+	}
+	profile, errs := LoadProfile(store)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	rules := EffectiveRules(profile)
+	conclusions := MergedRecognition(files, rules, nil, nil)
+	res := runStructureMatchingOnConclusions(conclusions, files, files, rules, nil, smTypeIndex(), nil)
+	if len(res.Works) != 32 || len(res.Worksets) != 7 {
+		t.Fatalf("应有 32 件作品和 7 个集，实际作品 %d、集 %+v", len(res.Works), res.Worksets)
+	}
+	for _, dir := range []string{"甲", "乙", "海岸/Season 01", "海岸/Season 02"} {
+		base := map[string]string{"甲": "海岸.zh-CN", "乙": "海岸.zh-CN", "海岸/Season 01": "海岸 - S01E02", "海岸/Season 02": "海岸 - S02E02"}[dir]
+		main := strings.TrimSuffix(base, ".zh-CN")
+		key := structureRuleWorkKey(presetAggVideoSubtitleID, dir+"/"+main+".mp4")
+		w := smWorkOf(t, res, key)
+		if got := smTrackFiles2(w, "subtitle"); !slices.Equal(got, []string{dir + "/" + base + ".srt"}) {
+			t.Errorf("%s 字幕归属错误: %v", w.MainFile, got)
+		}
+	}
+	for _, tc := range []struct {
+		dir    string
+		tracks []string
+	}{
+		{"甲", []string{"甲/海岸.zh-CN.m4a", "甲/海岸.ja.m4a"}},
+		{"乙", []string{"乙/海岸.zh-CN.m4a"}},
+	} {
+		w := smWorkOf(t, res, structureRuleWorkKey(presetAggVideoSubtitleID, tc.dir+"/海岸.mp4"))
+		if got := smTrackFiles2(w, sdkdto.StoreRoleAudioTrack); !slices.Equal(got, tc.tracks) || len(w.Incomplete) != 0 {
+			t.Errorf("%s 应完整保留本目录音轨 %v，实际 %v，不完整项 %v", w.MainFile, tc.tracks, got, w.Incomplete)
+		}
+	}
+	for _, dir := range []string{"甲", "乙"} {
+		path := dir + "/poster.jpg"
+		poster := smWorkOf(t, res, structureSingleFileWorkKey(path))
+		if poster.MainFile != path || poster.WorkType != sdkdto.ResourceTypeImage {
+			t.Errorf("暂缓封面配置时，%s 应独立成图: %+v", path, poster)
+		}
+	}
+	expectedSets := [][]string{
+		{"画册甲/001.jpg", "画册甲/002.jpg", "画册甲/010.jpg"},
+		{"画册乙/001.jpg", "画册乙/010.jpg"},
+		{"海岸/Season 01/海岸 - S01E02.mp4", "海岸/Season 01/海岸 - S01E10.mp4"},
+		{"海岸/Season 02/海岸 - S02E02.mp4"},
+		{"pixiv/42 ao/8100_p0.jpg", "pixiv/42 ao/8100_p2.png", "pixiv/42 ao/8100_p10.jpg"},
+		{"twitter/ao/8300_1.jpg", "twitter/ao/8300_2.png", "twitter/ao/8300_10.jpg"},
+		{"fanbox/ao/8300_1.jpg", "fanbox/ao/8300_2.png", "fanbox/ao/8300_10.jpg"},
+	}
+	works := aggStructWorksOf(res)
+	memberOrders := map[string][]string{}
+	for _, set := range res.Worksets {
+		var members []string
+		for _, key := range set.MemberWorkKeys {
+			members = append(members, works[key].MainFile)
+		}
+		if len(members) > 1 {
+			for _, path := range members {
+				if c := aggConclusionOf(t, conclusions, path); c.Group == nil {
+					t.Fatalf("%s 缺少创建任务读取的序列位置", path)
+				}
+			}
+			slices.SortStableFunc(members, func(a, b string) int {
+				return aggConclusionOf(t, conclusions, a).Group.Seq - aggConclusionOf(t, conclusions, b).Group.Seq
+			})
+		}
+		memberOrders[members[0]] = members
+	}
+	for _, want := range expectedSets {
+		if got := memberOrders[want[0]]; !slices.Equal(got, want) {
+			t.Errorf("集成员及自然序应为 %v，实际 %v", want, got)
+		}
 	}
 }

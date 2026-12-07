@@ -3173,6 +3173,23 @@ func presetFileRows(tpl string, exts []string) []CondxRow {
 	return rows
 }
 
+// presetCompanionRows 匹配主名以及点分语言标签。规则先尝试去掉约定的语言标签，
+// 其他点分段保留在主名中。
+func presetCompanionRows(exts []string) []CondxRow {
+	languages := []string{"zh-CN", "zh-TW", "zh-Hans", "zh-Hant", "en-US", "en-GB", "pt-BR",
+		"zh", "zho", "chi", "en", "eng", "ja", "jpn", "ko", "kor", "fr", "fra",
+		"de", "deu", "es", "spa", "ru", "rus", "pt", "por", "it", "ita"}
+	var rows []CondxRow
+	for _, language := range languages {
+		rows = append(rows, presetFileRows("{作品}."+language, exts)...)
+	}
+	rows = append(rows, presetFileRows("{作品}", exts)...)
+	for i := 1; i < len(rows); i++ {
+		rows[i].Connector = "or"
+	}
+	return rows
+}
+
 // 预置种子规则的稳定 ID（恢复预置按 ID 判缺席；值沿用旧形态预置的 ID——用户
 // 删除旧形态跳过行后点「恢复预置」，新形态按同 ID 补回）。决策25 把「单图+说
 // 明文本」拆成两条，新条目取自洽新 ID（work 面不再带说明文件，旧 ID
@@ -3180,42 +3197,46 @@ func presetFileRows(tpl string, exts []string) []CondxRow {
 // skip 链，删除后「恢复预置」按新 ID 补回拆分后的两条）。
 const (
 	presetAggVideoSubtitleID    = "preset-agg-video-subtitle"
-	presetAggVideoDesc          = "视频+字幕组成 video 作品（预置）"
-	presetWorkImageID           = "preset-work-image"
-	presetWorkImageDesc         = "单图组成 image 作品（预置）"
+	presetAggVideoDesc          = "同目录同主名的视频、音轨和字幕（预置）"
 	presetNoteCompanionTextID   = "preset-note-companion-text"
 	presetNoteCompanionTextDesc = "说明文本配同名单图：正文落为图片的描述（预置）"
 )
 
-// PresetRules 预置种子规则（三条，无特权机制——就是普通规则；多文件结构性
-// 匹配独立成层方案·阶段3 按作品规则新形态重发，第八版返工后每轨各带标识，
-// 决策25 后「单图+说明文本」拆为图片作品规则与说明规则两条）：
-//
-//   - 种子一「视频+字幕组成 video 作品」：作品规则——视频轨（videoMain）各
-//     视频扩展一行、字幕轨（subtitle）各字幕扩展一行；轨行作业名模板不含扩
-//     展名（扩展名由谓词承载），字幕轨行用「{作品}.{任意}」带锚形态吞掉语言
-//     段（如 ep01.zh.srt 的标识取 ep01）；两轨各带标识=占位词 {作品}（本轨行
-//     都捕获同名占位词——决策17：每轨有自己的标识）。
-//   - 种子二「单图组成 image 作品」：作品规则——图片轨（image）jpg/png/webp
-//     各扩展一行；说明文件随决策25 迁出（种子三承载）。
-//   - 种子三「说明文本配同名单图」：说明规则（CF 决策26/27 新形态——主文件模
-//     式＋说明文件模式＋文件间关系）：主文件模式=图片行（{作品} 捕获，与图片
-//     作品规则同扩展名面）；说明文件模式=txt 匹配行两条且带点行在前（{作品}
-//     捕获与同名单图配对：001.jpg+001.txt、001.jpg+001.zh.txt 皆配对；不带点
-//     行在前时 001.zh.txt 会被它先命中并取成 001.zh，配不上同名图片）；关系=
-//     {名} 相等（一对拼接行：两边各取 {作品} 位1）——说明正文落为同名单图的
-//     描述声明（配对求值与声明落位随 CF 阶段2 接线）。
-//
-// 首次档案初始化写入（来源=预置），此后与用户条目同权——规则管理面可见、可
-// 启停、可编辑、可复制；「恢复预置」入口兜底（见 RestorePresetRules）。
+// presetSequenceSet 以文件序列和目录约定限定作品集成员。
+func presetSequenceSet(id, description, template, dirTemplate, resourceType string, minLength int) RuleEntry {
+	return RuleEntry{
+		ID: id, Description: description, Source: RuleSourcePreset, Enabled: true,
+		Category: RuleCategoryWorkset,
+		Structure: &RuleStructure{
+			Members: []StructureMember{{Rows: []CondxRow{
+				{Condition: &Condx{
+					Target: CondxTargetSeq,
+					Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: template},
+					Attach: []CondxAttach{
+						{Kind: CondxAttachSeqMinLength, MinCount: minLength},
+						{Kind: CondxAttachSeqMemberType, Types: []string{resourceType}},
+					},
+				}},
+				{Connector: "and", Condition: &Condx{
+					Target: CondxTargetDir,
+					Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: dirTemplate},
+				}},
+			}}},
+			Grouping: &StructureGrouping{Mode: StructureGroupingSeqKey},
+		},
+	}
+}
+
+// PresetRules 提供首次建档和恢复缺项时使用的规则。
 func PresetRules() []RuleEntry {
 	videoExts := []string{".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".webm", ".flv"}
 	subtitleExts := []string{".srt", ".ass", ".ssa", ".vtt"}
 	imageExts := []string{".jpg", ".png", ".webp"}
 	videoRows := presetFileRows("{作品}", videoExts)
-	subtitleRows := presetFileRows("{作品}.{任意}", subtitleExts)
+	subtitleRows := presetCompanionRows(subtitleExts)
+	audioRows := presetCompanionRows([]string{".m4a", ".mp3", ".aac"})
 	imageRows := presetFileRows("{作品}", imageExts)
-	// 说明文件模式的 txt 匹配行：带点行在前（理由见种子三）。两批行拼接后非
+	// 说明文件模式先匹配带点后缀的名称，再匹配完整主名。两批行拼接后非
 	// 首行统一显式落 or（缺陷修复 2026-11-27：append 的第二批首行不落连接词
 	// 即非法形态，预置种子载入即跳过——presetFileRows 只对自己批次内的非首行
 	// 落 or）。
@@ -3224,7 +3245,24 @@ func PresetRules() []RuleEntry {
 	for i := 1; i < len(noteRows); i++ {
 		noteRows[i].Connector = "or"
 	}
-	workIdentity := []StructureIdentityPart{{Capture: "work"}}
+	videoIdentity := []StructureIdentityPart{{Capture: structureIdentityDirectoryCapture}, {Literal: "/"}, {Capture: "work"}}
+	seasonSequence := RuleEntry{
+		ID: "preset-sequence-season-episodes", Description: "季度目录内的剧集序号（预置）",
+		Source: RuleSourcePreset, Enabled: true,
+		Conditions: []CondxRow{{Condition: &Condx{
+			Target: CondxTargetSeq,
+			Format: CondxFormat{Mode: CondxFormatTemplate, Tpl: "{公共段} - S{作品号}E{序号}"},
+			Attach: []CondxAttach{
+				{Kind: CondxAttachSeqMemberType, Types: []string{sdkdto.ResourceTypeVideo}},
+				{Kind: CondxAttachParentFormat, Tpl: "Season {序号}"},
+			},
+		}}},
+	}
+	pattern, err := CompileRuleConditions(seasonSequence.Conditions)
+	if err != nil {
+		panic(fmt.Sprintf("编译剧集序列预置: %v", err))
+	}
+	seasonSequence.Pattern = pattern
 	return []RuleEntry{
 		{
 			ID:          presetAggVideoSubtitleID,
@@ -3235,21 +3273,9 @@ func PresetRules() []RuleEntry {
 			Structure: &RuleStructure{
 				WorkType: sdkdto.ResourceTypeVideo,
 				Tracks: []StructureTrack{
-					{Role: contract.StoreTypeVideoMain, Rows: videoRows, Identity: workIdentity},
-					{Role: contract.StoreTypeSubtitle, Rows: subtitleRows, Identity: workIdentity},
-				},
-			},
-		},
-		{
-			ID:          presetWorkImageID,
-			Description: presetWorkImageDesc,
-			Source:      RuleSourcePreset,
-			Enabled:     true,
-			Category:    RuleCategoryWork,
-			Structure: &RuleStructure{
-				WorkType: sdkdto.ResourceTypeImage,
-				Tracks: []StructureTrack{
-					{Role: contract.StoreTypeImage, Rows: imageRows, Identity: workIdentity},
+					{Role: contract.StoreTypeVideoMain, Rows: videoRows, Identity: videoIdentity},
+					{Role: contract.StoreTypeAudioTrack, Rows: audioRows, Identity: videoIdentity},
+					{Role: contract.StoreTypeSubtitle, Rows: subtitleRows, Identity: videoIdentity},
 				},
 			},
 		},
@@ -3265,7 +3291,7 @@ func PresetRules() []RuleEntry {
 						Name:   "说明文本",
 						Target: &StructureNotePattern{Rows: imageRows},
 						Source: &StructureNotePattern{Rows: noteRows},
-						Link: &StructureNoteLink{Equal: []StructureNoteLinkPair{{
+						Link: &StructureNoteLink{SameDirectory: true, Equal: []StructureNoteLinkPair{{
 							Target: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
 							Source: []StructureNoteLinkPart{{Capture: "work", Occur: 1}},
 						}}},
@@ -3274,6 +3300,14 @@ func PresetRules() []RuleEntry {
 				},
 			},
 		},
+		presetSequenceSet("preset-set-numbered-album", "画册目录内的编号图页（预置）", "{序号}", "画册{任意}", sdkdto.ResourceTypeImage, 2),
+		seasonSequence,
+		presetSequenceSet("preset-set-season-episodes", "季度目录内的剧集（预置）", "{公共段} - S{作品号}E{序号}", "Season {序号}", sdkdto.ResourceTypeVideo, 1),
+		presetSequenceSet("preset-set-pixiv-post", "pixiv 投稿的多页插画（预置）", "{公共段}_p{序号}", "pixiv/{任意}", sdkdto.ResourceTypeImage, 2),
+		presetSequenceSet("preset-set-gallery-dl-twitter-post", "gallery-dl 下载的 X 同帖图片（预置）", "{公共段}_{序号}", "twitter/{任意}", sdkdto.ResourceTypeImage, 2),
+		presetSequenceSet("preset-set-gallery-dl-fanbox-post", "gallery-dl 下载的 FANBOX 同帖图片（预置）", "{公共段}_{序号}", "fanbox/{任意}", sdkdto.ResourceTypeImage, 2),
+		// 规则档案模型：含义维度 / 来源 / 提取 / 合成的类型定义，档案的多态 JSON 序列化
+		// 与载入校验，以及旧剥壳字段的载入迁移；纯模型，无 IO 与日志。
 	}
 }
 

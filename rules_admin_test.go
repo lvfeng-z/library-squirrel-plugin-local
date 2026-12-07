@@ -492,7 +492,7 @@ func TestWorkRulesAdminAnchoringAndPreset(t *testing.T) {
 	_, base := newTestManager(t, store)
 	ctx := &adminAggTypesCtx{workbenchTestCtx: base, types: []*sdkdto.ResourceTypeSpec{
 		{ResourceType: "video", Roles: []*sdkdto.StoreRoleSpec{
-			{StoreType: "videoMain", Min: 1, Max: 1}, {StoreType: "subtitle"},
+			{StoreType: "videoMain", Min: 1, Max: 1}, {StoreType: "audioTrack"}, {StoreType: "subtitle"},
 		}},
 		{ResourceType: "article", Roles: []*sdkdto.StoreRoleSpec{
 			{StoreType: "document", Min: 1, Max: 1}, {StoreType: "image"},
@@ -580,9 +580,7 @@ func TestWorkRulesAdminAnchoringAndPreset(t *testing.T) {
 		t.Fatalf("预置来源条目编辑保存应被接受（与用户条目同权）: %v", err)
 	}
 
-	// 恢复预置：删除种子后补回（档案此前无种子——三条预置〔决策25 拆分后〕中
-	// 视频种子经保存后删除、图片作品与说明规则两条从未入档，一次补 3 条；在场
-	// 条目不覆写）
+	// 档案没有任何预置条目，恢复时补回全部种子。
 	if _, err := mgr.ApplyDeleteRule(presetAggVideoSubtitleID); err != nil {
 		t.Fatalf("删除预置种子失败: %v", err)
 	}
@@ -590,10 +588,10 @@ func TestWorkRulesAdminAnchoringAndPreset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("恢复预置失败: %v", err)
 	}
-	if added != 3 {
-		t.Fatalf("应补回 3 条预置种子，实际 %d", added)
+	if added != len(PresetRules()) {
+		t.Fatalf("应补回全部预置种子，实际 %d", added)
 	}
-	for _, want := range []string{presetAggVideoSubtitleID, presetWorkImageID, presetNoteCompanionTextID} {
+	for _, want := range []string{presetAggVideoSubtitleID, presetNoteCompanionTextID} {
 		found := false
 		for _, r := range view.Rules {
 			if r.ID == want {

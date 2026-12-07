@@ -553,11 +553,11 @@ func TestStructureNoteFileRelation(t *testing.T) {
 	}
 	if pn == nil || pn.Name != "说明文本" || pn.Target == nil || len(pn.Target.Rows) != 3 ||
 		pn.Source == nil || len(pn.Source.Rows) != 2 ||
-		pn.Link == nil || len(pn.Link.Equal) != 1 || pn.Link.SameDirectory ||
+		pn.Link == nil || len(pn.Link.Equal) != 1 || !pn.Link.SameDirectory ||
 		len(pn.Link.Equal[0].Target) != 1 || pn.Link.Equal[0].Target[0].Capture != "work" || pn.Link.Equal[0].Target[0].Occur != 1 ||
 		len(pn.Link.Equal[0].Source) != 1 || pn.Link.Equal[0].Source[0].Capture != "work" ||
 		len(pn.Content) != 1 || pn.Content[0] != DimDescription {
-		t.Fatalf("预置说明规则应按 CF 新形态重发: %+v", pn)
+		t.Fatalf("预置说明规则应按同目录和主名配对: %+v", pn)
 	}
 }
 
