@@ -988,7 +988,12 @@ func dirLeafNameOf(dirNames []string) string {
 // 集名在组内每个成员上按占位词组合求值，全组取得到且相同才采用，否则集名=该
 // 组的归集依据取值并记兜底（集名来自兜底）；归入后集归属以规则为准——已被在
 // 先作品集规则归属的作品不再改判（先到先得）。
-func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bool) {
+type worksetGroup struct {
+	key, value string
+	members    []worksetCandidate
+}
+
+func (m *structureMatcher) worksetGroups(rule *RuleEntry, taken map[string]bool) []worksetGroup {
 	s := rule.Structure
 	type compiledMember struct {
 		rows    []CondxRow
@@ -1007,11 +1012,10 @@ func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bo
 		members = append(members, compiledMember{rows: s.Members[i].Rows, pattern: p, ordinal: i + 1})
 	}
 	if len(members) == 0 {
-		return
+		return nil
 	}
-	var setOrder []string
-	candsByKey := make(map[string][]worksetCandidate)
-	valueByKey := make(map[string]string)
+	var groups []worksetGroup
+	groupByKey := make(map[string]int)
 	for wi := range m.res.Works {
 		w := &m.res.Works[wi]
 		if taken[w.Key] {
@@ -1031,14 +1035,39 @@ func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bo
 			if !ok {
 				continue // 归集依据取不到——该作品不入集，换下一成员条件组
 			}
-			if _, seen := candsByKey[key]; !seen {
-				setOrder = append(setOrder, key)
+			gi, seen := groupByKey[key]
+			if !seen {
+				gi = len(groups)
+				groupByKey[key] = gi
+				groups = append(groups, worksetGroup{key: key})
 			}
-			candsByKey[key] = append(candsByKey[key], worksetCandidate{workIdx: wi, file: fi, group: members[mi].ordinal, ctx: ctx, rows: members[mi].rows})
-			valueByKey[key] = value
+			group := &groups[gi]
+			group.members = append(group.members, worksetCandidate{workIdx: wi, file: fi, group: members[mi].ordinal, ctx: ctx, rows: members[mi].rows})
+			group.value = value
 			break // 一作品一组：首个命中的成员条件组承载取值面
 		}
 	}
+	return groups
+}
+
+// nameOf 仅消费组内作品的成员条件取值；缺值或取值不一致时用归集依据显示。
+func (g worksetGroup) nameOf(parts []StructureIdentityPart) (name string, fallback bool) {
+	for i, member := range g.members {
+		value, ok := structureComposeDisplay(parts, member.ctx, member.rows)
+		if !ok || value == "" || (i > 0 && name != value) {
+			return g.value, true
+		}
+		name = value
+	}
+	return name, false
+}
+
+func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bool) {
+	groups := m.worksetGroups(rule, taken)
+	if len(groups) == 0 {
+		return
+	}
+	s := rule.Structure
 	// 封面条件行每规则编译一次（集内逐件成员求值共用；编译失败宁缺勿错——与
 	// 载入校验双保险）。
 	var coverPat Pattern
@@ -1050,33 +1079,10 @@ func (m *structureMatcher) applyWorksetRule(rule *RuleEntry, taken map[string]bo
 	// 按卡命中登记面（决策22·提取求值一步的取值基座）：成员作品主文件的
 	// 首个命中成员条件卡（一作品一组先到先得，登记面同口径）。
 	wh := &structureWorksetHits{member: make(map[int]structureCardHit), group: make(map[int]int)}
-	for _, key := range setOrder {
-		cands := candsByKey[key]
-		set := structureWorkset{RuleID: rule.ID, IdentityValue: valueByKey[key]}
-		nameOK := len(cands) > 0
-		var nameValue string
-		for ci := range cands {
-			v, ok := structureComposeDisplay(s.Name, cands[ci].ctx, cands[ci].rows)
-			// 取不到或取到空串（拼接项捕获空段的防御形态）都不作集名，照走兜底。
-			if !ok || v == "" {
-				nameOK = false
-				break
-			}
-			if ci == 0 {
-				nameValue = v
-			} else if v != nameValue {
-				nameOK = false
-				break
-			}
-		}
-		if nameOK {
-			set.Name = nameValue
-		} else {
-			// 集名取不到或组内不一致：集照常成立，集名=该组的归集依据取值，
-			// 并记「集名来自兜底」（解析视图注明「集名取自作品集标识」）。
-			set.Name = set.IdentityValue
-			set.NameFromFallback = true
-		}
+	for _, group := range groups {
+		cands := group.members
+		set := structureWorkset{RuleID: rule.ID, IdentityValue: group.value}
+		set.Name, set.NameFromFallback = group.nameOf(s.Name)
 		for ci := range cands {
 			w := &m.res.Works[cands[ci].workIdx]
 			set.MemberWorkKeys = append(set.MemberWorkKeys, w.Key)
@@ -1121,18 +1127,7 @@ func (m *structureMatcher) applyWorksetNoteClaims(rules []RuleEntry) {
 		if !rule.Enabled || rule.Category != RuleCategoryWorkset || rule.Structure == nil || len(rule.Structure.SetNotes) == 0 {
 			continue
 		}
-		sources := make([]Pattern, len(rule.Structure.SetNotes))
-		for ni := range rule.Structure.SetNotes {
-			note := &rule.Structure.SetNotes[ni]
-			if note.Source == nil || len(note.Source.Rows) == 0 {
-				continue
-			}
-			p, err := CompileRuleConditions(note.Source.Rows)
-			if err != nil {
-				continue // 编译失败整项不参与（宁缺勿错，与载入校验双保险）
-			}
-			sources[ni] = p
-		}
+		sources := worksetNoteSourcePatterns(rule.Structure.SetNotes)
 		for ni := range sources {
 			if sources[ni] == nil {
 				continue
@@ -1151,6 +1146,33 @@ func (m *structureMatcher) applyWorksetNoteClaims(rules []RuleEntry) {
 			}
 		}
 	}
+}
+
+func worksetNoteSourcePatterns(notes []StructureSetNote) []Pattern {
+	sources := make([]Pattern, len(notes))
+	for i, note := range notes {
+		if note.Source == nil || len(note.Source.Rows) == 0 {
+			continue
+		}
+		if pattern, err := CompileRuleConditions(note.Source.Rows); err == nil {
+			sources[i] = pattern
+		}
+	}
+	return sources
+}
+
+func (m *structureMatcher) matchesWorksetNoteSource(fi int, sources []Pattern) bool {
+	for _, source := range sources {
+		if source == nil {
+			continue
+		}
+		file := m.files[fi]
+		ctx := &ParseContext{DirNames: file.DirNames, Depth: len(file.DirNames)}
+		if source.Evaluate(structureMatchInputOf(m.surface, file), m.lib, ctx) {
+			return true
+		}
+	}
+	return false
 }
 
 // applyWorksetSetNotes 集的说明文件配对求值（CE·技术要点三）：对每条 setNotes

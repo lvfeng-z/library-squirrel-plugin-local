@@ -70,6 +70,14 @@
       show-icon
       :title="recognError"
     />
+    <el-alert
+      v-if="candidateRuleSaved"
+      class="li-ws-banner"
+      type="success"
+      show-icon
+      title="规则已新建并入档案，可重新识别查看效果"
+      @close="candidateRuleSaved = false"
+    />
     <!-- 缺陷①修复（动作通知存活层）：解析面板动作通知在面板不在场期由此横幅呈现
          ——动作应答后 emit('refresh') 触发 loadPanorama 同步 snapshot=null，右栏
          v-if 同批卸载面板，通知随实例消亡曾永不进 DOM（帧D-2）；面板回场（快照
@@ -380,7 +388,7 @@
                 >无疑似作品集候选{{ hideIdentifiedCandidates && identifiedCandidateCount ? `（已隐藏已识别 ${identifiedCandidateCount} 条）` : '' }}</p>
                 <div
                   v-for="c in renderedCandidates"
-                  :key="candKey(c)"
+                  :key="c.previewId || candKey(c)"
                   class="li-ws-cand"
                   :class="{ 'is-confirming': confirming === candTarget(c) }"
                 >
@@ -434,6 +442,7 @@
                   </div>
                   <div v-else class="li-ws-cand-actions">
                     <button type="button" class="li-ws-filter-btn" :disabled="candBusy" @click="startConfirm(c)">归入一集</button>
+                    <button type="button" class="li-ws-filter-btn" :disabled="candBusy || recognizing || starting" @click="openCandidateRule(c)">手写作品集规则</button>
                     <button type="button" class="li-ws-filter-btn" :disabled="candBusy" @click="ignoreCandidate(c)">忽略</button>
                   </div>
                 </div>
@@ -1055,6 +1064,17 @@
         <p class="li-ws-fusion-note">主导文件冲突在本弹窗内逐组裁决；元数据裁决在右栏解析面板就地操作</p>
       </div>
     </AutoHeightDialog>
+    <CandidateRuleEditor
+      v-if="candidateRuleTarget"
+      :root="candidateRuleTarget.root"
+      :candidate-id="candidateRuleTarget.card.previewId || ''"
+      :candidate="candidateRuleTarget.card"
+      :members="candMembers(candidateRuleTarget.card)"
+      :invalidated="candidateRuleInvalidated"
+      :request="request"
+      @closed="candidateRuleTarget = null"
+      @saved="candidateRuleSaved = true"
+    />
   </div>
   </BaseView>
 </template>
@@ -1065,6 +1085,8 @@ import { Events } from '@wailsio/runtime'
 import DirectoryTreeRows from './DirectoryTreeRows.vue'
 import ParsePanel from './ParsePanel.vue'
 import SetRulePanel from './SetRulePanel.vue'
+import CandidateRuleEditor from './CandidateRuleEditor.vue'
+import type { CandidateRuleEditorResponse } from './candidateRuleTypes'
 import { requestTimeoutMs } from './requestTimeout'
 // 规则编辑弹窗的轨名词表（AGG_ROLE_LABELS）：结构注记「不完整：××」的轨名与
 // 编辑弹窗同源（自决节——用户是在那里写的规则）
@@ -1171,6 +1193,7 @@ interface SnapCandMember {
 // crossMatch=库内同名集互证（批次二 set-name-match 同源）；existingSet*=A 档作品号唯一
 // 命中的库内既有集；confirmedSetName=已归集分仓回带的确认集名
 interface SnapCandidate {
+  previewId?: string
   key: string
   dir: string
   source: string
@@ -1412,7 +1435,7 @@ interface DiffConclusion {
   pendingDims?: string[]
 }
 
-interface WorkbenchResponse {
+interface WorkbenchResponse extends CandidateRuleEditorResponse {
   seq: number
   ok: boolean
   error?: string
@@ -1712,6 +1735,15 @@ const candBusy = ref(false)
 const binConfirmed = ref(true)
 const binIgnored = ref(true)
 const candKey = (c: SnapCandidate): string => `${c.source}/${c.dir}/${c.key}`
+const candidateRuleTarget = ref<{ root: string; card: SnapCandidate } | null>(null)
+const candidateRuleSaved = ref(false)
+const candidateRuleInvalidated = ref(false)
+
+function openCandidateRule(card: SnapCandidate): void {
+  if (!session.value) return
+  candidateRuleInvalidated.value = false
+  candidateRuleTarget.value = { root: session.value.rootPath, card }
+}
 // 动作寻址串（与后端 target() 同式：source+NUL+dir+NUL+key）
 const candTarget = (c: SnapCandidate): string => `${c.source}\u0000${c.dir}\u0000${c.key}`
 const candSourceLabel = (c: SnapCandidate): string =>
@@ -2695,6 +2727,7 @@ async function resumePanoLoad(): Promise<void> {
 
 async function startRecognition(): Promise<void> {
   if (!session.value) return
+  candidateRuleSaved.value = false
   starting.value = true
   recognError.value = ''
   const resp = await request('startRecognition', { root: session.value.rootPath })
@@ -2722,6 +2755,7 @@ function onEvent(event: { data?: unknown }) {
   const root = session.value ? session.value.rootPath : ''
   if (evt.root && root && evt.root !== root) return
   if (evt.kind === 'recognitionProgress') {
+    if (candidateRuleTarget.value) candidateRuleInvalidated.value = true
     recognizing.value = true
     progress.value = {
       phase: evt.phase || '',
@@ -2729,6 +2763,7 @@ function onEvent(event: { data?: unknown }) {
       total: evt.total || 0,
     }
   } else if (evt.kind === 'recognitionDone') {
+    if (candidateRuleTarget.value) candidateRuleInvalidated.value = true
     recognizing.value = false
     if (evt.success) {
       progress.value = { phase: '', done: 0, total: 0 }
@@ -2740,6 +2775,8 @@ function onEvent(event: { data?: unknown }) {
     } else {
       recognError.value = evt.message || '全量识别失败'
     }
+  } else if (evt.kind === 'candidateRuleInvalidated') {
+    if (candidateRuleTarget.value) candidateRuleInvalidated.value = true
   } else if (evt.kind === 'createProgress') {
     // 终态粘滞：createDone 已到达后的迟到进度事件不回拉横幅（防御层——终态后
     // 插件侧核对/发射应收流停摆，残余推送不改变已定格的终态呈现）
@@ -4692,6 +4729,7 @@ onActivated(() => {
 })
 
 onDeactivated(() => {
+  candidateRuleTarget.value = null
   // 契约1/2：document 级监听与观察器全部断开（Events.On 不断，见上方契约3注记）
   unbindDocumentListeners()
   viewportRO?.disconnect()

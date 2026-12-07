@@ -1053,6 +1053,8 @@ type RecognitionSnapshot struct {
 	// Worksets 作品集清单（结构匹配产物，快照 v5 起）：规则、标识值、集名、
 	// 集名是否来自兜底、成员作品——集序/解析视图的集归属改读本清单。
 	Worksets []SnapStructWorkset `json:"worksets"`
+	// CandidateRuleContext 记录作品集规则求值所消费的库级索引身份。
+	CandidateRuleContext *candidateRuleContext `json:"candidateRuleContext,omitempty"`
 	// Conflicts 冲突组分节（快照 v7 起）：按扫描清单主文件相对路径归组的候选集合
 	//（同一实际文件经不同规则/路径别名成为多个候选的主导）；裁决与创建校验
 	// 按候选稳定键寻址。无争用时缺席（omitempty）。
@@ -1538,7 +1540,7 @@ func aggregatePanorama(in aggregateInput) *RecognitionSnapshot {
 			gkey := c.DirRelKey + "\x00" + c.Group.Key + "\x00" + c.GroupRuleID
 			group := groups[gkey]
 			if group == nil {
-				group = &SnapGroup{DirRelKey: c.DirRelKey, Key: c.Group.Key, Size: c.Group.Size, RuleID: c.GroupRuleID}
+				group = &SnapGroup{DirRelKey: c.DirRelKey, Key: c.Group.Key, RuleID: c.GroupRuleID}
 				if c.GroupRuleID == "" {
 					// 结构群：命中形态标识随结论携带（规则定群不带形态）
 					group.FormName, group.FormKeyExpr, group.FormSeqExpr = c.GroupFormName, c.GroupFormKeyExpr, c.GroupFormSeqExpr
@@ -1606,6 +1608,8 @@ func aggregatePanorama(in aggregateInput) *RecognitionSnapshot {
 	// 空转（未识别成员旧记录已带标记）。——
 	structuralMarks := make([]SnapGroup, 0)
 	for _, group := range groups {
+		// 群卡和候选卡的总数以快照汇总后的完整成员清单为准。
+		group.Size = len(group.Members)
 		if group.RuleID == "" {
 			structuralMarks = append(structuralMarks, *group)
 		}
@@ -2526,6 +2530,8 @@ const (
 
 // SnapCandidate 集名候选卡：候选墙的单一数据源（前端卡墙只按本清单渲染）。
 type SnapCandidate struct {
+	// PreviewID 标识本轮识别中的单张卡片。
+	PreviewID string `json:"previewId,omitempty"`
 	// Key 集名候选：目录候选=目录名剥壳段（剥壳未命中时=目录名）、群候选=
 	// 分群键（=公共前缀）。
 	Key string `json:"key"`
@@ -3172,13 +3178,17 @@ func workMergePendingOf(snap *RecognitionSnapshot, contentDecls map[string][]Sna
 func panoramaOverviewViewOf(snap *RecognitionSnapshot) RecognitionSnapshot {
 	view := *snap
 	view.DirMtimes = nil
+	view.CandidateRuleContext = nil
 	view.Files = nil
 	// 目录分组分节为重载荷成员清单（成员全量、条目按目录量级）：overview 整答
 	// 不携带（与文件明细同口径），由快照持久化保留、消费面按需经分节读取；候选
 	// 墙的目录来源卡已由本分节投影，呈现面不经 overview 直读分节。
 	view.DirGroups = nil
 	view.Groups = previewSnapGroups(view.Groups)
-	view.Candidates = previewSnapCandidates(view.Candidates)
+	view.Candidates = previewSnapCandidates(slices.Clone(view.Candidates))
+	for i := range view.Candidates {
+		view.Candidates[i].PreviewID = candidateRuleID(snap, i)
+	}
 	view.IgnoredCandidates = previewSnapCandidates(view.IgnoredCandidates)
 	view.ConfirmedCandidates = previewSnapCandidates(view.ConfirmedCandidates)
 	// 待裁决清单追加聚合作品级并入冲突段（主导文件序；无内容绑定时零追加）：
@@ -3205,6 +3215,7 @@ func panoramaOverviewViewOf(snap *RecognitionSnapshot) RecognitionSnapshot {
 func panoramaViewOf(snap *RecognitionSnapshot) RecognitionSnapshot {
 	view := *snap
 	view.DirMtimes = nil
+	view.CandidateRuleContext = nil
 	contentDecls := workContentDeclsByWork(snap)
 	mainKeyByRel := workMainKeyByRel(snap)
 	if len(snap.Files) > 0 {
@@ -3679,7 +3690,8 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 	// 明，见 applyStructureExtractionConclusions 的追加时点与 freshRuleLayer
 	// 的铸造时点），重跑会重复声明；本轮归集归属与上轮一致（档案指纹闸门——
 	// 规则未变、群归属与赋值无关），结构匹配产物逐位同值。
-	structs := matchStructuresOnConclusions(conclusions, files, files, enabledRules, lib, aggTypes, libraryGroupKeysOfConclusions(conclusions))
+	groupKeys := libraryGroupKeysOfConclusions(conclusions)
+	structs := matchStructuresOnConclusions(conclusions, files, files, enabledRules, lib, aggTypes, groupKeys)
 	if !sameRuleWorkCandidates(structs, foundation.snapshot) {
 		return false, nil
 	}
@@ -3720,6 +3732,7 @@ func (m *SessionManager) tryAssignmentIncremental(root string) (bool, error) {
 		// 快照复原（合成输入侧，见 prevContentDeclarations）。
 		contentCursors: prevCompanionContentCursors(prev),
 	})
+	snapshot.CandidateRuleContext = &candidateRuleContext{GroupKeys: groupKeys, LibraryDigest: libraryIndexDigest(lib)}
 	snapshot.Conflicts = slices.Clone(foundation.snapshot.Conflicts)
 	for i := range snapshot.Conflicts {
 		snapshot.Conflicts[i].CandidateKeys = slices.Clone(snapshot.Conflicts[i].CandidateKeys)
@@ -4128,8 +4141,8 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseEvaluate,
 		Done: len(conclusions), Total: len(evalFiles),
 	})
-	structs := matchStructuresOnConclusions(conclusions, treeScan, treeScan, enabledRules, lib, aggTypes,
-		appendLibraryGroupKeysOfSnapshot(libraryGroupKeysOfConclusions(conclusions), prev))
+	groupKeys := appendLibraryGroupKeysOfSnapshot(libraryGroupKeysOfConclusions(conclusions), prev)
+	structs := matchStructuresOnConclusions(conclusions, treeScan, treeScan, enabledRules, lib, aggTypes, groupKeys)
 	conflictStarted := time.Now()
 	candidateCount, pathCount := structs.resolveStructConflicts(treeScan, func(done, total int) {
 		m.publishRecognitionEvent(&workbenchFrontendEvent{
@@ -4169,6 +4182,8 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 		confirmedSetIDs: sess.ConfirmedSetIDs,
 		contentCursors:  contentCursors,
 	})
+	libDigest := libraryIndexDigest(lib)
+	snapshot.CandidateRuleContext = &candidateRuleContext{GroupKeys: groupKeys, LibraryDigest: libDigest}
 
 	// 差异集：与上一份快照的文件级结论对比（prev 为 nil 时为全量新增形态）——
 	// 生成规则后的强制验证轮据此高亮「过窄仍有未覆盖、过泛错套」的差异
@@ -4184,7 +4199,7 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	// 规则相关层按增量资格携带或全量铸造——浅层组织+引用拷贝，无重求值），
 	// 保存成功的新缓存条目内置入；条目被逐出等置入失配时弃置，下次预览回退
 	// 现行路径，下一轮识别重铸。
-	m.attachPreviewFoundation(root, mintPreviewFoundation(snapshot, &harvest, conclusions, evalScan, digest, evalBuildID, libraryIndexDigest(lib), prevFoundation, incremental))
+	m.attachPreviewFoundation(root, mintPreviewFoundation(snapshot, &harvest, conclusions, evalScan, digest, evalBuildID, libDigest, prevFoundation, incremental))
 	m.publishRecognitionEvent(&workbenchFrontendEvent{
 		Kind: workbenchEventRecognitionProgress, Root: root, Phase: recogPhaseSave,
 		Done: snapshot.Stats.TotalFiles, Total: snapshot.Stats.TotalFiles,

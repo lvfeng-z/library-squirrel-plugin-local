@@ -620,8 +620,10 @@ type sessionCacheEntry struct {
 	// domainMu 保护 domain 的惰性推导（推导 O(全库) 毫秒-秒级，不得持
 	// sessCacheMu 长跑）；domain 与 sess 同生命周期——缓存项被替换/逐出即
 	// 整体作废（世代与忽略集随 sess 一并失效）。
-	domainMu sync.Mutex
-	domain   *WorkDomain
+	domainMu           sync.Mutex
+	domain             *WorkDomain
+	candidateRulesOnce sync.Once
+	candidateRules     *candidateRuleIndex
 	// foundation 预览求值基座（识别轮完成时铸造置入；读取守卫=条目会话实例
 	// 等值且基座与条目快照匹配——铸造来源快照指针等值或文件集身份键等值，
 	// 见 previewFoundationOf/matchesSnapshot；赋值写等轻保存经 putSessionCache
@@ -1593,7 +1595,13 @@ func (m *SessionManager) UnconfirmWorkSetCandidate(root, target string) (*Workbe
 // 档案不可载入（损坏/版本不符）时拒绝写，不覆写既有档案。
 func (m *SessionManager) UpdateProfile(entry ArchiveWriteEntry, mutate func(p *RuleProfile) error) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	updated := false
+	defer func() {
+		m.mu.Unlock()
+		if updated {
+			m.publishCandidateRuleInvalidation()
+		}
+	}()
 	profile, errs := LoadProfile(m.store)
 	for _, err := range errs {
 		m.warnf("规则档案载入异常（入口 %s）: %v", entry, err)
@@ -1609,8 +1617,13 @@ func (m *SessionManager) UpdateProfile(entry ArchiveWriteEntry, mutate func(p *R
 	if err := SaveProfile(m.store, profile); err != nil {
 		return fmt.Errorf("写入规则档案失败（入口 %s）: %w", entry, err)
 	}
+	updated = true
 	m.logf("规则档案已更新（入口 %s）: 规则 %d 条", entry, len(profile.Rules))
 	return nil
+}
+
+func (m *SessionManager) publishCandidateRuleInvalidation() {
+	m.publishRecognitionEvent(&workbenchFrontendEvent{Kind: "candidateRuleInvalidated"})
 }
 
 // —— 前端事件协议（请求侧）——
@@ -1652,15 +1665,17 @@ const (
 	workbenchActionSaveWorkSetRuleAdjust = "saveWorkSetRuleAdjust" // 集规则调整面保存（线索指派→规则组装入档；效果与泛化入档相同）
 
 	// —— 规则管理族（规则子页）——
-	workbenchActionGetRules           = "getRules"           // 规则管理视图（档案条目+内置表+禁用清单+备份态）
-	workbenchActionPreviewRule        = "previewRule"        // 规则草稿命中预览（只读：档案∪草稿对会话识别快照全库合并求值，不写档案）
-	workbenchActionSaveRule           = "saveRule"           // 规则条目保存（新建/编辑，构造期单条校验）
-	workbenchActionDeleteRule         = "deleteRule"         // 删除档案规则条目
-	workbenchActionSetRuleEnabled     = "setRuleEnabled"     // 档案规则条目启停
-	workbenchActionReorderRules       = "reorderRules"       // 规则全序重排（全量 ID 新序清单；多重集校验一致后重排数组一次覆写）
-	workbenchActionSetBuiltinDisabled = "setBuiltinDisabled" // 内置规则禁用/启用（档案禁用清单）
-	workbenchActionRollbackProfile    = "rollbackProfile"    // 档案回退一代（写前备份）
-	workbenchActionRestorePresetRules = "restorePresetRules" // 恢复预置种子（缺席的预置聚合规则按稳定 ID 补回；在场条目不覆写）
+	workbenchActionGetRules             = "getRules"    // 规则管理视图（档案条目+内置表+禁用清单+备份态）
+	workbenchActionPreviewRule          = "previewRule" // 规则草稿命中预览（只读：档案∪草稿对会话识别快照全库合并求值，不写档案）
+	workbenchActionCandidateRuleSample  = "candidateRuleSample"
+	workbenchActionPreviewCandidateRule = "previewCandidateRule"
+	workbenchActionSaveRule             = "saveRule"           // 规则条目保存（新建/编辑，构造期单条校验）
+	workbenchActionDeleteRule           = "deleteRule"         // 删除档案规则条目
+	workbenchActionSetRuleEnabled       = "setRuleEnabled"     // 档案规则条目启停
+	workbenchActionReorderRules         = "reorderRules"       // 规则全序重排（全量 ID 新序清单；多重集校验一致后重排数组一次覆写）
+	workbenchActionSetBuiltinDisabled   = "setBuiltinDisabled" // 内置规则禁用/启用（档案禁用清单）
+	workbenchActionRollbackProfile      = "rollbackProfile"    // 档案回退一代（写前备份）
+	workbenchActionRestorePresetRules   = "restorePresetRules" // 恢复预置种子（缺席的预置聚合规则按稳定 ID 补回；在场条目不覆写）
 )
 
 // getPanorama 的分节分页拉取词汇（大载荷分页方案·设计 A）。无 section 的
@@ -1777,7 +1792,9 @@ type workbenchFrontendRequest struct {
 	// Rule saveRule 的完整规则条目 JSON 与 previewRule 的规则草稿 JSON
 	//（ruleEntryJSON 形态：pattern 与 extractions 为 JSON 片段原文，synthesis
 	// 为表单化字段组装；预览草稿与保存载荷同形）。
-	Rule json.RawMessage `json:"rule,omitempty"`
+	Rule                 json.RawMessage `json:"rule,omitempty"`
+	CandidateID          string          `json:"candidateId,omitempty"`
+	CandidateRuleVersion string          `json:"candidateRuleVersion,omitempty"`
 	// RuleID deleteRule / setRuleEnabled 的档案条目寻址。
 	RuleID string `json:"ruleId,omitempty"`
 	// Enabled setRuleEnabled 的启停方向（假=停用，字段缺省同假）。
@@ -1879,7 +1896,9 @@ type workbenchFrontendResponse struct {
 	// 内置表+禁用清单+备份态），前端每次动作后整份刷新。
 	RulesView *rulesAdminView `json:"rulesView,omitempty"`
 	// RulePreview previewRule 的命中预览（命中数/快照文件总数/样例至多 3 条）。
-	RulePreview *rulesPreviewResult `json:"rulePreview,omitempty"`
+	RulePreview          *rulesPreviewResult   `json:"rulePreview,omitempty"`
+	CandidateRuleSample  *candidateRuleSample  `json:"candidateRuleSample,omitempty"`
+	CandidateRulePreview *candidateRulePreview `json:"candidateRulePreview,omitempty"`
 	// RolledBack rollbackProfile 的回退结论（真=已回退一代）。
 	RolledBack bool `json:"rolledBack,omitempty"`
 	// RestoredCount restorePresetRules 补回的预置种子条数（0=预置均在档，
@@ -2143,7 +2162,7 @@ func snapGroupWireBytes(g SnapGroup) int {
 // 形态一致）。
 func snapCandidateWireBytes(c SnapCandidate) int {
 	n := 108 + len(c.Key) + len(c.Dir) + len(c.Source) + len(c.FormName) +
-		len(c.Reason) + len(c.ExistingSetName) + len(c.ConfirmedSetName)
+		len(c.Reason) + len(c.ExistingSetName) + len(c.ConfirmedSetName) + len(c.PreviewID)
 	for _, m := range previewWireMembers(c.Members) {
 		n += 32 + len(m.RelPath) + len(m.SeqText)
 		for _, el := range m.Elements {
@@ -2962,6 +2981,20 @@ func (m *SessionManager) HandleFrontendRequest(data []byte) {
 			break
 		}
 		resp.RulePreview = preview
+	case workbenchActionCandidateRuleSample:
+		sample, err := m.CandidateRuleSample(req.Root, req.CandidateID)
+		if err != nil {
+			resp.OK, resp.Error = false, err.Error()
+			break
+		}
+		resp.CandidateRuleSample = sample
+	case workbenchActionPreviewCandidateRule:
+		preview, err := m.PreviewCandidateRule(req.Root, req.CandidateID, req.CandidateRuleVersion, req.Rule)
+		if err != nil {
+			resp.OK, resp.Error = false, err.Error()
+			break
+		}
+		resp.CandidateRulePreview = preview
 	case workbenchActionSaveRule:
 		view, err := m.ApplySaveRule(req.Rule)
 		if err != nil {

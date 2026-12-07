@@ -460,12 +460,15 @@ func (m *SessionManager) ApplySetBuiltinDisabled(builtinID string, disabled bool
 // 竞争。返回回退后的规则管理视图。
 func (m *SessionManager) ApplyRollbackProfile() (*rulesAdminView, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := RollbackProfile(m.store); err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
 	m.logf("规则档案已回退一代（写前备份换位）")
-	return m.RulesAdminView()
+	view, err := m.RulesAdminView()
+	m.mu.Unlock()
+	m.publishCandidateRuleInvalidation()
+	return view, err
 }
 
 // ApplyRestorePresetRules 恢复预置种子（误删/改坏兜底）：把档案中缺席的预置
@@ -481,6 +484,7 @@ func (m *SessionManager) ApplyRestorePresetRules() (int, *rulesAdminView, error)
 	}
 	if added > 0 {
 		m.logf("已补回 %d 条缺席的预置种子规则", added)
+		m.publishCandidateRuleInvalidation()
 	}
 	view, err := m.RulesAdminView()
 	if err != nil {

@@ -1,7 +1,7 @@
 <template>
   <AutoHeightDialog
     v-model:state="state"
-    width="min(780px, 94vw)"
+    :width="$slots['candidate-card'] ? 'min(1120px, 94vw)' : 'min(780px, 94vw)'"
     :close-on-click-modal="false"
     :close-on-press-escape="false"
     :show-close="false"
@@ -12,6 +12,7 @@
       </div>
     </template>
 
+    <div :class="{ 'li-cred-candidate-layout': $slots['candidate-card'] }">
     <div v-if="draft" class="li-cred-body">
       <!-- 新增态首步：条件种类选择（「添加哪种条件？」——文件名/目录名/序列；
            选定后进入该种类编辑；编辑态直达内容（下方三步漏斗含目标卡可再切换）） -->
@@ -266,6 +267,9 @@
       </template>
     </div>
 
+      <slot name="candidate-card" />
+    </div>
+
     <template #footer>
       <div class="li-cred-actions">
         <el-button @click="doCancel">取消</el-button>
@@ -339,6 +343,7 @@ const props = withDefaults(
     // 列，成环由保存期校验拒绝并点名环路路径；主视图自档案规则列表算得传入。无
     // 纯目录规则时仅库根一项——帧4，无空态红字拦）
     refScopeCandidates?: { id: string; label: string }[]
+    trackDraft?: boolean
   }>(),
   { mode: 'edit', rootRows: null, refScopeCandidates: () => [] }
 )
@@ -349,6 +354,7 @@ const emit = defineEmits<{
   confirm: [row: CondxRowForm, draft: CondxRowForm]
   // 〔取消〕（含新增态）：主视图移除开窗时追加的空行（仅新增态）
   cancel: [row: CondxRowForm]
+  'draft-change': [draft: CondxRowForm | null]
 }>()
 
 // 编辑草稿：开窗时深拷贝目标行，全部编辑只落在草稿上
@@ -362,6 +368,10 @@ watch(state, (open) => {
   draft.value = cloneJSON(props.row)
   baseEntries = draft.value.condition ? condxRowAllPlaceholders(draft.value.condition) : []
 })
+
+watch([state, draft], ([open, row]) => {
+  if (props.trackDraft) emit('draft-change', open && row ? cloneJSON(row) : null)
+}, { deep: true })
 
 // 草稿条件对象（模板绑定用；目标切换/清空跟随草稿）
 const condx = computed<CondxForm | null>(() => draft.value?.condition ?? null)
@@ -632,6 +642,27 @@ function dimNameOf(dim: string): string {
 </script>
 
 <style scoped>
+.li-cred-candidate-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.li-cred-candidate-layout > .li-cred-body {
+  max-height: calc(86vh - 120px);
+  min-width: 0;
+  overflow: auto;
+}
+
+@media (max-width: 760px) {
+  .li-cred-candidate-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .li-cred-candidate-layout > .li-cred-body {
+    max-height: calc(62vh - 135px);
+  }
+}
 /* 条件编辑弹窗（三步漏斗随行内编辑迁入，样式同款随迁） */
 .li-cred-header {
   display: flex;

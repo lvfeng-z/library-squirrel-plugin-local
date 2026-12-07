@@ -1,7 +1,7 @@
 <template>
   <AutoHeightDialog
     v-model:state="visible"
-    width="min(880px, 94vw)"
+    :width="$slots['candidate-card'] ? 'min(1240px, 94vw)' : 'min(880px, 94vw)'"
     :close-on-click-modal="false"
   >
     <template #header>
@@ -13,6 +13,7 @@
 
     <!-- 结果卡在场时表单区同步收窄（配套 footer 结果卡封顶）：弹窗总高压回视口内，
          见样式 .li-red-body--preview 注释 -->
+    <div :class="{ 'li-red-candidate-layout': $slots['candidate-card'] }">
     <div class="li-red-body" :class="{ 'li-red-body--preview': mode === 'rule' && previewResult }">
       <!-- ================= 入口①：档案规则编辑（SubpageRules「编辑/新建」） ================= -->
       <template v-if="mode === 'rule'">
@@ -27,7 +28,7 @@
              成员/标识/集名面（✚7/✚19，阶段9）、说明=说明文件面（✚24，CF 决策26/27） -->
         <div class="li-red-category">
           <span class="li-red-label">类别：</span>
-          <el-select v-model="categoryInput" class="li-wstruct-category">
+          <el-select v-model="categoryInput" class="li-wstruct-category" :disabled="!!$slots['candidate-card']">
             <el-option v-for="c in RULE_CATEGORY_OPTIONS" :key="c.value" :label="c.label" :value="c.value" />
           </el-select>
           <span class="li-red-hint">元数据规则｜作品规则｜作品集规则｜说明规则</span>
@@ -863,9 +864,15 @@
           :root-rows="condxRowEditRootRows ?? condxRows"
           :occur-drift="condxRowEditOccurDrift"
           :ref-scope-candidates="refScopeCandidates"
+          :track-draft="editingCandidateMember"
           @confirm="onCondxRowEditConfirm"
           @cancel="onCondxRowEditCancel"
-        />
+          @draft-change="candidateConditionDraft = $event"
+        >
+          <template v-if="editingCandidateMember" #candidate-card>
+            <slot name="candidate-card" :nested="true" />
+          </template>
+        </CondxRowEditDialog>
 
         <!-- ✚13「改标识」弹窗、「各轨从哪里取」来源表与三张旧配套弹窗已废（第八版：
              决策19——标识挪到每轨/每说明项，✚18 拼接行直接在卡上编辑；决策1/7——
@@ -925,6 +932,9 @@
           </label>
         </section>
       </template>
+    </div>
+
+      <slot v-if="!editingCandidateMember" name="candidate-card" :nested="false" />
     </div>
 
     <template #footer>
@@ -1176,6 +1186,7 @@ const props = defineProps<{
   previewing?: boolean
   previewResult?: RulePreviewView | null
   previewError?: string
+  candidateMode?: boolean
 }>()
 
 // rule 模式保存载荷（完整规则条目 JSON——父组件原样进 saveRule；conditions
@@ -1228,6 +1239,7 @@ const emit = defineEmits<{
   (e: 'preview', payload: RuleSavePayload): void
   (e: 'preview-close'): void
   (e: 'dirty-change', dirty: boolean): void
+  (e: 'candidate-draft', payload: string | null, nested: boolean, started: boolean): void
 }>()
 
 const visible = computed({
@@ -2876,8 +2888,8 @@ function buildWorkRulePayload(): RuleSavePayload | null {
 // prepareRuleEntryJSON）；提取段与合成策略照常并落（决策12：成员的元数据子卡；
 // 集的元数据在 structure.setMetadata 里、不走提取段）。成员行号引用=成员区行先序
 // 展平。
-function buildWorksetRulePayload(): RuleSavePayload | null {
-  if (worksetGateErrors.value.length) return null
+function buildWorksetRulePayload(form = worksetForm.value): RuleSavePayload | null {
+  if (worksetStructureFormErrors(form).length) return null
   const built = buildExtractionsPayload()
   if (!built.ok) return null
   const rule = props.rule
@@ -2887,7 +2899,7 @@ function buildWorksetRulePayload(): RuleSavePayload | null {
     source: (rule && rule.source) || 'manual',
     enabled: enabledInput.value,
     category: 'workset',
-    structure: worksetStructureToSave(worksetForm.value),
+    structure: worksetStructureToSave(form),
     extractions: built.value,
     synthesis: {
       dimPolicies: dimRows.value.filter((d) => d.dimension && d.strategy),
@@ -2895,6 +2907,45 @@ function buildWorksetRulePayload(): RuleSavePayload | null {
     }
   }
 }
+
+const candidateConditionDraft = ref<CondxRowForm | null>(null)
+const editingCandidateMember = computed(() =>
+  !!props.candidateMode && condxRowDialogState.value && condxRowEditOwner.value?.kind === 'member'
+)
+
+function overlayCandidateCondition(rows: CondxRowForm[], target: CondxRowForm, draft: CondxRowForm): CondxRowForm[] {
+  return rows.map((row) => {
+    if (row === target) return { ...row, negated: draft.negated, condition: draft.condition }
+    return Array.isArray(row.group)
+      ? { ...row, group: overlayCandidateCondition(row.group, target, draft) }
+      : row
+  })
+}
+
+const candidateDraft = computed(() => {
+  if (!props.candidateMode || !props.state || !isWorksetFace.value) return null
+  let form = worksetForm.value
+  if (editingCandidateMember.value) {
+    const target = condxRowEditTarget.value
+    const draft = candidateConditionDraft.value
+    if (!target || !draft?.condition) return null
+    form = { ...form, memberRows: overlayCandidateCondition(form.memberRows, target, draft) }
+  }
+  const payload = buildWorksetRulePayload(form)
+  return payload ? JSON.stringify(payload) : null
+})
+
+const candidateDraftStarted = computed(() =>
+  !!props.candidateMode && condxFlatRows(worksetForm.value.memberRows).length > 0
+)
+
+watch([candidateDraft, editingCandidateMember, candidateDraftStarted], ([payload, nested, started]) => {
+  if (props.candidateMode) emit('candidate-draft', payload, nested, started)
+}, { immediate: true })
+
+watch(condxRowDialogState, (open) => {
+  if (!open) candidateConditionDraft.value = null
+}, { flush: 'sync' })
 
 // 说明规则（✚21/✚24 编辑面）保存载荷构造（CF 决策26/27）：structure=落档形态
 //（noteStructureToSave——只落 notes，说明项键序 name/target/source/link/content
@@ -2993,6 +3044,28 @@ function previewSampleLine(s: RulePreviewSampleView): string {
   flex-direction: column;
   gap: 12px;
   padding: 2px 4px;
+}
+
+.li-red-candidate-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.li-red-candidate-layout > .li-red-body {
+  max-height: calc(86vh - 120px);
+  min-width: 0;
+  overflow: auto;
+}
+
+@media (max-width: 760px) {
+  .li-red-candidate-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .li-red-candidate-layout > .li-red-body {
+    max-height: calc(62vh - 135px);
+  }
 }
 
 /* 用户终审反馈批（预览结果卡撑高弹窗→页面级原生滚动条）：结果卡在 footer 槽，
