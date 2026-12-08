@@ -406,7 +406,7 @@ async function loadSuggestion(): Promise<void> {
       return
     }
     if (!resp.setRuleSuggestion) {
-      loadError.value = '插件应答缺少集规则草稿'
+      loadError.value = '插件返回的数据不完整（缺少集规则草稿）'
       return
     }
     suggestion.value = resp.setRuleSuggestion

@@ -365,7 +365,7 @@ export const CONDX_EXAMPLES: { name: string; template: string; target: 'file' | 
   { name: '可选分隔', template: '[{作者}]{ ?}{集名}', target: 'file', description: '可选分隔字面 { ?} 表示可缺席的字面空格：一条规则通吃 [{作者}]{集名} 与 [{作者}] {集名} 两形态（两侧至少一侧须有字面锚）' },
   { name: '可选作者组', template: '{[{作者}]?} {集名}', target: 'file', description: '可选词位：{[{作者}]?} 的方括号组整组可缺席、在场时单值可引用；缺席形态需保留包裹组后的字面空格' },
   { name: '多处标签', template: '({标签})[{作者}]{集名}{ ?}{[{标签}]+; }', target: 'file', description: '同占位词多次出现（位次分立）：圆括号内为位1「标签」、尾部方括号组为位2「标签·第2处」（重复段多值），各处独立产出与引用' },
-  { name: '分P 双标题', template: '{标题} - {序号}.{标题}(Av{作品号},P{序号})', target: 'file', description: 'bilibili 分P 形态：投稿标题（位1 标题）与 P标题（位2 标题）各自独立取值、序号双写同理（位≥2 组名带 __2 后缀，如 title__2/seq__2，提取/值校验按位寻址）；作品号为字母数字类，Av 前缀后的编号整词捕获（BV 号形态同理，无需拆字面前缀）' },
+  { name: '分P 双标题', template: '{标题} - {序号}.{标题}(Av{作品号},P{序号})', target: 'file', description: 'bilibili 分P 形态：投稿标题（位1 标题）与 P标题（位2 标题）各自独立取值、序号双写同理；作品号为字母数字类，Av 前缀后的编号整词捕获（BV 号形态同理，无需拆字面前缀）' },
   { name: '描述括号段', template: '{标题}({描述})', target: 'file', description: '{描述} 为作品描述维度取值词：括号内简介段整词捕获，提取动作接「描述」维度（多值时创建期取首个）' },
   { name: '聚合标识（带锚形态）', template: '{作品标识}.{任意}', target: 'file', description: '聚合规则的条件行示例：{作品标识} 为聚合标识专用取值词根（命名捕获槽可用词，旧词 {作品} 为其别名、书写合法），`.` 字面锚+{任意} 吞掉语言段——配扩展名谓词 .srt 时 ep01.zh.srt 的标识取 ep01。须写带锚形态而非裸 {作品标识}（无锚时语言段并进标识、同作不同名不可并组）；扩展名由扩展名谓词承载、不写进模板（{作品标识}.srt 一类把扩展名写进模板的形态不命中）' }
 ]
@@ -1150,7 +1150,7 @@ export function condxTemplateError(tpl: string, target?: 'file' | 'dir' | 'seq')
 // 展平（equal 对方行须早于本行且对方行模板含该词位）。
 export function condxRowError(rowNum: number, condx: CondxForm | null | undefined, flat: { row: number; condx: CondxForm }[]): string {
   if (!condx) return '须选择目标与格式'
-  if (condx.anchor != null) return '主体锚（ref）为二期能力，v4 不支持'
+  if (condx.anchor != null) return '暂不支持「基于其他条件」的定位写法（anchor），请删除该字段'
   const target = condx.target
   if (!CONDX_TARGETS.some((t) => t.value === target)) return '须选择目标（文件名/目录名/序列）'
   if (condx.format.mode === 'contains') {
@@ -1172,7 +1172,7 @@ export function condxRowError(rowNum: number, condx: CondxForm | null | undefine
     if (a.kind === 'refScope') {
       if (!(a.value || '').trim()) return '附加条件「位于此目录下」须选择来源'
       const n = a.minCount == null ? 1 : a.minCount
-      if (!(n === 0 || n === 1 || n >= 2)) return '附加条件 refScope 的层距无效（0=任意深度、1=紧邻、N≥2=隔 N 级）'
+      if (!(n === 0 || n === 1 || n >= 2)) return '附加条件「位于此目录下」（refScope）的层距无效（0=任意深度、1=紧邻、N≥2=隔 N 级）'
       continue
     }
     const opt = (CONDX_ATTACH_OPTIONS[target] || []).find((o) => o.value === a.kind)
@@ -1802,7 +1802,7 @@ export function workStructureFormErrors(form: WorkStructureForm, types: AggTypeS
   }
   const spec = aggTypeSpecOf(types, form.workType)
   if (!spec) {
-    errs.push(`作品类型「${aggTypeLabel(form.workType)}」不在资源类型注册表（可能已随插件停用或卸载注销）`)
+    errs.push(`作品类型「${aggTypeLabel(form.workType)}」不在已注册的作品类型中（提供该类型的插件可能已停用或卸载）`)
     return errs
   }
   for (const track of form.tracks || []) {
@@ -2295,12 +2295,12 @@ function worksetCeFormErrors(form: WorksetStructureForm, declared: Set<string>, 
       })
     }
     if (!note.content.length) {
-      errs.push(`${label}缺少内容去向（content）：本批只有「作品集简介」`)
+      errs.push(`${label}缺少内容去向（content）：请选「作品集简介」（目前只有这一项）`)
     } else {
       const seen = new Set<string>()
       for (const content of note.content) {
         if (content !== WORKSET_SET_NOTE_CONTENT_DESCRIPTION) {
-          errs.push(`${label}内容去向非法：${content}（本批只有 worksetDescription＝作品集简介）`)
+          errs.push(`${label}内容去向非法：${content}（目前只有「作品集简介」worksetDescription 一项）`)
         }
         if (seen.has(content)) errs.push(`${label}内容去向重复：${content}（同一去向至多一项）`)
         seen.add(content)
@@ -2628,14 +2628,13 @@ function noteLinkSideErrors(
   label: string,
   pairNo: number,
   side: string,
-  key: string,
   parts: NoteLinkPartForm[],
   caps: Map<string, number>,
   errs: string[]
 ): void {
   const sideLabel = `说明项「${label}」的关系第 ${pairNo} 对${side}侧拼接行`
   if (!parts.length) {
-    errs.push(`${sideLabel}为空（${key}）：每一对两边各是一条拼接行，项为占位项或字面项`)
+    errs.push(`${sideLabel}为空：每一对两边各是一条拼接行，项为占位项或字面项`)
     return
   }
   structureIdentityPartFormErrors(sideLabel, parts, errs)
@@ -2676,8 +2675,8 @@ function noteLinkFormErrors(
     const target = pair.target || []
     const source = pair.source || []
     if (!target.length && !source.length) return // 空对=脚手架，不落档不校验
-    noteLinkSideErrors(label, pi + 1, '主文件', 'target', target, targetCaps, errs)
-    noteLinkSideErrors(label, pi + 1, '说明文件', 'source', source, sourceCaps, errs)
+    noteLinkSideErrors(label, pi + 1, '主文件', target, targetCaps, errs)
+    noteLinkSideErrors(label, pi + 1, '说明文件', source, sourceCaps, errs)
   })
 }
 

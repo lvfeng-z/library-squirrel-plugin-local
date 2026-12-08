@@ -328,7 +328,7 @@ func TestValidateCondx(t *testing.T) {
 	}{
 		{name: "合法文件条件", c: Condx{Target: CondxTargetFile, Format: condxTpl("{作者}_{标题}")}},
 		{name: "未知目标", c: Condx{Target: "node", Format: condxTpl("{作者}")}, wantErr: "未知的目标类别"},
-		{name: "ref 锚预留拒绝", c: Condx{Target: CondxTargetFile, Format: condxTpl("{作者}"), Anchor: &CondxAnchor{Kind: CondxAnchorRef, Row: 1}}, wantErr: "二期能力"},
+		{name: "ref 锚预留拒绝", c: Condx{Target: CondxTargetFile, Format: condxTpl("{作者}"), Anchor: &CondxAnchor{Kind: CondxAnchorRef, Row: 1}}, wantErr: "暂不支持「基于其他条件」"},
 		{name: "包含词为空", c: Condx{Target: CondxTargetDir, Format: CondxFormat{Mode: CondxFormatContains}}, wantErr: "包含词不能为空"},
 		{name: "序列不支持包含问法", c: Condx{Target: CondxTargetSeq, Format: CondxFormat{Mode: CondxFormatContains, Word: "x"}}, wantErr: "只支持整条按模板"},
 		{name: "序列缺序号", c: Condx{Target: CondxTargetSeq, Format: condxTpl("{键}")}, wantErr: "须包含 {序号}"},

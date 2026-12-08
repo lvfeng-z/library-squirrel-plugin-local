@@ -313,7 +313,7 @@ func TestStructureRequiredTracksHavePatterns(t *testing.T) {
 
 	profile = build(func(rj *ruleEntryJSON) { rj.Structure.WorkType = "audio" })
 	warns = AnchorStructureRules(profile, types)
-	if len(warns) != 1 || !strings.Contains(warns[0].Error(), "不在资源类型注册表") || profile.Rules[0].Enabled {
+	if len(warns) != 1 || !strings.Contains(warns[0].Error(), "不在已注册的作品类型中") || profile.Rules[0].Enabled {
 		t.Fatalf("悬空类型应停用并告警: %v", warns)
 	}
 
@@ -439,7 +439,7 @@ func TestStructureNoteContentDestinations(t *testing.T) {
 
 	rj = structureNoteEntry("st-note-notarget")
 	rj.Structure.Notes[0].Target = nil
-	structureEntryReject(t, rj, "缺少主文件模式（target.rows）", "旧形态的说明项匹配模式 rows 已随 CF 退役")
+	structureEntryReject(t, rj, "缺少主文件模式（target.rows）", "旧写法 rows 已停用")
 
 	rj = structureNoteEntry("st-note-nosource")
 	rj.Structure.Notes[0].Source = nil

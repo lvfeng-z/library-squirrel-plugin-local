@@ -7,7 +7,7 @@
             <h2 class="li-rules-title">规则管理</h2>
             <span v-if="session" class="li-rules-root">{{ session.rootPath }}</span>
             <span class="li-rules-header-side">
-              <span class="li-rules-note">规则档案全库单份 · 编辑事务单点串行</span>
+              <span class="li-rules-note">规则档案全库共用一份</span>
               <a class="li-rules-back" :href="parseRoute()">返回解析视图</a>
             </span>
           </header>
@@ -150,7 +150,7 @@
                 <el-button size="small" :disabled="!backupAvailable || acting" @click="doRollback">回退一代</el-button>
               </div>
               <p class="li-rules-hint">
-                每次覆写档案前，现行档案自动存入单代备份键（rule-profile.backup）——误删规则、禁用错内置或覆写中断均可回退一代；
+                每次覆写档案前，现行档案自动存为备份——误删规则、禁用错内置或覆写中断均可回退一代；
                 回退时当前档案换位进备份（再点一次即撤销回退）。回退后既有识别会话会在恢复时提示档案已变更，建议重新识别。
               </p>
             </section>
@@ -398,7 +398,7 @@ function request(action: string, payload: Record<string, unknown> = {}): Promise
     setTimeout(() => {
       if (pending.has(reqSeq)) {
         pending.delete(reqSeq)
-        resolve({ seq: reqSeq, ok: false, error: '插件响应超时（插件进程未运行或通道异常）' })
+        resolve({ seq: reqSeq, ok: false, error: '插件响应超时（插件可能未运行，或已失去响应）' })
       }
     }, requestTimeoutMs(action))
   })
@@ -625,7 +625,7 @@ async function onDialogPreview(payload: Record<string, unknown>): Promise<void> 
     return
   }
   if (!resp.rulePreview) {
-    previewError.value = '预览应答缺少结果'
+    previewError.value = '插件返回的数据不完整（缺少预览结果）'
     return
   }
   previewResult.value = resp.rulePreview

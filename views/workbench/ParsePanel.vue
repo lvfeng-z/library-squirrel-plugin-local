@@ -174,7 +174,7 @@
         <el-button size="small" :loading="ignoring" @click="doIgnoreAction">{{ ignored ? '取消忽略' : '忽略此文件' }}</el-button>
         <el-button size="small" :loading="assigning" @click="doClearAssign">清除赋值</el-button>
       </div>
-      <p v-if="!dir" class="li-pp-hint">空维度不覆盖档案结论；全部留空即清除赋值。保存赋值后自动总结规则建议（手填值由后端按「值=某段」兜底匹配），确认泛化才入档；保存后后端自动排定增量重识别，完成后本面板与全景自动刷新</p>
+      <p v-if="!dir" class="li-pp-hint">空维度不覆盖档案结论；全部留空即清除赋值。保存赋值后自动总结规则建议（手填值按「值=某段」兜底匹配），确认泛化才入档；保存后自动排定增量重识别，完成后本面板与全景自动刷新</p>
     </div>
 
     <!-- 泛化建议卡（剧本G4/剧本3 帧2）：保存赋值后按选给出处总结（多段句式人话

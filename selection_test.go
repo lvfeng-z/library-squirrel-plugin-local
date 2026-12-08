@@ -1346,7 +1346,7 @@ func TestApplyCreateTasksAsyncEventSequence(t *testing.T) {
 		if done.Success {
 			t.Fatalf("注入失败应回告失败终态，实际 %+v", done)
 		}
-		if !strings.Contains(done.Message, "已发射 2/2 个子任务随回滚删除") || !strings.Contains(done.Message, "选择集已保留") {
+		if !strings.Contains(done.Message, "已创建 2/2 个子任务，已一并删除") || !strings.Contains(done.Message, "选择集已保留") {
 			t.Fatalf("失败终态应携带在途清理信息与选择集保留说明（决策4 统一回滚），实际 %q", done.Message)
 		}
 		if done.Done != 2 || done.Total != 2 {
@@ -1843,10 +1843,10 @@ func TestStreamDeathHaltsEmissionAndFreezesCount(t *testing.T) {
 	if done.Success {
 		t.Fatalf("宿主收流桩应失败收尾，实际成功: %s", done.Message)
 	}
-	if !strings.Contains(done.Message, "宿主创建任务失败: 插件流空闲超时") {
+	if !strings.Contains(done.Message, "主程序创建任务失败: 插件流空闲超时") {
 		t.Fatalf("帧5 文案应携带宿主收流原因，实际 %q", done.Message)
 	}
-	if !strings.Contains(done.Message, "已发射 16/25 个子任务随回滚删除") {
+	if !strings.Contains(done.Message, "已创建 16/25 个子任务，已一并删除") {
 		t.Fatalf("帧5 计数应为撤回时点真实已发射数（通道缓冲 16 子行/计划 25），实际 %q", done.Message)
 	}
 	events := collectWorkbenchEvents(t, ctx)

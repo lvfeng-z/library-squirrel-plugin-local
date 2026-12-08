@@ -18,8 +18,7 @@
       </p>
       <p class="li-confirm-root">{{ question ? question.root : '' }}</p>
       <p class="li-confirm-note">
-        确认后创建流程即结束（零任务）；如需直接导入，可稍后在解析视图中选择资源
-        创建任务。弹窗静置超过 5 分钟将自动取消。
+        确认后只会进入解析视图，不会创建任务；需要导入时，稍后在解析视图里勾选作品并点击「创建任务」。弹窗 5 分钟内没有操作会自动取消。
       </p>
     </div>
     <template #footer>

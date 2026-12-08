@@ -1733,7 +1733,7 @@ func TestEmitSelectedWorksChildrenBatchSplitting(t *testing.T) {
 			works = append(works, &SelectableWork{WorkID: "f:" + rel, DirRelKey: "over", Files: []string{rel}})
 		}
 		items, reason, cancelled := collectEmittedWithReason(t, h, root, newSess("over"), works, "超限批次")
-		if reason == "" || !strings.Contains(reason, "宿主契约过旧") || !strings.Contains(reason, "载荷超限") {
+		if reason == "" || !strings.Contains(reason, "主程序版本过旧") || !strings.Contains(reason, "数据量超限") {
 			t.Fatalf("降级超限应明确报错（宿主契约过旧且载荷超限），实际 %q", reason)
 		}
 		if cancelled {

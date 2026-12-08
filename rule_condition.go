@@ -509,7 +509,7 @@ func validateCondx(c *Condx) error {
 		return fmt.Errorf("未知的目标类别: %q（file / dir / seq）", string(c.Target))
 	}
 	if c.Anchor != nil {
-		return fmt.Errorf("主体锚（基于其他条件）为二期能力，当前档案不可用")
+		return fmt.Errorf("暂不支持「基于其他条件」的定位写法（anchor），请删除该字段")
 	}
 	if c.Format.Mode == "" {
 		c.Format.Mode = CondxFormatTemplate
@@ -620,7 +620,7 @@ func validateCondx(c *Condx) error {
 			return fmt.Errorf("附加条件 %q 的数量门槛须 ≥1", a.Kind)
 		}
 		if a.Kind == CondxAttachFileExt && a.Value == "" {
-			return fmt.Errorf("附加条件 fileExt 的扩展名不能为空")
+			return fmt.Errorf("附加条件「扩展名是」（fileExt）的扩展名不能为空")
 		}
 		if a.Kind == CondxAttachRefScope {
 			// 字段族：Value=供给方规则 ID 或库根 sentinel（必填，见
@@ -629,7 +629,7 @@ func validateCondx(c *Condx) error {
 			// 链式/纯目录）属跨规则校验，见 rule_profile.go 的
 			// validateRefScopeWiring（第二遍；库根 sentinel 放行不判）。
 			if a.Value == "" {
-				return fmt.Errorf("附加条件 refScope 的供给方规则 ID 不能为空")
+				return fmt.Errorf("附加条件「位于此目录下」（refScope）须先选择要引用的目录规则")
 			}
 			if a.MinCount < 0 {
 				return fmt.Errorf("附加条件 refScope 的层距无效（0=任意深度、1=紧邻、N≥2=隔 N 级），得到 %d", a.MinCount)

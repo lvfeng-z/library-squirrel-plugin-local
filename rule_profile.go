@@ -907,13 +907,13 @@ func validateStructureExtractions(rule *RuleEntry) error {
 		action := &rule.Extractions[i]
 		label := fmt.Sprintf("规则 %q 的第 %d 条提取动作", rule.ID, i+1)
 		if action.When != nil {
-			return fmt.Errorf("%s携带生效条件（when）：结构规则的提取动作不支持生效条件（决策22 第 5 条）", label)
+			return fmt.Errorf("%s携带生效条件（when）：结构规则的提取动作不支持生效条件", label)
 		}
 		if action.From != FromCapture {
-			return fmt.Errorf("%s的取值来源 %q 非法：结构规则只支持占位词来源（capture，取自命中行的捕获；其余来源本批不接，须另写一条元数据规则）", label, string(action.From))
+			return fmt.Errorf("%s的取值来源 %q 非法：结构规则只支持占位词来源（capture，取自命中行的捕获；其余来源暂不支持，须另写一条元数据规则）", label, string(action.From))
 		}
 		if action.Dimension == DimCollection {
-			return fmt.Errorf("%s声明到集名维度：集名维度已退役，结构规则不能把值提取到集名（决策22 第 7 条）", label)
+			return fmt.Errorf("%s声明到集名维度：集名维度已退役，结构规则不能把值提取到集名", label)
 		}
 		if action.Row != 0 {
 			return fmt.Errorf("%s携带行号引用（row）：行号引用对结构规则已退役，改为按卡引用（card：资源轨卡 trackRole / 作品集成员条件卡 memberGroup）", label)
@@ -1004,7 +1004,7 @@ func validateWorkStructure(ruleID string, s *RuleStructure) error {
 		return fmt.Errorf("规则 %q 的结构声明缺少作品类型（structure.workType）", ruleID)
 	}
 	if len(s.Notes) > 0 {
-		return fmt.Errorf("规则 %q 的结构声明携带说明文件（notes）：说明文件写在说明规则里（决策25——作品规则不再有说明文件，说明项整体迁入第四类「说明规则」）", ruleID)
+		return fmt.Errorf("规则 %q 的结构声明携带说明文件（notes）：说明文件写在说明规则里（作品规则不包含说明文件）", ruleID)
 	}
 	if len(s.Members) > 0 || s.Grouping != nil || len(s.Name) > 0 ||
 		len(s.SetMetadata) > 0 || len(s.SetNotes) > 0 || s.Cover != nil || len(s.Parent) > 0 {
@@ -1064,13 +1064,13 @@ func validateNoteStructure(ruleID string, s *RuleStructure) error {
 			return fmt.Errorf("规则 %q 的说明项缺少名称（name）", ruleID)
 		}
 		if note.Target == nil || len(note.Target.Rows) == 0 {
-			return fmt.Errorf("规则 %q 的说明项 %q 缺少主文件模式（target.rows）：主文件=说明内容要落到的文件（旧形态的说明项匹配模式 rows 已随 CF 退役，按主文件模式 target 与说明文件模式 source 重写）", ruleID, note.Name)
+			return fmt.Errorf("规则 %q 的说明项 %q 缺少主文件模式（target.rows）：主文件=说明内容要落到的文件（旧写法 rows 已停用，请按主文件模式 target 与说明文件模式 source 改写）", ruleID, note.Name)
 		}
 		if _, err := CompileRuleConditions(note.Target.Rows); err != nil {
 			return fmt.Errorf("规则 %q 的说明项 %q 主文件模式非法: %w", ruleID, note.Name, err)
 		}
 		if note.Source == nil || len(note.Source.Rows) == 0 {
-			return fmt.Errorf("规则 %q 的说明项 %q 缺少说明文件模式（source.rows）：说明文件=正文来源（旧形态的说明项匹配模式 rows 已随 CF 退役，按主文件模式 target 与说明文件模式 source 重写）", ruleID, note.Name)
+			return fmt.Errorf("规则 %q 的说明项 %q 缺少说明文件模式（source.rows）：说明文件=正文来源（旧写法 rows 已停用，请按主文件模式 target 与说明文件模式 source 改写）", ruleID, note.Name)
 		}
 		if _, err := CompileRuleConditions(note.Source.Rows); err != nil {
 			return fmt.Errorf("规则 %q 的说明项 %q 说明文件模式非法: %w", ruleID, note.Name, err)
@@ -1288,10 +1288,10 @@ func validateWorksetSetMetadata(ruleID string, items []StructureSetMetadata, dec
 		item := &items[i]
 		label := fmt.Sprintf("规则 %q 的第 %d 条集的元数据", ruleID, i+1)
 		if item.Dimension != DimDescription {
-			return fmt.Errorf("%s维度 %q 非法：本批只开放「简介」（description）", label, string(item.Dimension))
+			return fmt.Errorf("%s维度 %q 非法：集的元数据目前只能填「简介」（description）", label, string(item.Dimension))
 		}
 		if item.From != FromCapture {
-			return fmt.Errorf("%s的取值来源 %q 非法：本批只支持占位词来源（capture，取自成员条件命中行）", label, string(item.From))
+			return fmt.Errorf("%s的取值来源 %q 非法：目前只支持从占位词取值（capture，取自成员条件命中行）", label, string(item.From))
 		}
 		if item.Capture == "" {
 			return fmt.Errorf("%s缺少占位词（capture）：值取自成员条件命中行里同名占位词的捕获", label)
@@ -1339,7 +1339,7 @@ func validateWorksetSetNotes(ruleID string, notes []StructureSetNote) error {
 		seen := make(map[StructureSetNoteContent]bool, len(note.Content))
 		for _, content := range note.Content {
 			if content != StructureSetNoteContentWorksetDescription {
-				return fmt.Errorf("%s %q 内容去向非法: %q（本批只有 worksetDescription＝作品集简介）", label, note.Name, string(content))
+				return fmt.Errorf("%s %q 内容去向非法: %q（目前只有「作品集简介」worksetDescription 一项）", label, note.Name, string(content))
 			}
 			if seen[content] {
 				return fmt.Errorf("%s %q 内容去向重复: %q（同一去向至多一项）", label, note.Name, string(content))
@@ -1388,7 +1388,7 @@ func AnchorStructureRules(profile *RuleProfile, types *resourceTypeIndex) []erro
 		if !types.has(s.WorkType) {
 			rule.Enabled = false
 			warns = append(warns, fmt.Errorf(
-				"作品规则『%s』引用的作品类型 %q 不在资源类型注册表（可能已随插件停用或卸载注销），已停用该条目",
+				"作品规则『%s』引用的作品类型 %q 不在已注册的作品类型中（提供该类型的插件可能已停用或卸载），已停用该条目",
 				label, s.WorkType))
 			continue
 		}
@@ -1997,10 +1997,10 @@ func prepareRuleEntryJSON(rj *ruleEntryJSON) error {
 		}
 		if rj.Category == RuleCategoryNote {
 			if len(rj.Extractions) > 0 {
-				return fmt.Errorf("规则 %q 为说明规则，不得携带提取动作（extractions）：说明规则页没有「产出」区——说明文件不从文件名提取元数据，只把正文整段送进内容去向（决策25 收窄；要提取，写在作品规则或元数据规则的产出区）", rj.ID)
+				return fmt.Errorf("规则 %q 为说明规则，不得携带提取动作（extractions）：说明规则页没有「产出」区——说明文件不从文件名提取元数据，只把正文整段送进内容去向（要提取元数据，请写在作品规则或元数据规则的产出区）", rj.ID)
 			}
 			if len(rj.Synthesis.DimPolicies) > 0 || len(rj.Synthesis.Roles) > 0 {
-				return fmt.Errorf("规则 %q 为说明规则，不得携带合成策略（synthesis）：正文整段进一个维度，没有多来源需要合成（决策25 收窄）", rj.ID)
+				return fmt.Errorf("规则 %q 为说明规则，不得携带合成策略（synthesis）：正文整段进一个维度，没有多来源需要合成", rj.ID)
 			}
 		}
 		return validateRuleStructure(rj)

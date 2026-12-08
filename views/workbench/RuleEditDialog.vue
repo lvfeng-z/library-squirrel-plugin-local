@@ -19,7 +19,7 @@
       <template v-if="mode === 'rule'">
         <!-- 规则元信息：描述 + 启停 -->
         <div class="li-red-meta">
-          <el-input v-model="descInput" placeholder="规则描述（人话，列表呈现用）" clearable />
+          <el-input v-model="descInput" placeholder="规则描述（显示在规则列表里）" clearable />
           <el-switch v-model="enabledInput" active-text="启用" inactive-text="停用" />
         </div>
 
@@ -307,7 +307,7 @@
         <section v-if="isWorksetFace" class="li-red-sec">
           <div class="li-red-zone-head">
             <span class="li-red-zone-title li-wstruct-zone-title">封面</span>
-            <span class="li-wstruct-zonenote">写一个条件，匹配集里哪件作品当封面；用户已设的封面不覆盖</span>
+            <span class="li-wstruct-zonenote">匹配集里哪件作品当封面；已手动设置的封面不会被覆盖</span>
           </div>
           <CondxRowsEditor
             v-model:rows="worksetForm.coverRows"
@@ -356,7 +356,7 @@
             <el-button size="small" text class="li-wstruct-id-add" @click="addWorkIdentityPart(worksetForm.parent, worksetMemberCandidatesOf(worksetForm.memberRows))">+ 加一项</el-button>
           </div>
           <p v-if="structureIdentityAdjacentHint(worksetForm.parent)" class="li-red-hint">{{ structureIdentityAdjacentHint(worksetForm.parent) }}</p>
-          <p class="li-red-hint li-wstruct-note-end">只对得上由规则认出的父集；用户手建的父集对不上。</p>
+          <p class="li-red-hint li-wstruct-note-end">只能匹配由规则创建的作品集，无法匹配手动创建的作品集</p>
           <p v-for="(e, ei) in worksetParentGateErrors" :key="`wspg-${ei}`" class="li-red-row-hint">{{ e }}</p>
         </section>
 
@@ -380,7 +380,7 @@
             </el-select>
           </div>
           <p v-if="workSpec" class="li-red-hint">{{ aggAvailableTracksText(workSpec) }}</p>
-          <p v-else class="li-red-error">类型清单不可用（资源类型注册表查询失败或为空）——无法分配轨道；可关闭弹窗稍后重试</p>
+          <p v-else class="li-red-error">作品类型清单不可用（查询失败或清单为空）——无法分配轨道；可关闭弹窗稍后重试</p>
         </section>
 
         <!-- ✚3 资源轨区（✚17：区块标题与计数合并为一行）：该类型的轨逐轨成卡——
@@ -771,7 +771,7 @@
             <div v-if="isWorksetFace" class="li-wstruct-subcard">
               <div class="li-wstruct-subcard-head">
                 <span class="li-wstruct-subcard-title">集的元数据（{{ worksetForm.setMetadata.length }}）</span>
-                <span class="li-wstruct-zonenote">给这个集自己；本批只有简介一项</span>
+                <span class="li-wstruct-zonenote">作品集的元数据</span>
                 <span class="li-wstruct-spacer"></span>
                 <el-button size="small" text @click="addWorksetSetMetadata">+ 提取元数据</el-button>
               </div>
@@ -1264,7 +1264,7 @@ const headerTitle = computed((): string => {
 
 const headerNote = computed((): string => {
   if (props.mode === 'rule') {
-    if (!props.rule || props.rule.isNew) return '来源：手写（manual）· 保存时自动生成 ID'
+    if (!props.rule || props.rule.isNew) return '来源：手写 · 保存时自动生成规则 ID'
     return `${props.rule.id} · 来源：${sourceLabels[props.rule.source] || props.rule.source}（不可改）`
   }
   return `线索逐项指派 · 保存即入档${props.suggestion && props.suggestion.setName ? ` · ${props.suggestion.setName}` : ''}`
@@ -1632,10 +1632,10 @@ const noteGateErrors = computed((): string[] => {
   if (!isNoteFace.value) return []
   const errs = noteStructureFormErrors(noteForm.value)
   if (extractionRows.value.length) {
-    errs.push('说明规则不得携带提取动作（extractions）：说明规则页没有「产出」区——说明文件不从文件名提取元数据，只把正文整段送进内容去向（决策25 收窄；要提取，写在作品规则或元数据规则的产出区）')
+    errs.push('说明规则不得携带提取动作（extractions）：说明规则页没有「产出」区——说明文件不从文件名提取元数据，只把正文整段送进内容去向（要提取元数据，请写在作品规则或元数据规则的产出区）')
   }
   if (roleRows.value.length || dimRows.value.length) {
-    errs.push('说明规则不得携带合成策略（synthesis）：正文整段进一个维度，没有多来源需要合成（决策25 收窄）')
+    errs.push('说明规则不得携带合成策略（synthesis）：正文整段进一个维度，没有多来源需要合成')
   }
   return errs
 })
@@ -2120,7 +2120,7 @@ function refCaptureMirrorWarn(row: ExtractionRow, index: number): string {
   const missing = declared.filter((n) => wiredUnique.indexOf(n) < 0)
   if (!wiredUnique.length || !missing.length) return ''
   const list = (nums: number[]): string => nums.join('、')
-  return `⚠ {${condxGroupWordOf(row.captureName)}}在供给方第 ${list(declared)} 行都声明，你只接线了第 ${list(wiredUnique)} 行——第 ${list(missing)} 行形态命中时取不到值`
+  return `⚠ {${condxGroupWordOf(row.captureName)}}在供给方第 ${list(declared)} 行都声明，只接线了第 ${list(wiredUnique)} 行——第 ${list(missing)} 行形态命中时取不到值`
 }
 
 // —— 产出卡展开态与摘要 ——

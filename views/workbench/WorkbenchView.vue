@@ -11,14 +11,14 @@
             type="info"
             :closable="false"
             show-icon
-            :title="`已从上次运行恢复 ${sessions.length} 个进行中的解析会话，可继续未完成的适配工作`"
+            :title="`已从上次运行恢复 ${sessions.length} 个进行中的解析会话，可继续未完成的解析工作`"
           />
 
           <section class="li-wb-card">
             <h3 class="li-wb-card-title">新建解析会话</h3>
             <p class="li-wb-card-desc">
-              解析会话按库根持久保留：可同时进行多个库根的适配，中断（关闭页面/重启应用）后恢复继续。
-              进入解析视图后对库做全量识别呈现，由你驱动手动解析与任务创建。
+              解析会话按库根保存：可以同时进行多个库根的解析，关闭页面或重启应用后可以接着做。
+              进入解析视图后会做全量识别，手动解析与创建任务都在那里完成。
             </p>
             <div class="li-wb-new-row">
               <el-input
@@ -168,7 +168,7 @@ function request(action: string, payload: Record<string, unknown> = {}): Promise
     setTimeout(() => {
       if (pending.has(reqSeq)) {
         pending.delete(reqSeq)
-        resolve({ seq: reqSeq, ok: false, error: '插件响应超时（插件进程未运行或通道异常）' })
+        resolve({ seq: reqSeq, ok: false, error: '插件响应超时（插件可能未运行，或已失去响应）' })
       }
     }, 8000)
   })

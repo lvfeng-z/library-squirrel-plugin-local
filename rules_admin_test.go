@@ -531,7 +531,7 @@ func TestWorkRulesAdminAnchoringAndPreset(t *testing.T) {
 	}
 	warnHit := false
 	for _, w := range view.Warnings {
-		if strings.Contains(w, "不在资源类型注册表") {
+		if strings.Contains(w, "不在已注册的作品类型中") {
 			warnHit = true
 		}
 	}
@@ -696,7 +696,7 @@ func TestWorkRuleSaveGateRequiredTrack(t *testing.T) {
 	}
 	warnHit := false
 	for _, w := range view.Warnings {
-		if strings.Contains(w, "不在资源类型注册表") {
+		if strings.Contains(w, "不在已注册的作品类型中") {
 			warnHit = true
 		}
 	}

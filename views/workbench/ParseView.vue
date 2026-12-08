@@ -828,7 +828,7 @@
                     <!-- CE 集级注明（CE 站点侧元数据·阶段4）：与文件行集标签同判据同文案，
                          琥珀小签形态照既有 ✚15/CF 先例 -->
                     <span v-if="selectedSetAttrib.coverHitCount > 1" class="li-ws-row-incomplete" title="封面条件命中的成员作品不止一件——按成员序取第一件作封面">封面命中多件，取成员序第一件</span>
-                    <span v-if="selectedSetAttrib.parentMissing" class="li-ws-row-incomplete" title="父集标识取值在本批作品集清单里对不上任何集——父子关系不会在主程序成立">父集未在本次识别中出现</span>
+                    <span v-if="selectedSetAttrib.parentMissing" class="li-ws-row-incomplete" title="父集标识取值在本次识别结果里对不上任何集——导入后不会建立父子关系">父集未在本次识别中出现</span>
                     <span v-if="selectedSetAttrib.noteFileCount > 1" class="li-ws-row-incomplete" title="有多份说明文件配到本集——集的简介按成员序取第一份">有多份说明文件配到本集</span>
                     <span class="li-ws-decl-src">
                       <span class="li-ws-decl-src-text">作品集规则 · <a v-if="selectedSetAttrib.ruleId" class="li-ws-rule-link" :href="ruleEditRoute(selectedSetAttrib.ruleId)" :title="`跳规则管理子页并打开「${selectedSetAttrib.ruleText}」编辑`">{{ selectedSetAttrib.ruleText }}</a><template v-else>{{ selectedSetAttrib.ruleText }}</template></span>
@@ -912,7 +912,7 @@
              员计）、另附「另有说明文件 N」（剧本1 帧6/剧本2 帧5/剧本3 帧4）；无
              说明成员维持「N 个文件」现状形态（剧本2 帧2「2 个文件」无附注承诺） -->
         <template v-if="aggregatedSelectedWorks.length > 0">将创建 {{ selectedWorks.size }} 件作品（{{ createDialogFileText }}）为 {{ selectedWorks.size }} 个子任务：</template>
-        <template v-else>一次创建为一个父任务，包含全部 {{ selectedWorks.size }} 件作品（{{ selectedImportedFileCount }} 个文件）；识别出站点归属的文件按站点分组为额外父行（罕见）。创建前经磁盘对账核验；创建后任务为 Created 状态，由任务管理手动开始</template>
+        <template v-else>一次创建为一个父任务，包含全部 {{ selectedWorks.size }} 件作品（{{ selectedImportedFileCount }} 个文件）；识别出站点归属的文件按站点分组为额外父行（罕见）。创建前经磁盘对账核验；创建后任务为「已创建」状态，需在任务管理里手动开始</template>
       </p>
       <ul v-if="aggregatedSelectedWorks.length > 0" class="li-ws-create-dialog-tracks">
         <li v-for="w in aggregatedSelectedWorks" :key="w.workId">{{ aggregatedWorkLabel(w) }}（{{ aggregatedTrackSummary(w) }}）</li>
@@ -2251,7 +2251,7 @@ function request(action: string, payload: Record<string, unknown> = {}): Promise
     setTimeout(() => {
       if (pending.has(reqSeq)) {
         pending.delete(reqSeq)
-        resolve({ seq: reqSeq, ok: false, error: '插件响应超时（插件进程未运行或通道异常）' })
+        resolve({ seq: reqSeq, ok: false, error: '插件响应超时（插件可能未运行，或已失去响应）' })
       }
     }, requestTimeoutMs(action))
   })
@@ -3471,7 +3471,7 @@ function rowSetTags(s: RelSetTag, showName = true): RowStructTag[] {
   // CE·决策4/风险2：父集标识取值在本批作品集清单里对不上任何集（父集是用户手建
   // 时即此形态）——父子关系不会在主程序成立
   if (s.parentMissing) {
-    out.push({ key: `parentmissing:${s.ruleId}:${s.name}`, kind: 'parent-missing', text: '父集未在本次识别中出现', title: '父集标识取值在本批作品集清单里对不上任何集——父子关系不会在主程序成立' })
+    out.push({ key: `parentmissing:${s.ruleId}:${s.name}`, kind: 'parent-missing', text: '父集未在本次识别中出现', title: '父集标识取值在本次识别结果里对不上任何集——导入后不会建立父子关系' })
   }
   // CE·决策1：多份说明文件配到本集——集的简介按成员序取第一份
   if (s.noteFileCount > 1) {

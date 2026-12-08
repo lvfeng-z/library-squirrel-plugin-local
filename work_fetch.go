@@ -49,7 +49,7 @@ const currentPluginDataVersion = 8
 // 主程序不解析 PluginData 内容，版本兼容性由插件自负（见 doc/plugin-dev-guide.md「plugin_data 格式版本约定」）。
 func checkPluginDataVersion(v int) error {
 	if v > currentPluginDataVersion {
-		return fmt.Errorf("任务 PluginData 由更高版本插件创建(schemaVersion=%d，当前支持 %d)，请升级插件或重建任务", v, currentPluginDataVersion)
+		return fmt.Errorf("任务数据由更高版本的本地导入插件创建（数据格式版本 %d，当前插件支持到 %d），请升级插件或重新创建任务", v, currentPluginDataVersion)
 	}
 	return nil
 }
@@ -376,7 +376,7 @@ func (h *LocalImportWorkFetcher) createWorkbenchFiltered(url, root string, repor
 		switch {
 		case cancelled:
 			result.SetIntent(sdkdto.CreateIntentCancelled,
-				"已取消本次创建：未发射的子任务不再产出，已发射的在途任务由主程序统一回滚清理")
+				"已取消本次创建：未创建的子任务不再创建，已创建的在途任务由主程序统一回滚清理")
 		case reason != "":
 			result.SetReason(reason)
 		}
@@ -1154,7 +1154,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 			case workType == "":
 				typeDrop = "作品类型声明缺席（识别结论可能过期），请重新识别后再创建"
 			case aggTypes != nil && !aggTypes.has(workType):
-				typeDrop = fmt.Sprintf("作品类型 %s 已不可用（资源类型注册表无此类型），请检查类型定义后重试", workType)
+				typeDrop = fmt.Sprintf("作品类型 %s 已不可用（没有对应的类型定义），请检查类型定义后重试", workType)
 			}
 			if typeDrop != "" {
 				plannedTotal -= rowsOfUnit
@@ -1316,7 +1316,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 			totalBytes += childWireSizeUpper(child)
 		}
 		if totalBytes > degradeChildrenInlineLimit {
-			return fmt.Sprintf("宿主契约过旧（协商版本 %d < %d）且子行载荷超限（约 %.0fMB ≥ %dMB 上限），无法以单块内联形态创建；请升级宿主后重试",
+			return fmt.Sprintf("主程序版本过旧（接口版本 %d，需要 %d）且本次创建的数据量超限（约 %.0fMB，上限 %dMB），无法创建；请升级主程序后重试",
 				h.hostContractVersion(), createChildrenBatchMinHostContract,
 				float64(totalBytes)/(1<<20), degradeChildrenInlineLimit>>20), false
 		}
@@ -2085,7 +2085,7 @@ func (h *LocalImportWorkFetcher) Start(ctx context.Context, task *sdkdto.TaskDTO
 	}
 
 	if len(specs) == 0 {
-		return nil, nil, fmt.Errorf("所选资源角色 %v 均无可产出 store", storeRoles)
+		return nil, nil, fmt.Errorf("所选资源角色 %v 都没有可生成的文件", storeRoles)
 	}
 
 	resp := &sdkdto.WorkResponse{
@@ -2172,7 +2172,7 @@ func (h *LocalImportWorkFetcher) startAggregated(ctx context.Context, task *sdkd
 	}
 
 	if len(specs) == 0 {
-		return nil, nil, fmt.Errorf("所选资源角色 %v 均无可产出 store", storeRoles)
+		return nil, nil, fmt.Errorf("所选资源角色 %v 都没有可生成的文件", storeRoles)
 	}
 	if len(opened) > 0 {
 		h.multiReaders.Store(taskID, opened)

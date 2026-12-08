@@ -118,7 +118,7 @@ func exampleTemplates() []exampleTemplate {
 			Template: "{标题} - {序号}.{标题}(Av{作品号},P{序号})",
 			Target:   "filename",
 			Description: "bilibili 分P 形态：投稿标题（位1 标题）与 P标题（位2 标题）各自独立取值、" +
-				"序号双写同理（位≥2 组名带 __2 后缀，如 title__2/seq__2，提取/值校验按位寻址）；" +
+				"序号双写同理；" +
 				"作品号为字母数字类，Av 前缀后的编号整词捕获（BV 号形态同理，无需拆字面前缀）",
 		},
 		{

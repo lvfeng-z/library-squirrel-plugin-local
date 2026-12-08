@@ -863,7 +863,7 @@ func (m *SessionManager) ApplyAdjudication(root, relPath string, dim MetadataDim
 		return nil, nil, false, fmt.Errorf("文件 %s 在维度 %s 上无待裁决项（可能已被处置或规则已变化），请刷新识别全景", relPath, dim)
 	}
 	if len(item.Candidates) < 2 {
-		return nil, nil, false, fmt.Errorf("待裁决项候选不足双方，无法裁决: %+v", item)
+		return nil, nil, false, fmt.Errorf("文件 %s 在维度 %s 上的待裁决项候选不足 2 个，无法裁决", relPath, dim)
 	}
 	if in.PickIndex < 0 || in.PickIndex >= len(item.Candidates) {
 		return nil, nil, false, fmt.Errorf("候选下标 %d 超出范围（共 %d 个候选）", in.PickIndex, len(item.Candidates))

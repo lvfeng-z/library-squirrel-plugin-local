@@ -8,8 +8,7 @@
             <span class="li-sub-state li-sub-state-wip">建设中</span>
           </header>
           <p class="li-sub-desc">
-            资源与元数据关联的可视化与利用率观测（解析观测面）规划中，本页为其保留的
-            挂载位——功能建设期间呈现「建设中」占位。
+            「解析观测」功能仍在开发中，尚未开放。
           </p>
           <a class="li-sub-back" href="#/com.lvfeng.localImport/workbench-parse">返回解析视图</a>
         </div>

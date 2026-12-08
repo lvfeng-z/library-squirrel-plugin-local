@@ -1362,16 +1362,16 @@ func (m *SessionManager) runCreateTasks(root, taskName string, workCount int) {
 	}
 	if err != nil {
 		haltCreateRunEmission(root)
-		m.abortCreateTasks(root, fmt.Sprintf("宿主创建任务失败: %v", err))
+		m.abortCreateTasks(root, fmt.Sprintf("主程序创建任务失败: %v", err))
 		return
 	}
 	if resp == nil || !resp.Succeed {
-		msg := "宿主未说明原因"
+		msg := "主程序未说明原因"
 		if resp != nil {
 			msg = resp.Msg
 		}
 		haltCreateRunEmission(root)
-		m.abortCreateTasks(root, fmt.Sprintf("宿主创建任务失败: %s", msg))
+		m.abortCreateTasks(root, fmt.Sprintf("主程序创建任务失败: %s", msg))
 		return
 	}
 	// 收批失效：作品入库令在库名单（作者/标签/集名五轨）已变，会话缓存挂靠
@@ -1407,7 +1407,7 @@ func (m *SessionManager) abortCreateTasks(root, reason string) {
 	done, total := 0, 0
 	if planned > 0 {
 		done, total = emitted, planned
-		message = fmt.Sprintf("任务创建失败：%s；在途任务已清理（已发射 %d/%d 个子任务随回滚删除），选择集已保留，可重试", reason, emitted, planned)
+		message = fmt.Sprintf("任务创建失败：%s；在途任务已清理（已创建 %d/%d 个子任务，已一并删除），选择集已保留，可重试", reason, emitted, planned)
 	} else {
 		message = fmt.Sprintf("任务创建失败（选择集已保留，可重试）：%s", reason)
 	}
@@ -1433,7 +1433,7 @@ func (m *SessionManager) finishCancelledCreate(root string) {
 		done, total = emitted, planned
 		message = fmt.Sprintf("已取消创建：在途任务已清理（已删 %d 个子任务），选择集已保留，可重新发起", emitted)
 	} else {
-		message = "已取消创建：尚未发射任何子任务（无在途任务需要清理），选择集已保留，可重新发起"
+		message = "已取消创建：尚未创建任何子任务（无在途任务需要清理），选择集已保留，可重新发起"
 	}
 	m.publishCreateEvent(&workbenchFrontendEvent{
 		Kind: workbenchEventCreateDone, Root: root, Success: false,
