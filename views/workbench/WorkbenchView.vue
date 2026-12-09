@@ -20,14 +20,19 @@
               解析会话按库根保存：可以同时进行多个库根的解析，关闭页面或重启应用后可以接着做。
               进入解析视图后会做全量识别，手动解析与创建任务都在那里完成。
             </p>
+            <div class="li-wb-field-label">导入来源目录</div>
             <div class="li-wb-new-row">
               <el-input
                 v-model="newRoot"
                 class="li-wb-new-input"
-                placeholder="库根路径（默认为资源库根目录，可输入其他本地目录）"
+                placeholder="输入或粘贴文件夹路径"
                 clearable
               />
-              <el-button type="primary" :loading="creating" @click="doCreate">新建解析会话</el-button>
+              <el-button :loading="selecting" @click="doSelectDirectory">选择文件夹</el-button>
+            </div>
+            <p v-if="selectError" class="li-wb-error">{{ selectError }}</p>
+            <div class="li-wb-new-actions">
+              <el-button type="primary" :disabled="isRootBlank" :loading="creating" @click="doCreate">新建解析会话</el-button>
             </div>
             <el-alert
               v-if="conflict"
@@ -76,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { Events } from '@wailsio/runtime'
 
 // 工作台事件协议通道（与插件 Go 侧 session.go 约定一致）
@@ -136,6 +141,12 @@ const createError = ref('')
 const conflict = ref<SessionSummary | null>(null)
 const replacing = ref(false)
 const pendingDelete = ref('')
+// 选择器打开期间为真：窗口返回前的重复点击不再发起新选择器
+const selecting = ref(false)
+// 文件夹选择窗口打开失败的入口提示
+const selectError = ref('')
+// 纯空白的输入视同空值：输入为空时「新建解析会话」不可用
+const isRootBlank = computed(() => newRoot.value.trim() === '')
 let deleteArmTimer: ReturnType<typeof setTimeout> | null = null
 let seq = 0
 let offResponse: (() => void) | null = null
@@ -184,17 +195,46 @@ async function refresh(): Promise<void> {
     return
   }
   sessions.value = resp.sessions || []
-  if (resp.defaultRoot && !newRoot.value) {
-    newRoot.value = resp.defaultRoot
+}
+
+// 打开系统文件夹选择窗口。走宿主文件系统 API 直连而非工作台事件通道：事件
+// 通道按 8 秒响应超时截断，系统窗口要等用户操作完成才返回。应答三态：成功且
+// 有目录则回填输入框（不自动创建会话，创建仍由「新建解析会话」主动提交）；
+// 用户取消则保留原输入；接口缺失、调用失败或无有效路径则显示失败提示，
+// 之后可再次点击重试或直接手填路径。
+async function doSelectDirectory(): Promise<void> {
+  if (selecting.value) return
+  const selectDirectory = (window as any).__PLUGIN_CTX__?.custom?.apis?.fileSysUtilApi
+    ?.fileSysUtilSelectDirectory
+  if (typeof selectDirectory !== 'function') {
+    selectError.value = '无法打开文件夹选择窗口。请重试或直接输入路径。'
+    return
+  }
+  selecting.value = true
+  selectError.value = ''
+  try {
+    const resp = await selectDirectory('选择导入来源目录')
+    if (resp?.success !== true) {
+      selectError.value = '无法打开文件夹选择窗口。请重试或直接输入路径。'
+      return
+    }
+    const data = resp.data
+    if (data?.canceled) return
+    const dir = Array.isArray(data?.filePaths) ? data.filePaths[0] : undefined
+    if (typeof dir !== 'string' || dir === '') {
+      selectError.value = '无法打开文件夹选择窗口。请重试或直接输入路径。'
+      return
+    }
+    newRoot.value = dir
+  } catch {
+    selectError.value = '无法打开文件夹选择窗口。请重试或直接输入路径。'
+  } finally {
+    selecting.value = false
   }
 }
 
 async function doCreate(): Promise<void> {
   const root = newRoot.value.trim()
-  if (!root) {
-    createError.value = '请输入库根路径'
-    return
-  }
   creating.value = true
   createError.value = ''
   conflict.value = null
@@ -326,6 +366,16 @@ onMounted(() => {
 
 .li-wb-new-input {
   flex: 1;
+}
+
+.li-wb-field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text-primary);
+}
+
+.li-wb-new-actions {
+  display: flex;
 }
 
 .li-wb-conflict-actions {
