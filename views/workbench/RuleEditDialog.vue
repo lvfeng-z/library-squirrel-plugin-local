@@ -28,7 +28,10 @@
              成员/标识/集名面（✚7/✚19，阶段9）、说明=说明文件面（✚24，CF 决策26/27） -->
         <div class="li-red-category">
           <span class="li-red-label">类别：</span>
-          <el-select v-model="categoryInput" class="li-wstruct-category" :disabled="!!$slots['candidate-card']">
+          <!-- 空串承载元数据规则缺省档（落档 category 键省略）：el-select 对空值
+               不渲染选项标签而回落占位词——placeholder 补缺省档显示词使缺省档
+               语义可见（画法同成套范围行） -->
+          <el-select v-model="categoryInput" class="li-wstruct-category" placeholder="元数据规则" :disabled="!!$slots['candidate-card']">
             <el-option v-for="c in RULE_CATEGORY_OPTIONS" :key="c.value" :label="c.label" :value="c.value" />
           </el-select>
           <span class="li-red-hint">元数据规则｜作品规则｜作品集规则｜说明规则</span>
