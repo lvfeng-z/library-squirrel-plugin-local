@@ -40,7 +40,7 @@
       <template v-else>
         <label class="li-condx-neg li-cred-neg">
           <input v-model="draft.negated" type="checkbox">
-          <span>非（本行条件取反）</span>
+          <span>非（本行匹配条件取反）</span>
         </label>
         <!-- Step 1 目标三卡（一次点选：文件名/目录名/序列；规则级引用已退役，编辑面回三分） -->
         <div class="li-condx-targets">
@@ -107,7 +107,7 @@
             </template>
           </div>
           <!-- 多段目录模板的层距提示行（帧2 逐字）：写「/」即多段，提示随段在场 -->
-          <p v-if="tplGapHintVisible" class="li-condx-gap-hint">段间「/」=下一级目录；写「//」=之下任意层、「/{2}」=隔2级</p>
+          <p v-if="tplGapHintVisible" class="li-condx-gap-hint">段间「/」=下一级目录；「//」=之下任意多层、「/{2}」=中间隔 2 级</p>
           <div v-if="condx.format.mode === 'template'" class="li-condx-chips">
             <button
               v-for="v in CONDX_VOCAB"
@@ -130,7 +130,7 @@
           <!-- Step 3 附加条件（终结谓词，按目标封闭集）+ 值校验 -->
           <div class="li-condx-extra">
             <div class="li-condx-extra-head">
-              <span class="li-condx-label">附加条件（终结谓词）</span>
+              <span class="li-condx-label">附加条件（模板之外再限定）</span>
               <el-select
                 v-if="rowAttachOptions.length"
                 :model-value="''"
@@ -150,7 +150,7 @@
                 class="li-condx-minitpl"
                 rows="1"
                 spellcheck="false"
-                placeholder="迷你模板（如 {序号}）"
+                placeholder="模板片段（如 {序号}）"
               />
               <el-input v-if="attachNeeds(a, 'word')" v-model="a.word" size="small" placeholder="包含词" class="li-condx-mini" />
               <el-input-number v-if="attachNeeds(a, 'count')" v-model="a.minCount" :min="1" size="small" controls-position="right" class="li-condx-num" />
@@ -203,13 +203,13 @@
               <el-button size="small" text type="danger" @click="removeAttach(ai)">删</el-button>
             </div>
             <div class="li-condx-extra-head">
-              <span class="li-condx-label">值校验（占位词上的断言）</span>
+              <span class="li-condx-label">检查占位词的值</span>
               <el-select
                 v-if="condxRowPlaceholders(condx).length"
                 :model-value="''"
                 size="small"
                 class="li-condx-addsel"
-                placeholder="+ 加一枚"
+                placeholder="+ 加一条检查"
                 @update:model-value="addRowBadge($event)"
               >
                 <el-option v-for="k in CONDX_BADGE_KINDS" :key="k.value" :label="k.label" :value="k.value" />
@@ -231,26 +231,26 @@
               <el-select :model-value="b.kind" size="small" class="li-condx-mini" @update:model-value="setBadgeKind(b, $event)">
                 <el-option v-for="k in CONDX_BADGE_KINDS" :key="k.value" :label="k.label" :value="k.value" />
               </el-select>
-              <el-select v-if="badgeNeeds(b, 'dim')" v-model="b.dim" size="small" placeholder="名单维度" class="li-condx-mini">
+              <el-select v-if="badgeNeeds(b, 'dim')" v-model="b.dim" size="small" placeholder="要核对的维度" class="li-condx-mini">
                 <el-option v-for="d in CONDX_BADGE_DIMS" :key="d" :label="dimNameOf(d)" :value="d" />
               </el-select>
-              <label v-if="badgeNeeds(b, 'dim')" class="li-condx-fold"><input v-model="b.fold" type="checkbox"><span>形变归一</span></label>
+              <label v-if="badgeNeeds(b, 'dim')" class="li-condx-fold" title="把大小写、全半角、空格与 _ - 的差异折叠后与库内已有名比对（唯一同形才命中）"><input v-model="b.fold" type="checkbox"><span>忽略书写差异</span></label>
               <template v-if="badgeNeeds(b, 'againstRow')">
-                <el-select v-model="b.againstRow" size="small" placeholder="对方行" class="li-condx-mini">
+                <el-select v-model="b.againstRow" size="small" placeholder="另一行（须更早）" class="li-condx-mini">
                   <el-option v-for="f in earlierFlatRows()" :key="f.row" :label="`第 ${f.row} 行`" :value="f.row" />
                 </el-select>
                 <!-- 相等类别的对方词下拉按对方行位次出条目（含「·第N处」） -->
                 <el-select
                   :model-value="againstPhKey(b)"
                   size="small"
-                  placeholder="对方占位词"
+                  placeholder="另一行的占位词"
                   class="li-condx-mini"
                   @update:model-value="setBadgeAgainstPh(b, $event)"
                 >
                   <el-option v-for="p in againstEntries(b)" :key="p.group" :label="`{${p.word}}`" :value="p.group" />
                 </el-select>
               </template>
-              <el-input v-if="badgeNeeds(b, 'value')" v-model="b.value" size="small" placeholder="常量值" class="li-condx-mini" />
+              <el-input v-if="badgeNeeds(b, 'value')" v-model="b.value" size="small" placeholder="要比对的固定值" class="li-condx-mini" />
               <el-button size="small" text type="danger" @click="removeBadge(bi)">删</el-button>
             </div>
             <!-- 位次漂移提示（值校验面）：占位词位次/相等对方词位次落在受
@@ -404,7 +404,7 @@ const ownDrift = computed<{ group: string; word: string }[]>(() => {
 const tplDriftText = computed(() => {
   if (!ownDrift.value.length) return ''
   const words = ownDrift.value.map((d) => `{${d.word}}`).join('、')
-  return `⚠ 模板位次已变化：${words} 的指向可能已漂移（插入同词根新出现会使后续位次整体 +1）——引用它的提取/生效条件/值校验/组合接线行需复核`
+  return `⚠ 模板里占位词的出现顺序已变化：${words} 的指向可能已改变（在已有出现之前插入同名占位词，会使后面的出现整体后移一位）——引用它的提取、生效条件、值检查行需复核`
 })
 
 // 本行值校验的漂移提示：占位词位次（就地 diff）或相等对方词位次（主视图漂移结果）
@@ -427,7 +427,7 @@ const badgeDriftText = computed(() => {
     }
   }
   if (!hits.length) return ''
-  return `⚠ 值校验引用的占位词位次已漂移：${hits.join('、')}——请复核指向`
+  return `⚠ 「检查占位词的值」引用的出现位置已变化：${hits.join('、')}——请复核引用的是第几次出现`
 })
 
 // —— 〔确定〕/〔取消〕/转引用行 ——
@@ -579,9 +579,9 @@ function refScopeStaleValue(a: CondxAttachForm): string {
 // 占位词 chip 的悬浮说明：位≥2 注记位次与寻址组名；重复段位注记多值禁引。
 function tplTokTitle(t: CondxTplTok): string {
   if (t.occur && t.occur > 1) {
-    return `同词根第 ${t.occur} 处出现：独立产出与引用（寻址组名 ${t.posName}）${t.repeat ? '；重复段词（多值产出）仅提取段可引用' : ''}`
+    return `同名占位词第 ${t.occur} 次出现：单独取值与引用（引用名 ${t.posName}）${t.repeat ? '；重复段（一次取多个值）仅提取段可引用' : ''}`
   }
-  if (t.repeat) return '重复段词（多值产出）：提取段可引用，暂不能用于生效条件/值校验/组合接线'
+  if (t.repeat) return '重复段（一次取多个值）：仅提取段可引用，暂不能用于生效条件、值检查、条件表达式引用'
   return ''
 }
 

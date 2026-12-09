@@ -793,7 +793,7 @@ func TestReconcileAbortUnderPipelineKeepsNoLastSemantics(t *testing.T) {
 	if cancelled {
 		t.Fatalf("对账中断是失败收尾而非取消收尾")
 	}
-	if reason == "" || !strings.Contains(reason, "磁盘对账未通过") || !strings.Contains(reason, "目录02/文件01.jpg") {
+	if reason == "" || !strings.Contains(reason, "已不存在") || !strings.Contains(reason, "目录02/文件01.jpg") {
 		t.Fatalf("后位单元 Stat 失败应整次中断并对账文案收流，实际 %q", reason)
 	}
 	// 已发射批次存在但无 last（未收批回滚面）；父块在场的部分子行同被宿主回滚
@@ -912,7 +912,7 @@ func TestCreateAggregatedReconcileFailureAbortsBatch(t *testing.T) {
 	if cancelled {
 		t.Fatalf("对账中止是失败收尾而非取消收尾")
 	}
-	if reason == "" || !strings.Contains(reason, "磁盘对账未通过") || !strings.Contains(reason, "剧集乙/ep02.zh.srt") {
+	if reason == "" || !strings.Contains(reason, "已不存在") || !strings.Contains(reason, "剧集乙/ep02.zh.srt") {
 		t.Fatalf("成员缺失应严格对账中止并点名缺失文件，实际 %q / cancelled=%v", reason, cancelled)
 	}
 	// 中止路径不落簿记（批次摘要是成功收尾专属）；已发射批次无 last 的回滚面

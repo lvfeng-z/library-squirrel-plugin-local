@@ -74,9 +74,9 @@ func TestDirSegSplitSegments(t *testing.T) {
 		{"甲///乙", "空段"},
 		{"甲//{2}乙", "须填写占位词"}, // //之后接 /{N} 记号：不作层距、回到段内词法由词表校验拦下
 		{"甲/{2}/{3}乙", "空段"},
-		{"甲/{0}乙", "层距"},
-		{"甲/{00}乙", "层距"},
-		{"甲/{99999999999999999999}乙", "层距"},
+		{"甲/{0}乙", "写法无效"},
+		{"甲/{00}乙", "写法无效"},
+		{"甲/{99999999999999999999}乙", "写法无效"},
 	}
 	for _, tc := range bad {
 		_, _, err := deriveDirTplSegments(tc.tpl)
@@ -261,7 +261,7 @@ func TestDirSubjectMultiSegValidationRejects(t *testing.T) {
 		{name: "末段后双斜杠", c: dir("甲壳//"), wantErr: "不得以分隔符结尾"},
 		{name: "连斜杠空段", c: dir("甲壳///集名"), wantErr: "空段"},
 		{name: "相邻层距记号空段", c: dir("甲壳/{2}/{3}集名"), wantErr: "空段"},
-		{name: "层距零不可书写", c: dir("甲壳/{0}集名"), wantErr: "层距"},
+		{name: "层距零不可书写", c: dir("甲壳/{0}集名"), wantErr: "写法无效"},
 		{name: "段内词表错误照常穿透", c: dir("甲壳/{无此词}"), wantErr: "须填写占位词"},
 	}
 	for _, tc := range cases {

@@ -1375,7 +1375,7 @@ func (h *LocalImportWorkFetcher) hashWorkFilesAllOrNothing(ctx context.Context, 
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		fi, err := os.Stat(full)
 		if err != nil {
-			return unitHashOutcome{err: fmt.Errorf("磁盘对账未通过：所选文件 %s 已不存在（可能被移动或删除），请重新识别受影响子树后再创建", rel)}
+			return unitHashOutcome{err: fmt.Errorf("所选文件 %s 已不存在（可能被移动或删除）。请重新识别，再创建任务", rel)}
 		}
 		size, mtimeNs := fi.Size(), fi.ModTime().UnixNano()
 		// 乙2 缓存命中：直接复用 hash、跳过 ComputeFileHashCtx——零读盘字节

@@ -53,7 +53,7 @@
       {
         "id": "workbench-parse",
         "name": "解析视图",
-        "description": "解析工作区（双栏主从）：左栏资源清单全景（统计/差异/目录树/序列群/规则与决策态），右栏解析面板（赋值/泛化/裁决/忽略），点行联动",
+        "description": "识别本地目录里的文件为作品与作品集：左栏列出文件、目录树与识别状态（可筛选、查看差异），右栏解析面板可手动填写作品信息、生成规则、处理待裁决项；点行联动",
         "kind": "view",
         "content": {
           "contentType": "precompiled",
@@ -65,7 +65,7 @@
       {
         "id": "workbench-rules",
         "name": "规则管理",
-        "description": "规则档案的列表/启停/删除/编辑：常用字段表单化、模式与提取动作以 JSON 片段编辑；内置规则启停（档案禁用清单）与档案备份回退一代",
+        "description": "解析规则的列表、启用/停用、删除与编辑：常用字段用表单填写，复杂匹配模式与提取动作用 JSON 片段编辑；可停用内置规则；规则档案修改前自动备份一代、可回退",
         "kind": "view",
         "content": {
           "contentType": "precompiled",
@@ -77,7 +77,7 @@
       {
         "id": "workbench-observation",
         "name": "解析观测",
-        "description": "资源与元数据关联可视化与利用率观测的挂载位（建设中占位）",
+        "description": "查看资源与元数据的关联和利用情况（建设中，暂未开放）",
         "kind": "view",
         "content": {
           "contentType": "precompiled",
@@ -88,7 +88,7 @@
       {
         "id": "workbench-entry-confirm",
         "name": "开始解析确认",
-        "description": "创建流内的入口确认弹窗：二选「开始解析（默认）/取消」，静置 5 分钟自动取消",
+        "description": "进入解析前的确认弹窗：可选「开始解析（默认）」或「取消」，无操作 5 分钟自动取消",
         "kind": "dialog",
         "content": {
           "contentType": "precompiled",

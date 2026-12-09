@@ -672,7 +672,7 @@ func (m *SessionManager) SetSelection(root string, workIDs []string) (*Workbench
 		return nil, err
 	}
 	if sess.Snapshot == nil {
-		return nil, fmt.Errorf("该会话尚未完成全量识别，无选择域可选")
+		return nil, fmt.Errorf("本会话尚未完成识别，还不能勾选作品，请先识别")
 	}
 	domain := DeriveWorkDomain(sess.Snapshot, ignoredSetOf(sess))
 	face := conflictArbitrationFaceOf(sess.Snapshot, sess.Arbitrations)
@@ -681,13 +681,13 @@ func (m *SessionManager) SetSelection(root string, workIDs []string) (*Workbench
 	for _, id := range workIDs {
 		work := domain.Work(id)
 		if work == nil {
-			return nil, fmt.Errorf("作品键 %q 不在当前识别全景的选择域内（识别结构可能已变化），请刷新后重选", id)
+			return nil, fmt.Errorf("作品 %q 不在本次识别结果中（识别结构可能已变化），请刷新后重选", id)
 		}
 		if !work.Selectable {
 			return nil, fmt.Errorf("作品 %s 尚不可选（含未识别或待裁决文件，须先完成解析）", displayOfWork(work))
 		}
 		if !face.creatable(id) {
-			return nil, fmt.Errorf("作品 %s 所在主导文件冲突组尚未裁决保留项（或保留项已改判他人），暂不可创建，请先完成冲突裁决", displayOfWork(work))
+			return nil, fmt.Errorf("作品 %s 所在的冲突组还没确定保留哪个作品（或保留项已改选别的作品），暂时不能创建，请先处理冲突", displayOfWork(work))
 		}
 		if seen[id] {
 			continue
@@ -788,10 +788,10 @@ func ReconcileSelectionDisk(root string, snap *RecognitionSnapshot, works []*Sel
 		}
 		fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(dirRelKey)))
 		if err != nil {
-			return fmt.Errorf("磁盘对账未通过：所选目录 %s 不可访问，请重新识别后再创建", displayDirKey(dirRelKey))
+			return fmt.Errorf("所选目录 %s 当前无法访问。请重新识别，再创建任务", displayDirKey(dirRelKey))
 		}
 		if fi.ModTime().UnixNano() != want {
-			return fmt.Errorf("磁盘对账未通过：目录 %s 在识别后有变动（新增、删除或移动过文件），请重新识别后再创建", displayDirKey(dirRelKey))
+			return fmt.Errorf("识别后，目录 %s 中的文件发生了变化（有新增、删除或移动）。请重新识别，再创建任务", displayDirKey(dirRelKey))
 		}
 		return nil
 	}
@@ -1407,9 +1407,9 @@ func (m *SessionManager) abortCreateTasks(root, reason string) {
 	done, total := 0, 0
 	if planned > 0 {
 		done, total = emitted, planned
-		message = fmt.Sprintf("任务创建失败：%s；在途任务已清理（已创建 %d/%d 个子任务，已一并删除），选择集已保留，可重试", reason, emitted, planned)
+		message = fmt.Sprintf("任务创建失败：%s。已创建 %d/%d 个子任务，失败后已把这些子任务一并删除；已勾选的作品仍保留，可以重试", reason, emitted, planned)
 	} else {
-		message = fmt.Sprintf("任务创建失败（选择集已保留，可重试）：%s", reason)
+		message = fmt.Sprintf("任务创建失败（已勾选的作品仍保留，可以重试）：%s", reason)
 	}
 	m.publishCreateEvent(&workbenchFrontendEvent{
 		Kind: workbenchEventCreateDone, Root: root, Success: false,
@@ -1431,9 +1431,9 @@ func (m *SessionManager) finishCancelledCreate(root string) {
 	done, total := 0, 0
 	if planned > 0 {
 		done, total = emitted, planned
-		message = fmt.Sprintf("已取消创建：在途任务已清理（已删 %d 个子任务），选择集已保留，可重新发起", emitted)
+		message = fmt.Sprintf("已取消创建：已删除已创建的 %d 个子任务；已勾选的作品仍保留，可重新发起", emitted)
 	} else {
-		message = "已取消创建：尚未创建任何子任务（无在途任务需要清理），选择集已保留，可重新发起"
+		message = "已取消创建：尚未创建任何子任务，无需删除；已勾选的作品仍保留，可重新发起"
 	}
 	m.publishCreateEvent(&workbenchFrontendEvent{
 		Kind: workbenchEventCreateDone, Root: root, Success: false,

@@ -13,8 +13,8 @@
     </template>
     <div class="li-confirm-body">
       <p class="li-confirm-text">
-        即将对以下库根建立解析会话并进入解析视图（全量识别、手动解析与任务创建
-        均在工作台完成，本次不直接创建任务）：
+        即将解析下面列出的目录，并进入解析视图（全量识别、手动解析与任务创建
+        均在解析视图完成，本次不直接创建任务）：
       </p>
       <p class="li-confirm-root">{{ question ? question.root : '' }}</p>
       <p class="li-confirm-note">

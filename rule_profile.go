@@ -1196,7 +1196,7 @@ func validateWorksetStructure(ruleID string, s *RuleStructure) error {
 	switch s.Grouping.Mode {
 	case StructureGroupingSeqKey:
 		if !haveSeq {
-			return fmt.Errorf("规则 %q 的归集依据选了序列群键（seqKey），成员条件里没有序列行（须含序列行才能取这一套的群键）", ruleID)
+			return fmt.Errorf("规则 %q 的分组方式选了编号文件组（seqKey），成员条件里没有序列行（须含序列行才能取分组键）", ruleID)
 		}
 		switch s.Grouping.Scope {
 		case "":
@@ -1208,7 +1208,7 @@ func validateWorksetStructure(ruleID string, s *RuleStructure) error {
 			for i := range s.Members {
 				for _, leaf := range condxLeafRowsOf(s.Members[i].Rows) {
 					if leaf.row.Condition.Target == CondxTargetSeq && structureSeqRowKeyless(leaf.row.Condition) {
-						return fmt.Errorf("规则 %q 的第 %d 个成员条件的第 %d 行序列行模板只有 {序号}（除 {序号} 外无必选取值词），选「跨目录成套」没有可用的键：请在序列行模板里保留 {序号} 以外的必选取值词，或改选缺省的「同目录内成套」", ruleID, i+1, leaf.no)
+						return fmt.Errorf("规则 %q 的第 %d 个成员条件的第 %d 行序列行模板只有 {序号}（除 {序号} 外无必选占位词），选「跨目录成套」没有可用的键：请在序列行模板里保留 {序号} 以外的必选占位词，或改选缺省的「同目录内成套」", ruleID, i+1, leaf.no)
 					}
 				}
 			}
@@ -1219,9 +1219,9 @@ func validateWorksetStructure(ruleID string, s *RuleStructure) error {
 		// 所属目录：取成员作品主文件的直接父目录，不受「占位词须声明」约束。
 	case StructureGroupingManual:
 		if len(s.Grouping.Parts) == 0 {
-			return fmt.Errorf("规则 %q 的归集依据选了手动拼接（manual），缺少拼接项（parts）", ruleID)
+			return fmt.Errorf("规则 %q 的分组方式选了自定义拼接（manual），缺少拼接项（parts）", ruleID)
 		}
-		if err := validateStructureIdentityParts(ruleID, "归集依据", s.Grouping.Parts); err != nil {
+		if err := validateStructureIdentityParts(ruleID, "分组方式", s.Grouping.Parts); err != nil {
 			return err
 		}
 		for _, p := range s.Grouping.Parts {
@@ -1248,7 +1248,7 @@ func validateWorksetStructure(ruleID string, s *RuleStructure) error {
 			}
 		}
 		if !hasCapture {
-			return fmt.Errorf("规则 %q 的集名组合至少含一个占位词项（集名只认占位词，不设手打名字；想留空走兜底就删掉集名组合）", ruleID)
+			return fmt.Errorf("规则 %q 的集名至少含一个占位词项（集名只认占位词，不设手打名字；想留空走兜底就删掉集名）", ruleID)
 		}
 	}
 	// CE 阶段1 四区：集的元数据 / 集的说明文件 / 封面 / 父集标识。四项缺席

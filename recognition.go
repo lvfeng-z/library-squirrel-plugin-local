@@ -3058,7 +3058,7 @@ func mergeWorkDeclarations(leadRelPath, leadFileName string, leadFinal []SnapDec
 				RelPath:    leadRelPath,
 				FileName:   leadFileName,
 				Dimension:  dim,
-				Reason:     fmt.Sprintf("维度 %s 跨文件冲突：主导文件结论与伴随说明成员声明存在 %d 个不同取值，需裁决后合成", dim, len(distinct)),
+				Reason:     fmt.Sprintf("维度 %s：主文件结论和说明文件声明共有 %d 个不同取值，需要选择保留哪个", dim, len(distinct)),
 				Candidates: candidates,
 			})
 		}
@@ -3480,7 +3480,7 @@ func (m *SessionManager) undercountGuardErr(root string, prev *RecognitionSnapsh
 	}
 	m.markUndercountBlocked(root)
 	loss := prevCount - enumCount
-	return fmt.Errorf("欠计数护栏拒绝覆盖：本轮枚举到 %d 个文件，上轮识别快照为 %d 个（少了 %d 个、约 %.0f%%）——磁盘可能掉线或半可见；若文件确已删除，请再次点击重新识别强制覆盖",
+	return fmt.Errorf("本轮识别到 %d 个文件，上次识别结果有 %d 个（少了 %d 个、约 %.0f%%）——文件数明显减少，可能是磁盘暂时不可用或部分目录没能读取。如果确认这些文件确实已删除，请再次点击「重新识别」，这次会覆盖上次结果",
 		enumCount, prevCount, loss, float64(loss)/float64(prevCount)*100)
 }
 
@@ -4234,7 +4234,7 @@ func (m *SessionManager) runFullRecognitionOpt(root string, skipUndercountGuard 
 	})
 	doneMsg := recognitionDoneMessage(snapshot, diff)
 	if skipUndercountGuard {
-		doneMsg += "；本轮经再次触发跳过欠计数护栏"
+		doneMsg += "；已按第二次点击的确认覆盖上次识别结果"
 	}
 	m.publishRecognitionEvent(&workbenchFrontendEvent{
 		Kind: workbenchEventRecognitionDone, Root: root, Success: true,

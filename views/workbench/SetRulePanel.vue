@@ -2,7 +2,7 @@
   <div class="li-sr">
     <!-- 面板头：集名 + 返回（退出集面板回空态；未保存指派时走父级确认） -->
     <div class="li-sr-head">
-      <span class="li-sr-title">集规则泛化「{{ setName }}」</span>
+      <span class="li-sr-title">为「{{ setName }}」生成规则</span>
       <button type="button" class="li-sr-back" @click="emit('exit')">返回 »</button>
     </div>
 
@@ -24,7 +24,7 @@
       <div class="li-sr-sec">
         <p class="li-sr-line">
           作品集「{{ suggestion.setName }}」 · {{ suggestion.memberCount }} 成员
-          <span class="li-sr-note">泛化主体=本集整体（多成员共同形态），非单个样本</span>
+          <span class="li-sr-note">按整组成员的共同形态推导规则，不是按单个样本</span>
         </p>
         <div class="li-sr-members">
           <button
@@ -47,12 +47,12 @@
           生成规则与差异
           <span class="li-sr-sec-note">变更 {{ diffChangedCount }} · 新增 {{ diffAddedCount }} · 消失 {{ diffRemovedCount }}</span>
         </h4>
-        <p class="li-sr-hint">已生成规则 {{ firstGenName }}；验证轮重识别已启动</p>
+        <p class="li-sr-hint">已生成规则 {{ firstGenName }}；已启动重新识别以核对差异</p>
         <div v-for="r in genRules" :key="r.id" class="li-sr-gen">
           <p class="li-sr-gen-line li-sr-gen-name">{{ r.description || r.id }}</p>
           <p v-if="r.pattern" class="li-sr-gen-pattern">{{ r.pattern }}</p>
         </div>
-        <p v-if="diffTotal" class="li-sr-hint">生成规则后自动增量重识别——过窄＝差异里仍有未覆盖，过泛＝差异里出现错套，请核对</p>
+        <p v-if="diffTotal" class="li-sr-hint">生成规则后自动增量重识别——若仍有该识别而没识别的文件＝规则偏窄；若识别了不该识别的文件＝规则偏宽，请核对</p>
         <div v-if="diffEntries.length" class="li-sr-difflist">
           <div v-for="e in diffEntries" :key="`${e.kind}/${e.relPath}`" class="li-sr-diff" :class="`is-${e.kind}`">
             <span class="li-sr-diff-kind">{{ diffKindLabel(e.kind) }}</span>
@@ -79,7 +79,7 @@
       <div v-else-if="!genResult" class="li-sr-sec">
         <h4 class="li-sr-sec-title">
           规则草稿
-          <span class="li-sr-sec-note">集整体推导 · 未入档</span>
+          <span class="li-sr-sec-note">按整组成员推导 · 规则尚未保存</span>
         </h4>
         <p class="li-sr-shape">共同形态：{{ suggestion.shape }}</p>
         <p class="li-sr-summary">{{ suggestion.summary }}</p>
@@ -115,10 +115,10 @@
 
       <!-- 步5b 半程态：入档写失败——重试泛化 / 放弃，草稿不丢 -->
       <div v-if="halfState" class="li-sr-half">
-        <p class="li-sr-half-title">泛化未完成（规则未入档）</p>
+        <p class="li-sr-half-title">规则尚未保存（生成规则未完成）</p>
         <p class="li-sr-half-reason">{{ halfState.reason }}</p>
         <div class="li-sr-row">
-          <el-button type="primary" size="small" :loading="generalizing" @click="doGeneralize">重试泛化</el-button>
+          <el-button type="primary" size="small" :loading="generalizing" @click="doGeneralize">重试生成规则</el-button>
           <el-button size="small" @click="halfState = null">放弃</el-button>
         </div>
       </div>
@@ -131,7 +131,7 @@
           :disabled="suggestion.failed"
           :loading="generalizing"
           @click="doGeneralize"
-        >{{ generalizing ? '泛化中…' : '泛化成规则' }}</el-button>
+        >{{ generalizing ? '生成规则中…' : '生成规则' }}</el-button>
         <el-button size="small" @click="adjustDialogOpen = true">调整规则</el-button>
       </div>
     </template>

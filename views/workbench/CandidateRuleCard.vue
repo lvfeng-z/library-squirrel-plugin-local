@@ -8,7 +8,7 @@
     </div>
     <p class="li-candidate-path">{{ candidate.dir || '根目录' }}</p>
     <p v-if="candidate.reason" class="li-candidate-note">{{ candidate.reason }}</p>
-    <h4>本条草稿识别结果</h4>
+    <h4>按此建议的识别结果</h4>
     <div ref="scroller" class="li-candidate-list" @scroll="onScroll">
       <div aria-live="polite" :aria-busy="busy" class="li-candidate-result">
         <p v-if="message">{{ message }}</p>
@@ -17,11 +17,11 @@
           <p v-for="set in result.sets" :key="set.id">
             归入「{{ setTitle(set.id) }}」{{ set.memberCount }} / {{ result.memberTotal }}
           </p>
-          <p class="li-candidate-note">集名按本卡试算</p>
+          <p class="li-candidate-note">按此建议预计得到的作品集名</p>
         </template>
       </div>
       <p v-if="candidate.size > members.length" class="li-candidate-note">
-        显示前 {{ members.length }} 个成员（共 {{ candidate.size }} 个），试算覆盖整卡
+        显示前 {{ members.length }} 个成员（共 {{ candidate.size }} 个），预览覆盖全部成员
       </p>
       <div v-for="{ m, parts } in members" :key="m.relPath" class="li-candidate-member">
         <span class="li-candidate-file" :title="m.relPath">
@@ -32,7 +32,7 @@
           >{{ part.text }}</span><span class="li-candidate-note">{{ parts.ext }}</span>
         </span>
         <ul v-if="result" class="li-candidate-works">
-          <li v-if="!rowsByPath.get(m.relPath)?.length">尚未成件</li>
+          <li v-if="!rowsByPath.get(m.relPath)?.length">未归入作品集</li>
           <li v-for="work in rowsByPath.get(m.relPath)" :key="work.workKey" :title="work.mainFile">
             <span v-if="work.mainFile !== m.relPath || (rowsByPath.get(m.relPath)?.length ?? 0) > 1">
               {{ work.mainFile }}<template v-if="work.mainFile !== m.relPath">（附属文件）</template> ·
@@ -94,7 +94,7 @@ function setTitle(id?: string): string {
 function workStatus(work: CandidateRuleWork): string {
   switch (work.status) {
     case 'assigned': return `归入 ${setTitle(work.setId)}`
-    case 'taken': return '已由前序规则归集'
+    case 'taken': return '已由其他规则归集'
     case 'excludedByDraftNote': return '作为说明文件'
     case 'notMatched': return '未归入'
   }

@@ -526,7 +526,7 @@ func TestHashCacheAbortMergeKeepsEntries(t *testing.T) {
 		t.Fatalf("删除中断文件失败: %v", err)
 	}
 	_, reason, cancelled := runEmitDirect(t, h, root, sess, works, sdkdto.NoopHeartbeat{})
-	if cancelled || !strings.Contains(reason, "磁盘对账未通过") {
+	if cancelled || !strings.Contains(reason, "已不存在") {
 		t.Fatalf("中断作品应整次中止并对账文案收流，实际 cancelled=%v reason=%q", cancelled, reason)
 	}
 

@@ -362,7 +362,7 @@ func TestWorkSetDirAdjustRuleAssembly(t *testing.T) {
 	// 目录段跳段组合、目录段指作品名。
 	if _, err := m.ApplyWorkSetRuleAdjust(root, target, setRuleAdjustInput{
 		CollectionSegRefs: []string{"setDirSeg3", "setSeg1"},
-	}); err == nil || !strings.Contains(err.Error(), "一个维度只能有一个来源") {
+	}); err == nil || !strings.Contains(err.Error(), "只能指定一种来源") {
 		t.Fatalf("混指应回可读错误: %v", err)
 	}
 	if _, err := m.ApplyWorkSetRuleAdjust(root, target, setRuleAdjustInput{

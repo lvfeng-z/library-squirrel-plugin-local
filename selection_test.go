@@ -486,7 +486,7 @@ func TestCreateReconcileAggregatedMemberDirs(t *testing.T) {
 		t.Fatalf("漂移目录 mtime 失败: %v", err)
 	}
 	err = ReconcileSelectionDisk(root, snap, []*SelectableWork{work})
-	if err == nil || !strings.Contains(err.Error(), "乙") || !strings.Contains(err.Error(), "识别后有变动") {
+	if err == nil || !strings.Contains(err.Error(), "乙") || !strings.Contains(err.Error(), "发生了变化") {
 		t.Fatalf("伴随成员目录漂移应阻断并指认该目录，实际 %v", err)
 	}
 }
@@ -878,7 +878,7 @@ func TestApplyCreateTasksGuards(t *testing.T) {
 			t.Fatalf("写入选择集失败: %v", err)
 		}
 		writeTestFile(t, root+"/多轨/新文件.jpg", "x")
-		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "磁盘对账未通过") {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "发生了变化") {
 			t.Fatalf("识别后目录新增文件应对账阻断，实际: %v", err)
 		}
 		if ctx.createTaskCalls() != 0 {
@@ -900,7 +900,7 @@ func TestApplyCreateTasksGuards(t *testing.T) {
 			t.Fatalf("推移目录 mtime 失败: %v", err)
 		}
 		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil ||
-			!strings.Contains(err.Error(), "磁盘对账未通过") || !strings.Contains(err.Error(), "在识别后有变动") {
+			!strings.Contains(err.Error(), "发生了变化") || !strings.Contains(err.Error(), "识别后") {
 			t.Fatalf("目录 mtime 游标漂移应对账阻断（对账拆分后守卫链仍拒绝），实际: %v", err)
 		}
 		if ctx.createTaskCalls() != 0 {
@@ -915,7 +915,7 @@ func TestApplyCreateTasksGuards(t *testing.T) {
 		if err := removeFile(t, root+"/多轨/【作者B】标题2.jpg"); err != nil {
 			t.Fatalf("删除所选文件失败: %v", err)
 		}
-		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "磁盘对账未通过") {
+		if _, _, err := m.ApplyCreateTasks(root, "", false); err == nil || !strings.Contains(err.Error(), "发生了变化") {
 			t.Fatalf("所选文件被删除应阻断（其目录 mtime 漂移由目录级对账拦截），实际: %v", err)
 		}
 		if ctx.createTaskCalls() != 0 {
@@ -963,8 +963,8 @@ func TestReconcileSplitFileGoneAbortsInVerify(t *testing.T) {
 			t.Fatalf("删除所选文件失败: %v", err)
 		}
 		items, reason, cancelled := collectEmittedWithReason(t, h, root, sess, works, "对账批次")
-		if reason == "" || !strings.Contains(reason, "磁盘对账未通过") ||
-			!strings.Contains(reason, "对账甲/x2.jpg") || !strings.Contains(reason, "已不存在") {
+		if reason == "" || !strings.Contains(reason, "已不存在") ||
+			!strings.Contains(reason, "对账甲/x2.jpg") || !strings.Contains(reason, "请重新识别") {
 			t.Fatalf("文件缺失应经对账文案中止收流（沿用守卫链拒绝文案），实际 %q", reason)
 		}
 		if cancelled {
@@ -1003,7 +1003,7 @@ func TestReconcileSplitFileGoneAbortsInVerify(t *testing.T) {
 		if done.Success {
 			t.Fatalf("verify 期文件不可访问应中断创建，实际成功: %+v", done)
 		}
-		if !strings.Contains(done.Message, "磁盘对账未通过") || !strings.Contains(done.Message, "已不存在") {
+		if !strings.Contains(done.Message, "已不存在") || !strings.Contains(done.Message, "请重新识别") {
 			t.Fatalf("中断文案应为对账文案（所选文件已不存在），实际 %q", done.Message)
 		}
 		sess, err := m.SessionOf(root)
@@ -1346,7 +1346,7 @@ func TestApplyCreateTasksAsyncEventSequence(t *testing.T) {
 		if done.Success {
 			t.Fatalf("注入失败应回告失败终态，实际 %+v", done)
 		}
-		if !strings.Contains(done.Message, "已创建 2/2 个子任务，已一并删除") || !strings.Contains(done.Message, "选择集已保留") {
+		if !strings.Contains(done.Message, "已创建 2/2 个子任务") || !strings.Contains(done.Message, "已勾选的作品仍保留") {
 			t.Fatalf("失败终态应携带在途清理信息与选择集保留说明（决策4 统一回滚），实际 %q", done.Message)
 		}
 		if done.Done != 2 || done.Total != 2 {
@@ -1846,7 +1846,7 @@ func TestStreamDeathHaltsEmissionAndFreezesCount(t *testing.T) {
 	if !strings.Contains(done.Message, "主程序创建任务失败: 插件流空闲超时") {
 		t.Fatalf("帧5 文案应携带宿主收流原因，实际 %q", done.Message)
 	}
-	if !strings.Contains(done.Message, "已创建 16/25 个子任务，已一并删除") {
+	if !strings.Contains(done.Message, "已创建 16/25 个子任务") {
 		t.Fatalf("帧5 计数应为撤回时点真实已发射数（通道缓冲 16 子行/计划 25），实际 %q", done.Message)
 	}
 	events := collectWorkbenchEvents(t, ctx)

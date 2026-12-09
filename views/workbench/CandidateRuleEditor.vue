@@ -87,9 +87,9 @@ const status = computed(() => {
   if (sampleError.value) return sampleError.value
   if (!sampleVersion.value) return '正在读取候选卡片…'
   if (trialError.value) return trialError.value
-  if (busy.value) return '正在试算…'
+  if (busy.value) return '正在按草稿规则预览本组成员…'
   if (result.value) return ''
-  return started.value ? '请补全作品集规则' : '请填写成员条件和归集依据'
+  return started.value ? '请补全作品集规则' : '请填写成员条件，并选择按什么归为同一作品集'
 })
 
 function cancelPending(): void {
@@ -125,7 +125,7 @@ function scheduleTrial(): void {
     busy.value = false
     const trial = response.candidateRulePreview
     if (!response.ok || !trial || trial.version !== version || trial.memberTotal !== props.candidate.size) {
-      trialError.value = response.error || '候选成员或识别上下文不完整，无法完成试算'
+      trialError.value = response.error || '候选成员或识别上下文不完整，无法按草稿规则预览本组成员'
       if (response.error === staleMessage) {
         sampleError.value = staleMessage
         sampleVersion.value = ''
@@ -164,7 +164,7 @@ onMounted(async () => {
   if (!active || props.invalidated) return
   const sample = sampleResponse.candidateRuleSample
   if (!sampleResponse.ok || !sample || sample.candidate.size !== props.candidate.size) {
-    sampleError.value = sampleResponse.error || '候选成员或识别上下文不完整，无法完成试算'
+    sampleError.value = sampleResponse.error || '候选成员或识别上下文不完整，无法按草稿规则预览本组成员'
   } else {
     sampleVersion.value = sample.version
     scheduleTrial()
@@ -211,6 +211,6 @@ async function previewLibrary(rule: unknown): Promise<void> {
   if (!active || props.invalidated) return
   libraryPreviewing.value = false
   if (response.ok && response.rulePreview) libraryPreview.value = response.rulePreview
-  else libraryPreviewError.value = response.error || '预览命中失败'
+  else libraryPreviewError.value = response.error || '预览匹配失败'
 }
 </script>

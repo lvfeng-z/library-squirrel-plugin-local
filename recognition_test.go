@@ -3558,10 +3558,10 @@ func TestUndercountGuardRejectsOverwrite(t *testing.T) {
 
 	undercountRemoveExcept(t, root, rels, "ArtistA/SetX/a_001.jpg")
 	err := m.runFullRecognition(root)
-	if err == nil || !strings.Contains(err.Error(), "欠计数护栏拒绝覆盖") {
+	if err == nil || !strings.Contains(err.Error(), "文件数明显减少") {
 		t.Fatalf("欠计数轮应返回护栏错误，实际: %v", err)
 	}
-	for _, want := range []string{"23", "1", "再次点击重新识别强制覆盖"} {
+	for _, want := range []string{"23", "1", "再次点击"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("拒绝文案应含 %q，实际: %v", want, err)
 		}
@@ -3598,7 +3598,7 @@ func TestUndercountGuardUserRetryOverrides(t *testing.T) {
 	if !done.Success {
 		t.Fatalf("二次触发轮应放行成功，实际失败: %s", done.Message)
 	}
-	if !strings.Contains(done.Message, "本轮经再次触发跳过欠计数护栏") {
+	if !strings.Contains(done.Message, "已按第二次点击的确认覆盖上次识别结果") {
 		t.Fatalf("完成消息应含跳过护栏附注: %s", done.Message)
 	}
 	if got := snapshotTotalOf(t, m, root); got != 1 {
@@ -3632,7 +3632,7 @@ func TestUndercountGuardAutoRefreshDoesNotConsumeOverride(t *testing.T) {
 	if done.Success {
 		t.Fatalf("自动轮见簿记不消费、欠计数应仍被拦，实际成功: %s", done.Message)
 	}
-	if !strings.Contains(done.Message, "欠计数护栏拒绝覆盖") {
+	if !strings.Contains(done.Message, "文件数明显减少") {
 		t.Fatalf("自动轮失败文案应为护栏拒绝: %s", done.Message)
 	}
 	if got := snapshotTotalOf(t, m, root); got != 23 {

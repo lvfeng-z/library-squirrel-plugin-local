@@ -305,7 +305,7 @@ func condxRepeatRefError(en string) error {
 	if !ok {
 		label = en
 	}
-	return fmt.Errorf("「%s」为重复段占位词（多值产出），暂不能用于生效条件/值校验/组合接线", label)
+	return fmt.Errorf("「%s」为重复段占位词（多值产出），暂不能用于生效条件、值检查与条件表达式引用", label)
 }
 
 // condxRepeatEnOfCapture 从行号前缀形态或裸名捕获名取词根英文组名
@@ -414,7 +414,7 @@ func splitDirTplSegmentsAt(tpl string) ([]string, []dirSegGap, []int, error) {
 			if m > j+1 && m < len(tpl) && tpl[m] == '}' {
 				n, aerr := strconv.Atoi(tpl[j+1 : m])
 				if aerr != nil || n < 1 {
-					return nil, nil, nil, condxSyntaxErr(pos, "目录模板层距记号 /{%s} 无效：层距须为 ≥1 的整数（紧邻写 /、之下任意层写 //）", tpl[j+1:m])
+					return nil, nil, nil, condxSyntaxErr(pos, "目录模板「/{%s}」写法无效：N 须为 ≥1 的整数（紧邻写 /、之下任意层写 //）", tpl[j+1:m])
 				}
 				gap.N = n
 				k = m + 1
@@ -562,45 +562,45 @@ func validateCondx(c *Condx) error {
 	for i, b := range c.Badges {
 		en, known := condxVocab[b.Placeholder]
 		if !known {
-			return fmt.Errorf("第 %d 个值校验的占位词 {%s} 不在词表（%s）", i+1, b.Placeholder, condxVocabHint)
+			return fmt.Errorf("第 %d 个值检查的占位词 {%s} 不在词表（%s）", i+1, b.Placeholder, condxVocabHint)
 		}
 		if b.Occur < 0 {
-			return fmt.Errorf("第 %d 个值校验的位次 %d 无效（位次从 1 起）", i+1, b.Occur)
+			return fmt.Errorf("第 %d 个值检查的出现序号 %d 无效（出现序号从 1 起）", i+1, b.Occur)
 		}
-		// 值校验位次化：按位次生成寻址名（位1 裸组名=存量零变化；位 N≥2 带
+		// 值检查位次化：按位次生成寻址名（位1 裸组名=存量零变化；位 N≥2 带
 		// __N 后缀），captureSet/repeatSet 键同为位次名、按位判定。
 		name := condxPosName(en, b.Occur)
-		// 重复段占位词多值产出（单元值序列），值校验（库名单/相等/常量）
+		// 重复段占位词多值产出（单元值序列），值检查（库内已有值/相等/固定值）
 		// 的单一值断言无定义——三断言的共同构造入口在此统一拒绝（按位）。
 		if repeatSet[name] {
-			return fmt.Errorf("第 %d 个值校验: %w", i+1, condxRepeatRefError(condxRepeatEnOfCapture(name)))
+			return fmt.Errorf("第 %d 个值检查: %w", i+1, condxRepeatRefError(condxRepeatEnOfCapture(name)))
 		}
 		if !captureSet[name] {
-			return fmt.Errorf("值校验 {%s} 引用的占位词不在本行格式模板内", b.Placeholder)
+			return fmt.Errorf("值检查 {%s} 引用的占位词不在本行格式模板内", b.Placeholder)
 		}
 		switch b.Kind {
 		case CondxBadgeLibrary:
 			switch b.Dim {
 			case "author", "tag", "collection":
 			default:
-				return fmt.Errorf("值校验 {%s} 的名单维度无效: %q（author / tag / collection）", b.Placeholder, b.Dim)
+				return fmt.Errorf("值检查 {%s} 的维度无效: %q（author / tag / collection）", b.Placeholder, b.Dim)
 			}
 		case CondxBadgeEqual:
 			if b.AgainstPh == "" {
-				return fmt.Errorf("值校验 {%s} 的相等对象占位词不能为空", b.Placeholder)
+				return fmt.Errorf("值检查 {%s} 的另一行占位词不能为空", b.Placeholder)
 			}
 			if _, ok := condxVocab[b.AgainstPh]; !ok {
-				return fmt.Errorf("值校验 {%s} 的相等对象 {%s} 不在词表", b.Placeholder, b.AgainstPh)
+				return fmt.Errorf("值检查 {%s} 的另一行占位词 {%s} 不在词表", b.Placeholder, b.AgainstPh)
 			}
 			if b.AgainstOccur < 0 {
-				return fmt.Errorf("值校验 {%s} 的相等对象位次 %d 无效（位次从 1 起）", b.Placeholder, b.AgainstOccur)
+				return fmt.Errorf("值检查 {%s} 的另一行占位词出现序号 %d 无效（出现序号从 1 起）", b.Placeholder, b.AgainstOccur)
 			}
 		case CondxBadgeConstant:
 			if b.Value == "" {
-				return fmt.Errorf("值校验 {%s} 的常量值不能为空", b.Placeholder)
+				return fmt.Errorf("值检查 {%s} 的固定值不能为空", b.Placeholder)
 			}
 		default:
-			return fmt.Errorf("未知的值校验类别: %q（library / equal / constant）", string(b.Kind))
+			return fmt.Errorf("未知的值检查类别: %q（library / equal / constant）", string(b.Kind))
 		}
 	}
 	allowed := attachAllowed[c.Target]
@@ -610,7 +610,7 @@ func validateCondx(c *Condx) error {
 		}
 		if attachNeedsTpl[a.Kind] {
 			if _, _, _, _, err := deriveCondxTemplate(a.Tpl, deriveOpts{allowKey: true}); err != nil {
-				return fmt.Errorf("附加条件 %q 的迷你模板无效: %w", a.Kind, err)
+				return fmt.Errorf("附加条件 %q 的模板片段无效: %w", a.Kind, err)
 			}
 		}
 		if attachNeedsWord[a.Kind] && a.Word == "" {
@@ -623,16 +623,16 @@ func validateCondx(c *Condx) error {
 			return fmt.Errorf("附加条件「扩展名是」（fileExt）的扩展名不能为空")
 		}
 		if a.Kind == CondxAttachRefScope {
-			// 字段族：Value=供给方规则 ID 或库根 sentinel（必填，见
+			// 字段族：Value=被引用规则 ID 或库根 sentinel（必填，见
 			// RefScopeLibraryRoot）；MinCount=层距（0=任意深度哨兵、1=紧邻、
-			// N≥2 显式——负数无义拒绝）。供给方的存在性/合格性（悬空/自引用/
+			// N≥2 显式——负数无义拒绝）。被引用规则的存在性/合格性（悬空/自引用/
 			// 链式/纯目录）属跨规则校验，见 rule_profile.go 的
 			// validateRefScopeWiring（第二遍；库根 sentinel 放行不判）。
 			if a.Value == "" {
-				return fmt.Errorf("附加条件「位于此目录下」（refScope）须先选择要引用的目录规则")
+				return fmt.Errorf("附加条件「引用目录规则」（refScope）须先选择要引用的目录规则")
 			}
 			if a.MinCount < 0 {
-				return fmt.Errorf("附加条件 refScope 的层距无效（0=任意深度、1=紧邻、N≥2=隔 N 级），得到 %d", a.MinCount)
+				return fmt.Errorf("附加条件「引用目录规则」（refScope）的层距无效（0=之下任意层、1=紧邻下一级、N≥2=隔 N 级），得到 %d", a.MinCount)
 			}
 		}
 		if a.Kind == CondxAttachChildTypeIs || a.Kind == CondxAttachSeqMemberType {
@@ -676,7 +676,7 @@ func validateCondxRowsAt(rows []CondxRow, base int) error {
 			return fmt.Errorf("第 %d 行的行前连接词无效: %q（and / or）", i+1, row.Connector)
 		}
 		if (row.Condition == nil) == (len(row.Group) == 0) {
-			return fmt.Errorf("第 %d 行须为条件行或括号子组之一（非空）", i+1)
+			return fmt.Errorf("第 %d 行须为条件行或条件组之一（非空）", i+1)
 		}
 		if row.Condition != nil {
 			ordinal := base + prefix + 1
@@ -688,18 +688,18 @@ func validateCondxRowsAt(rows []CondxRow, base int) error {
 					continue
 				}
 				if b.AgainstRow < 1 || b.AgainstRow > total {
-					return fmt.Errorf("第 %d 行: 值校验 {%s} 的对方行号 %d 越界（共 %d 行）",
+					return fmt.Errorf("第 %d 行: 值检查 {%s} 引用的另一行行号 %d 越界（共 %d 行）",
 						ordinal, b.Placeholder, b.AgainstRow, total)
 				}
 				if b.AgainstRow >= ordinal {
-					return fmt.Errorf("第 %d 行: 值校验 {%s} 的对方行号 %d 须早于本行", ordinal, b.Placeholder, b.AgainstRow)
+					return fmt.Errorf("第 %d 行: 值检查 {%s} 引用的另一行行号 %d 须早于本行", ordinal, b.Placeholder, b.AgainstRow)
 				}
 			}
 			prefix++
 		}
 		if len(row.Group) > 0 {
 			if err := validateCondxRowsAt(row.Group, base+prefix); err != nil {
-				return fmt.Errorf("第 %d 行子组: %w", base+prefix+1, err)
+				return fmt.Errorf("第 %d 行条件组: %w", base+prefix+1, err)
 			}
 			prefix += countCondxRows(row.Group)
 		}
@@ -911,7 +911,7 @@ func compileFileCondx(c *Condx) (Pattern, error) {
 		case CondxAttachParentFormat:
 			expr, _, _, _, err := deriveCondxTemplate(a.Tpl, deriveOpts{allowKey: true})
 			if err != nil {
-				return nil, fmt.Errorf("附加条件 parentFormat 的迷你模板无效: %w", err)
+				return nil, fmt.Errorf("附加条件 parentFormat 的模板片段无效: %w", err)
 			}
 			p, err := newParentNamePattern(expr)
 			if err != nil {
@@ -974,7 +974,7 @@ func compileDirCondx(c *Condx) (Pattern, error) {
 		case CondxAttachChildrenAllFormat, CondxAttachChildrenAtLeastN, CondxAttachParentFormat:
 			mexpr, _, _, _, err := deriveCondxTemplate(a.Tpl, deriveOpts{allowKey: true})
 			if err != nil {
-				return nil, fmt.Errorf("附加条件 %s 的迷你模板无效: %w", a.Kind, err)
+				return nil, fmt.Errorf("附加条件 %s 的模板片段无效: %w", a.Kind, err)
 			}
 			re, cerr := regexp.Compile(mexpr)
 			if cerr != nil {
@@ -1010,7 +1010,7 @@ func compileSeqCondx(c *Condx) (Pattern, error) {
 		case CondxAttachParentFormat:
 			expr, _, _, _, err := deriveCondxTemplate(a.Tpl, deriveOpts{allowKey: true})
 			if err != nil {
-				return nil, fmt.Errorf("附加条件 parentFormat 的迷你模板无效: %w", err)
+				return nil, fmt.Errorf("附加条件 parentFormat 的模板片段无效: %w", err)
 			}
 			p, err := newParentNamePattern(expr)
 			if err != nil {

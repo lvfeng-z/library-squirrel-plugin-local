@@ -260,11 +260,11 @@ func deriveWorkSetSeqDraft(snap *RecognitionSnapshot, ws *workSetContext) (workS
 		}
 		memMember := &SnapGroupMember{RelPath: mem.RelPath, SeqText: mem.SeqText, Elements: mem.Elements}
 		if _, ok := seqNameSpanOf(memMember, group.Key, ws.setName); !ok {
-			return workSetDraft{}, fmt.Sprintf("无法从集名推导捕获：成员「%s」的文件名无法按同一形态提取集名「%s」（非首样本校验）", mem.RelPath, ws.setName)
+			return workSetDraft{}, fmt.Sprintf("无法从集名推导捕获：成员「%s」的文件名按同一写法提不出集名「%s」（规则按第一个成员推导，核对其他成员时发现）", mem.RelPath, ws.setName)
 		}
 		ctx := &ParseContext{}
 		if !captureRule.Pattern.Evaluate(structSampleInput(mem.RelPath, file.FileName), nil, ctx) {
-			return workSetDraft{}, fmt.Sprintf("共同形态校验失败：捕获规则未命中成员「%s」（非首样本校验）", mem.RelPath)
+			return workSetDraft{}, fmt.Sprintf("共同形态校验失败：规则条件没有命中成员「%s」的文件名（规则按第一个成员推导，核对其他成员时发现）", mem.RelPath)
 		}
 		decl, ok := captureRule.Extractions[0].Apply(captureRule.ID, ctx)
 		if !ok || decl.Value != ws.setName {
@@ -381,11 +381,11 @@ func deriveWorkSetDirDraft(snap *RecognitionSnapshot, ws *workSetContext) (workS
 		}
 		ctx := &ParseContext{}
 		if !dirRule.Pattern.Evaluate(structSampleInput(mem.RelPath, file.FileName), nil, ctx) {
-			return workSetDraft{}, fmt.Sprintf("共同格式校验失败：目录格式规则未命中成员「%s」（非首样本校验）", mem.RelPath)
+			return workSetDraft{}, fmt.Sprintf("共同格式校验失败：按目录名的写法没有命中成员「%s」（规则按第一个成员推导，核对其他成员时发现）", mem.RelPath)
 		}
 		decl, ok := dirRule.Extractions[0].Apply(dirRule.ID, ctx)
 		if !ok || decl.Value == "" {
-			return workSetDraft{}, fmt.Sprintf("共同格式校验失败：成员「%s」的集名提取结果为空（非首样本校验）", mem.RelPath)
+			return workSetDraft{}, fmt.Sprintf("共同格式校验失败：成员「%s」的目录名提不出集名（规则按第一个成员推导，核对其他成员时发现）", mem.RelPath)
 		}
 	}
 	shape := dirSegShapePhrase(plan)
@@ -1091,7 +1091,7 @@ func buildWorkSetAdjustedRules(ws *workSetContext, snap *RecognitionSnapshot, pl
 		families++
 	}
 	if families > 1 {
-		return nil, errors.New("集名指派互斥：一个维度只能有一个来源（序列/文件名段/目录名分段不可混指）")
+		return nil, errors.New("作品集名只能指定一种来源：序列、文件名分段、目录名分段三选一，不能同时使用")
 	}
 	if len(spanIdx) > 1 {
 		sort.Ints(spanIdx)
@@ -1392,10 +1392,10 @@ func buildWorkSetAdjustedRules(ws *workSetContext, snap *RecognitionSnapshot, pl
 			}
 			ctx := &ParseContext{}
 			if siblingRule == nil || !siblingRule.Pattern.Evaluate(memIn, nil, ctx) || ctx.Group == nil {
-				return nil, fmt.Errorf("序列指派未能在成员「%s」上定群（该成员不构成同键序列群成员）", mem.RelPath)
+				return nil, fmt.Errorf("无法把成员「%s」并入同一序列：它的文件名不符合这组序列的共同写法，无法按序列指定作品集名", mem.RelPath)
 			}
 			if ctx.Group.Key != seqGroup.Key {
-				return nil, fmt.Errorf("序列指派在成员「%s」上定群键不一致：「%s」≠「%s」", mem.RelPath, ctx.Group.Key, seqGroup.Key)
+				return nil, fmt.Errorf("成员「%s」所在序列的键与预期不一致：「%s」≠「%s」，无法按序列指定作品集名", mem.RelPath, ctx.Group.Key, seqGroup.Key)
 			}
 			if !seqKeyRule.Pattern.Evaluate(memIn, nil, ctx) {
 				return nil, fmt.Errorf("序列指派未能在成员「%s」上命中（序列形态过窄）", mem.RelPath)

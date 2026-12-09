@@ -10,7 +10,7 @@
         <span class="li-condx-card-tpl" :title="cardView(i).templateText">{{ cardView(i).templateText }}</span>
         <span v-if="cardView(i).levelNote" class="li-condx-card-note">· {{ cardView(i).levelNote }}</span>
         <span v-if="cardView(i).attachCount" class="li-condx-card-note">· 附加×{{ cardView(i).attachCount }}</span>
-        <span v-if="cardView(i).badgeCount" class="li-condx-card-note">· 校验×{{ cardView(i).badgeCount }}</span>
+        <span v-if="cardView(i).badgeCount" class="li-condx-card-note">· 检查×{{ cardView(i).badgeCount }}</span>
         <span v-if="cardView(i).negated" class="li-condx-card-flag">非</span>
         <span v-if="cardView(i).multiValue" class="li-condx-card-flag">多值</span>
         <!-- 位次漂移徽标（详情与复核提示在条件编辑弹窗内呈现） -->
@@ -24,7 +24,7 @@
         </el-select>
         <!-- 「括号」开关：开=本行收进括号子组；空行与深度封顶层（第 3 层）禁用
              （禁用态提示经 title 悬浮——卡片高度恒定不落第二行） -->
-        <label class="li-condx-neg" :class="{ 'is-locked': bracketLocked(i) }" :title="bracketLockHint(i) || '收进括号子组'">
+        <label class="li-condx-neg" :class="{ 'is-locked': bracketLocked(i) }" :title="bracketLockHint(i) || '收进条件组'">
           <input type="checkbox" :checked="false" :disabled="bracketLocked(i)" @change="onBracketOn(i)">
           <span>括号</span>
         </label>
@@ -60,12 +60,12 @@
       <div class="li-condx-card-line">
         <span class="li-condx-card-no">{{ cardNos[i] }}</span>
         <span class="li-condx-card-target">[括号]</span>
-        <span class="li-condx-card-tpl">括号子组（深层嵌套）——完整内容请用「高级（JSON）」</span>
+        <span class="li-condx-card-tpl">条件组（嵌套较深）——完整内容请用「高级（JSON）」</span>
         <el-select v-if="i > 0" v-model="row.connector" size="small" class="li-condx-conn">
           <el-option label="且（都命中）" value="and" />
           <el-option label="或（任一命中）" value="or" />
         </el-select>
-        <span class="li-condx-neg is-locked" title="括号子组嵌套超过 3 层——完整内容请用「高级（JSON）」">—</span>
+        <span class="li-condx-neg is-locked" title="条件组嵌套超过 3 层——完整内容请用「高级（JSON）」">—</span>
         <span class="li-condx-move">
           <el-tooltip :disabled="!moveTip(i, 'up')" :content="moveTip(i, 'up')" placement="top">
             <span class="li-condx-move-btn">
@@ -92,8 +92,8 @@
     <div v-else class="li-condx-group">
       <div class="li-condx-group-head">
         <span class="li-condx-group-mark">（</span>
-        <span v-if="groupWordText(i)" class="li-condx-group-word" title="括号内成员行间的接词">{{ groupWordText(i) }}</span>
-        <span v-if="row.negated" class="li-condx-card-flag" title="括号子组整体取非（「高级（JSON）」模式可改）">非</span>
+        <span v-if="groupWordText(i)" class="li-condx-group-word" title="组内各行之间的连接词">{{ groupWordText(i) }}</span>
+        <span v-if="row.negated" class="li-condx-card-flag" title="整组条件取反（「高级（JSON）」模式可改）">非</span>
         <el-select v-if="i > 0" v-model="row.connector" size="small" class="li-condx-conn">
           <el-option label="且（都命中）" value="and" />
           <el-option label="或（任一命中）" value="or" />
@@ -277,7 +277,7 @@ function cardDriftText(i: number): string {
   const drift = (props.occurDrift || {})[cardNos.value[i] ?? i + 1]
   if (!drift || !drift.length) return ''
   const words = drift.map((d) => `{${d.word}}`).join('、')
-  return `⚠ 模板位次已变化：${words} 的指向可能已漂移——点〔编辑〕查看详情与复核指向`
+  return `⚠ 模板里占位词的出现顺序已变化：${words} 的指向可能已改变——点〔编辑〕查看详情与复核`
 }
 
 // —— 「括号」开关与括号子组组框（页内直显） ——
@@ -412,7 +412,7 @@ const delGroupText = ref('')
 function askDeleteGroup(i: number): void {
   const row = rows.value[i]
   if (!row || !row.group) return
-  delGroupText.value = `确定删除整个括号子组（连同括号内 ${condxFlatRows(row.group).length} 行条件）？`
+  delGroupText.value = `确定删除整个条件组（连同组内 ${condxFlatRows(row.group).length} 行条件）？`
   delGroupIndex.value = i
   delGroupState.value = true
 }

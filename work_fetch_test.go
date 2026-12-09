@@ -1081,7 +1081,7 @@ func TestEmitSelectedWorksCompanionMemberExcluded(t *testing.T) {
 		},
 	})
 	// 说明文件磁盘缺席：创建仍须成功（说明文件不 Stat 不哈希——若进哈希面
-	// 即「磁盘对账未通过」中止）
+	// 即按「文件已不存在」中止）
 	if err := os.Remove(root + "/剧集/ep01.nfo"); err != nil {
 		t.Fatalf("移除说明文件测试文件失败: %v", err)
 	}

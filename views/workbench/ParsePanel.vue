@@ -7,13 +7,13 @@
 
     <!-- 泛化失败半程态：赋值已保存、规则未生成——赋值不回滚，可原维度重试或保留赋值 -->
     <div v-if="halfState" class="li-pp-half">
-      <div class="li-pp-half-title">赋值已保存、规则未生成（{{ genModeLabel(halfState.mode) }}）</div>
+      <div class="li-pp-half-title">已保存本次解析的手动填写值；规则尚未保存（{{ genModeLabel(halfState.mode) }}）</div>
       <p class="li-pp-half-reason">{{ halfState.reason }}</p>
       <div class="li-pp-row">
-        <el-button size="small" type="primary" :loading="generalizing" @click="retryGeneralize">重试泛化</el-button>
-        <el-button size="small" @click="halfState = null">保留赋值，暂不泛化</el-button>
+        <el-button size="small" type="primary" :loading="generalizing" @click="retryGeneralize">重试生成规则</el-button>
+        <el-button size="small" @click="halfState = null">保留填写值，暂不生成规则</el-button>
       </div>
-      <p class="li-pp-hint">赋值不回滚：本次赋值的会话态覆盖已生效，重识别后按赋值呈现</p>
+      <p class="li-pp-hint">手动填写值不回滚：本次填写已保存，重新识别后仍按已保存的填写值呈现</p>
     </div>
 
     <!-- 剧本J1 目录面板头（目录模式）：最上目录名 + 两三行信息——层级/相对路径、
@@ -31,7 +31,7 @@
     <!-- 待裁决：选中文件冲突维度点选候选就地裁决（裁决赋值化：点选候选值写会话赋值、
          不产规则；在场/缺席改绑入口已随该路径退役）；目录模式无此项 -->
     <div v-if="!dir && pendingItems.length" class="li-pp-sec">
-      <h4 class="li-pp-sec-title">待裁决冲突 <span class="li-pp-sec-note">{{ pendingItems.length }} 维 · 就地裁决</span></h4>
+      <h4 class="li-pp-sec-title">待裁决冲突 <span class="li-pp-sec-note">{{ pendingItems.length }} 维 · 在本面板裁决</span></h4>
       <div v-for="p in pendingItems" :key="p.dimension" class="li-pp-pending">
         <div class="li-pp-pending-head">
           <span class="li-pp-pending-dim">{{ dimLabel(p.dimension) }} 冲突</span>
@@ -47,11 +47,11 @@
             @click="pickByDim[p.dimension] = j"
           >
             <span class="li-pp-cand-value">{{ dimLabel(c.dimension) }}={{ c.value }}</span>
-            <span class="li-pp-cand-src">{{ sourceLabel(c.source) }}<template v-if="c.ruleId"> · <span class="li-pp-rule-link" title="跳规则管理子页并打开该规则编辑" @click.stop="emit('openRule', c.ruleId)">{{ ruleNameOf(c.ruleId) }}</span></template></span>
+            <span class="li-pp-cand-src">{{ sourceLabel(c.source) }}<template v-if="c.ruleId"> · <span class="li-pp-rule-link" title="打开规则并编辑" @click.stop="emit('openRule', c.ruleId)">{{ ruleNameOf(c.ruleId) }}</span></template></span>
           </button>
         </div>
         <div class="li-pp-row">
-          <el-button type="primary" size="small" :loading="adjudicating" @click="doAdjudicatePick(p)">裁决采纳所选</el-button>
+          <el-button type="primary" size="small" :loading="adjudicating" @click="doAdjudicatePick(p)">采用所选值</el-button>
         </div>
       </div>
     </div>
@@ -63,7 +63,7 @@
     <div v-if="structClueList.length || legacyClues.length" class="li-pp-sec">
       <h4 class="li-pp-sec-title">
         线索
-        <span class="li-pp-sec-note">点胶囊选给任意维度；灰=未用、亮=已用</span>
+        <span class="li-pp-sec-note">点击一条线索，选择要填入的字段；灰=未用、亮=已用</span>
       </h4>
       <div class="li-pp-clues">
         <button
@@ -82,7 +82,7 @@
           v-for="(c, i) in legacyClues"
           :key="`legacy-${i}`"
           class="li-pp-clue is-legacy"
-          :title="`既有线索（不支持选给）：${legacyClueLabel(c)}`"
+          :title="`既有线索（不支持选择填入）：${legacyClueLabel(c)}`"
         >{{ legacyClueLabel(c) }}</span>
       </div>
     </div>
@@ -91,7 +91,7 @@
     <div v-if="menuClue" class="li-pp-cluemenu-mask" @click.self="clueMenu = null">
       <div class="li-pp-cluemenu">
         <div class="li-pp-cluemenu-head">
-          把「<span class="li-pp-cluemenu-ref">{{ menuClue.label }}：{{ menuClue.value }}</span>」选给维度
+          选择要把「<span class="li-pp-cluemenu-ref">{{ menuClue.label }}：{{ menuClue.value }}</span>」填入的字段
         </div>
         <button
           v-for="d in clueDims"
@@ -109,7 +109,7 @@
       <h4 class="li-pp-sec-title">
         赋值
         <el-tag v-if="currentAssignment" size="small">已赋值</el-tag>
-        <el-tag v-if="currentAssignment && currentAssignment.generalized" size="small" type="success">已泛化</el-tag>
+        <el-tag v-if="currentAssignment && currentAssignment.generalized" size="small" type="success">规则已保存</el-tag>
         <span v-if="ignored" class="li-pp-sec-note">已忽略</span>
       </h4>
       <!-- 未保存提示条：表单改动后常驻，保存成功或随目标切换复位时消失 -->
@@ -174,7 +174,7 @@
         <el-button size="small" :loading="ignoring" @click="doIgnoreAction">{{ ignored ? '取消忽略' : '忽略此文件' }}</el-button>
         <el-button size="small" :loading="assigning" @click="doClearAssign">清除赋值</el-button>
       </div>
-      <p v-if="!dir" class="li-pp-hint">空维度不覆盖档案结论；全部留空即清除赋值。保存赋值后自动总结规则建议（手填值按「值=某段」兜底匹配），确认泛化才入档；保存后自动排定增量重识别，完成后本面板与全景自动刷新</p>
+      <p v-if="!dir" class="li-pp-hint">留空的字段沿用规则识别结果；全部留空则清除手动填写值；重新识别不会清除已保存的手动填写值。保存后自动总结规则建议（手动填写值按「值=某段」兜底匹配），确认后才保存为规则；随后自动重新识别，完成后本面板与识别结果自动刷新</p>
     </div>
 
     <!-- 泛化建议卡（剧本G4/剧本3 帧2）：保存赋值后按选给出处总结（多段句式人话
@@ -183,7 +183,7 @@
     <div v-if="suggestion" class="li-pp-sec">
       <h4 class="li-pp-sec-title">
         泛化建议
-        <span class="li-pp-sec-note">按本次选给总结 · 未入档</span>
+        <span class="li-pp-sec-note">根据本次选择生成 · 规则尚未保存</span>
       </h4>
       <p class="li-pp-sugg-summary">建议：{{ suggestion.summary }}</p>
       <div v-if="suggestion.mappings && suggestion.mappings.length" class="li-pp-sugg-maps">
@@ -194,13 +194,13 @@
         </div>
       </div>
       <p v-if="suggestion.manualDims && suggestion.manualDims.length" class="li-pp-hint">
-        手工指定（不参与泛化）：{{ manualDimsText }}
+        手动填写（不参与规则生成）：{{ manualDimsText }}
       </p>
       <!-- 剧本A 附注行：集名对不上文件名段落等如实呈现的说明行 -->
       <p v-for="(n, ni) in suggestion.notes || []" :key="`sugg-note-${ni}`" class="li-pp-hint">{{ n }}</p>
       <!-- 命中预览（文件与目录两路共用）：全库口径；样例行带目录键时文件名前呈目录键 -->
       <p class="li-pp-hint">
-        全库命中预览：除样本外 {{ suggestion.hitCount }} / 共 {{ suggestion.hitTotal }} 件<template v-if="suggestion.dropsTailCode">；样例尾部码将被丢弃</template>
+        库内命中预览：除样本外 {{ suggestion.hitCount }} / 共 {{ suggestion.hitTotal }} 件<template v-if="suggestion.dropsTailCode">；样例尾部码将被丢弃</template>
       </p>
       <div v-if="suggestion.samples && suggestion.samples.length" class="li-pp-sugg-samples">
         <div v-for="(s, i) in suggestion.samples" :key="i" class="li-pp-sugg-sample">
@@ -210,7 +210,7 @@
         </div>
       </div>
       <div class="li-pp-row">
-        <el-button type="primary" size="small" :loading="generalizing" @click="doGeneralizeStruct">入档</el-button>
+        <el-button type="primary" size="small" :loading="generalizing" @click="doGeneralizeStruct">生成规则</el-button>
         <el-button size="small" @click="dismissSuggestion">放弃</el-button>
       </div>
     </div>
@@ -218,7 +218,7 @@
     <!-- 泛化生成物与验证轮差异提示（完整差异见左栏差异条） -->
     <div v-if="lastGenRule || lastGenRules.length || diffTotal" class="li-pp-sec">
       <h4 class="li-pp-sec-title">
-        生成规则与验证差异
+        生成规则与重识别差异
         <span class="li-pp-sec-note">变更 {{ diffChangedCount }} · 新增 {{ diffAddedCount }} · 消失 {{ diffRemovedCount }}</span>
       </h4>
       <div v-if="lastGenRule" class="li-pp-gen">
@@ -230,7 +230,7 @@
         <p class="li-pp-gen-line li-pp-gen-name">{{ r.description || r.id }}</p>
         <p v-if="r.pattern" class="li-pp-gen-pattern">{{ r.pattern }}</p>
       </div>
-      <p v-if="diffTotal" class="li-pp-hint">生成规则后自动增量重识别——过窄＝差异里仍有未覆盖，过泛＝差异里出现错套，请核对</p>
+      <p v-if="diffTotal" class="li-pp-hint">生成规则后自动增量重识别——若仍有该识别而没识别的文件＝规则偏窄；若识别了不该识别的文件＝规则偏宽，请核对</p>
       <div v-if="diffEntries.length" class="li-pp-difflist">
         <div
           v-for="e in diffEntries"
@@ -1116,7 +1116,7 @@ async function doSave(): Promise<void> {
   summarizing.value = false
   if (!resp.ok || !resp.ruleSuggestion) {
     // 纯手工指定（无可结构映射维度）：无建议卡，单次赋值语义（剧本G 手填兼容）
-    notice.value = `已保存赋值；未产生规则建议（${resp.error || '无可泛化内容'}）`
+    notice.value = `已保存手动填写值；未产生规则建议（${resp.error || '无可泛化内容'}）`
     return
   }
   // 缺陷②（文件模式）：应答与增量识别重载存在竞态——本实例可能已被卸载
@@ -1193,7 +1193,7 @@ async function doSaveDir(): Promise<void> {
   })
   summarizing.value = false
   if (!sresp.ok || !sresp.ruleSuggestion) {
-    notice.value = `已对 ${affected} 个文件保存赋值；未产生规则建议（${sresp.error || '无可泛化内容'}）`
+    notice.value = `已对 ${affected} 个文件保存手动填写值；未产生规则建议（${sresp.error || '无可泛化内容'}）`
   } else {
     suggestion.value = sresp.ruleSuggestion
   }
@@ -1203,7 +1203,7 @@ async function doSaveDir(): Promise<void> {
 // 剧本G6 仅保留本次赋值：卡收起，现状单次赋值语义（不泛化=不发请求）
 function dismissSuggestion(): void {
   suggestion.value = null
-  notice.value = '已保留本次赋值（未泛化）'
+  notice.value = '已保留本次手动填写值（未生成规则）'
 }
 
 // 剧本G5 泛化成规则：generalize mode=struct 确认入档 + 自动验证轮（复用现有通知通路）
@@ -1233,7 +1233,7 @@ async function runGeneralize(mode: string): Promise<void> {
   const rules = resp.rules && resp.rules.length ? resp.rules : resp.rule ? [resp.rule] : []
   if (!resp.ok || !rules.length) {
     // 半程态：赋值已保存、规则未生成——保留失败原因与泛化维度供重试，赋值不回滚
-    halfState.value = { reason: resp.error || '泛化生成失败', mode: mode }
+    halfState.value = { reason: resp.error || '规则生成失败', mode: mode }
     return
   }
   halfState.value = null
@@ -1242,7 +1242,7 @@ async function runGeneralize(mode: string): Promise<void> {
   lastGenRule.value = null
   suggestion.value = null
   const names = rules.map((r) => r.description || r.id).join('、')
-  notice.value = `已生成规则 ${names}；验证轮重识别已启动，差异见下方`
+  notice.value = `已生成规则 ${names}；已启动重新识别以核对差异，差异见下方`
   verifyStarted.value = true
 }
 
@@ -1392,14 +1392,14 @@ async function doAdjudicatePick(p: PanelPending): Promise<void> {
     // 帧1b：待裁决项已被处置/规则已变化——后端错误句直通，锚片段命中时按帧句式呈现
     const err = resp.error || ''
     actionError.value = err.indexOf('可能已被处置或规则已变化') >= 0
-      ? '该待裁决项可能已被处置或规则已变化，请刷新识别全景'
+      ? '该待裁决项可能已被处置或规则已变化，请刷新识别结果'
       : err || '裁决未记录，请重试'
     return
   }
   lastGenRule.value = null
   lastGenRules.value = []
   const value = adjudicationValueOf(p.dimension, resp.assignment, p, pickIndex)
-  notice.value = `已记录裁决：${dimLabel(p.dimension)}=「${value}」（本会话长期生效，重识别不会冲掉；清除赋值可撤销）；重识别已启动，差异见下方`
+  notice.value = `已保存裁决：${dimLabel(p.dimension)}=「${value}」（本次解析内长期生效，重新识别不会清除；清除填写值可撤销）；已启动重新识别，差异见下方`
   verifyStarted.value = true
 }
 
@@ -1467,7 +1467,7 @@ const legacyClueLabel = (c: { kind: string; detail: string }): string => {
     case 'predicate-tag': return `库内标签：${c.detail}`
     case 'pixiv-id': return `pixiv 形态：${c.detail}`
     case 'group-prefix': return `集名候选：${c.detail}`
-    case 'set-name-match': return `集名互证：${c.detail}`
+    case 'set-name-match': return `与库内作品集同名：${c.detail}`
     default: return c.detail
   }
 }
@@ -1480,9 +1480,9 @@ const sourceLabel = (source: string): string => {
     case 'dir': return '目录'
     case 'filename': return '文件名'
     case 'constant': return '常量'
-    case 'group': return '群组前缀'
-    case 'predicate': return '库内命中'
-    case 'assignment': return '手工赋值'
+    case 'group': return '序列群前缀'
+    case 'predicate': return '库内匹配'
+    case 'assignment': return '手动填写'
     case 'adjudication': return '裁决'
     default: return source
   }

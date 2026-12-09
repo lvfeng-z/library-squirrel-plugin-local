@@ -145,7 +145,7 @@ func (p *condxSyntaxParser) group(start, pos int, body []*condxExpr) (*condxExpr
 			bars = append(bars, i)
 		case ";":
 			if separator >= 0 {
-				return nil, condxSyntaxErr(node.pos, "分隔参数中的结构字符须转义")
+				return nil, condxSyntaxErr(node.pos, "分隔文字中的结构字符须转义")
 			}
 			separator = i
 		default:
@@ -157,7 +157,7 @@ func (p *condxSyntaxParser) group(start, pos int, body []*condxExpr) (*condxExpr
 	}
 	if len(bars) > 0 {
 		if quant >= 0 || separator >= 0 {
-			return nil, condxSyntaxErr(pos, "同层花括号不能混用候选、量词或分隔参数")
+			return nil, condxSyntaxErr(pos, "同层花括号不能混用候选、量词或分隔文字")
 		}
 		var branches []*condxExpr
 		begin := 0
@@ -188,7 +188,7 @@ func (p *condxSyntaxParser) group(start, pos int, body []*condxExpr) (*condxExpr
 		var ok bool
 		param, ok = condxSyntaxLiteral(body[separator+1:])
 		if !ok {
-			return nil, condxSyntaxErr(body[separator].pos, "分隔参数须为非空字面串，结构字符须转义")
+			return nil, condxSyntaxErr(body[separator].pos, "分隔文字须为非空固定文本，结构字符须转义")
 		}
 		end = separator
 	}
@@ -251,11 +251,11 @@ func condxSyntaxSignature(node *condxExpr, base int, repeated bool) ([]condxSlot
 				continue
 			}
 			if len(part) != len(slots) {
-				return nil, condxSyntaxErr(branch.pos, "候选的取值字段及单值或多值类别必须一致")
+				return nil, condxSyntaxErr(branch.pos, "候选各分支须取同一个占位词，且单值或多值的类别一致")
 			}
 			for j := range slots {
 				if part[j].word != slots[j].word || part[j].repeat != slots[j].repeat {
-					return nil, condxSyntaxErr(part[j].pos, "候选的取值字段及单值或多值类别必须一致")
+					return nil, condxSyntaxErr(part[j].pos, "候选各分支须取同一个占位词，且单值或多值的类别一致")
 				}
 				slots[j].required = slots[j].required && part[j].required
 			}
@@ -263,7 +263,7 @@ func condxSyntaxSignature(node *condxExpr, base int, repeated bool) ([]condxSlot
 		return slots, nil
 	case condxQuantifier:
 		if repeated {
-			return nil, condxSyntaxErr(node.pos, "重复单位内不能再使用量词")
+			return nil, condxSyntaxErr(node.pos, "要重复的内容里不能再使用量词")
 		}
 		isRepeat := node.quant != '?'
 		unit := node.children[0]
@@ -273,7 +273,7 @@ func condxSyntaxSignature(node *condxExpr, base int, repeated bool) ([]condxSlot
 		}
 		if isRepeat {
 			if len(slots) == 0 {
-				return nil, condxSyntaxErr(node.pos, "重复单位须含可重复取值词")
+				return nil, condxSyntaxErr(node.pos, "要重复的内容须含可重复的占位词（标签/作者/集名）")
 			}
 			for _, slot := range slots {
 				if !condxRepeatable[slot.word] {
@@ -304,14 +304,14 @@ func condxSyntaxRepeatUnit(group, unit *condxExpr) error {
 		} else if state.count == 3 && state.closed {
 			wrapped = true
 		} else {
-			return condxSyntaxErr(group.pos, "重复单位须由成对括号包裹，或为带分隔参数的裸取值词")
+			return condxSyntaxErr(group.pos, "要重复的内容须由成对方括号包裹（如 [{作者}+]），或为带分隔文字的单个占位词（如 {{标签}+;_}）")
 		}
 	}
 	if bare && wrapped {
-		return condxSyntaxErr(group.pos, "重复单位的候选须统一使用裸取值或成对括号")
+		return condxSyntaxErr(group.pos, "同一处重复的各候选须统一写法：都用单个占位词加分隔文字，或都用成对方括号")
 	}
 	if bare && group.separator == "" {
-		return condxSyntaxErr(group.pos, "裸取值重复须指定分隔参数")
+		return condxSyntaxErr(group.pos, "占位词重复须指定分隔文字（分隔参数），如 {{标签}+;_}")
 	}
 	return nil
 }
@@ -361,7 +361,7 @@ func condxSyntaxBoundaries(node *condxExpr, pending bool) (bool, error) {
 		return false, nil
 	case condxValue:
 		if pending {
-			return false, condxSyntaxErr(node.pos, "相邻取值词缺少必选切分边界")
+			return false, condxSyntaxErr(node.pos, "相邻的占位词之间缺少切分边界——请加入分隔文字")
 		}
 		return true, nil
 	case condxSequence:
@@ -420,7 +420,7 @@ func condxSyntaxTarget(slots []condxSlot, opts deriveOpts) error {
 			return condxSyntaxErr(slot.pos, "占位词 {%s} 仅可用于序列模板", slot.word)
 		}
 		if opts.requireSeq && !slot.required && (en == "key" || en == "seq" && occ[en] == 0) {
-			return condxSyntaxErr(slot.pos, "占位词 {%s} 必须在所有候选路径上参与匹配", slot.word)
+			return condxSyntaxErr(slot.pos, "占位词 {%s} 必须在所有候选路径（「|」的每一条分支）上都参与匹配", slot.word)
 		}
 		if opts.requireSeq && slot.repeat {
 			return condxSyntaxErr(slot.pos, "序列模板不支持重复取值")
@@ -442,7 +442,7 @@ func condxSyntaxTarget(slots []condxSlot, opts deriveOpts) error {
 		return condxSyntaxErr(1, "序列模板须包含 {序号}")
 	}
 	if opts.requireSeq && optionalPos > 0 && !hasRequiredKey {
-		return condxSyntaxErr(optionalPos, "序列成员格式的成套键为空：可选词位不参与成套键，{序号} 之外须至少保留一个必选取值词（或 {公共段}）")
+		return condxSyntaxErr(optionalPos, "序列成员格式的成套键为空：可缺席的片段不参与比较，{序号} 之外须至少保留一个必选占位词（或 {公共段}）")
 	}
 	return nil
 }

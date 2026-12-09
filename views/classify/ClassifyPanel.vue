@@ -13,10 +13,10 @@
           <span>解释路径含义</span>
           <template #content>
             <div style="max-width: 300px;">
-              本地导入插件请求解释路径段的含义，以便为作品填充作者、标签等信息。<br />
-              按名输入的作者/标签将按名称匹配或新建本地域实体；<br />
-              站点归属声明作用于其子树：子树内文件解析出的作品归入该站点域；<br />
-              作品集名仅对 local 归属的作品生效。
+              本地导入在识别时询问目录名的含义，用来确定这些文件属于哪位作者、哪些标签或哪件作品。<br />
+              按名输入的作者/标签会先按名称匹配库里已有的，没有就新建；<br />
+              选择站点时，站点适用于该目录和它的全部子目录：这些目录里的文件都归到这个站点名下；<br />
+              「作品集名称」只对归入本地的作品生效（归属了站点的作品不受它影响）。
             </div>
           </template>
         </el-tooltip>
@@ -98,7 +98,7 @@ const meaningTypes = [
   { value: 'siteTag', label: '本地标签（按名）' },
   { value: 'workName', label: '作品名称' },
   { value: 'workSet', label: '作品集名称' },
-  { value: 'site', label: '站点（子树归属）' },
+  { value: 'site', label: '站点（含子目录）' },
   { value: 'unknown', label: '未知/无含义' }
 ]
 

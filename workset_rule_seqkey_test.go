@@ -228,14 +228,14 @@ func TestWorkSetSeqKeyCollectionAdjust(t *testing.T) {
 	// 集名三族互斥（剧本E 步4）：序列与文件名段/目录段混指回可读错误。
 	if _, err := m.ApplyWorkSetRuleAdjust(root, target, setRuleAdjustInput{
 		CollectionSegRefs: []string{setClueSeqRef, "setSeg1"},
-	}); err == nil || !strings.Contains(err.Error(), "一个维度只能有一个来源") {
+	}); err == nil || !strings.Contains(err.Error(), "只能指定一种来源") {
 		t.Fatalf("序列+文件名段混指应回可读错误: %v", err)
 	}
 	root2 := t.TempDir()
 	m2, dirTarget := workSetDirFixture(t, root2)
 	if _, err := m2.ApplyWorkSetRuleAdjust(root2, dirTarget, setRuleAdjustInput{
 		CollectionSegRefs: []string{setClueSeqRef, "setDirSeg1"},
-	}); err == nil || !strings.Contains(err.Error(), "一个维度只能有一个来源") {
+	}); err == nil || !strings.Contains(err.Error(), "只能指定一种来源") {
 		t.Fatalf("序列+目录段混指应回可读错误: %v", err)
 	}
 }

@@ -1484,7 +1484,7 @@ func (m *SessionManager) ConfirmWorkSetCandidate(root, target, setName string, e
 		}
 	}
 	if cand == nil {
-		return nil, 0, errors.New("候选不在当前主清单内（可能已忽略、已确认或识别结构已变化），请刷新候选墙后重试")
+		return nil, 0, errors.New("该候选已不在当前识别结果中（可能已忽略、已归集或识别结构已变化），请刷新后重试")
 	}
 	now := time.Now().UnixMilli()
 	sess, err = m.mutateSession(root, func(sess *WorkbenchSession) error {
@@ -1548,7 +1548,7 @@ func (m *SessionManager) UnconfirmWorkSetCandidate(root, target string) (*Workbe
 		}
 	}
 	if cand == nil {
-		return nil, 0, errors.New("目标不在已归集清单（会话已刷新或识别结构已变），请刷新候选墙后重试")
+		return nil, 0, errors.New("目标已不在已归集清单（会话已刷新或识别结构已变化），请刷新后重试")
 	}
 	// 簿记清理的确认集名：优先 confirmed 分仓卡回带值，缺席（成员赋值此后被
 	// 用户清除）时回退成员赋值现值，均缺席则无簿记可清。

@@ -50,7 +50,7 @@
         <section v-if="isMetaFace" class="li-red-sec">
           <!-- ✚17：区块标题与计数合并为一行（决策15） -->
           <div class="li-red-sec-head">
-            <h4 class="li-red-sec-title">匹配（{{ condxCardCount }}）<span class="li-red-sec-note">谓词行布尔自由 · 决定规则命中哪些文件</span></h4>
+            <h4 class="li-red-sec-title">匹配（{{ condxCardCount }}）<span class="li-red-sec-note">匹配条件 · 决定规则命中哪些文件</span></h4>
             <el-button size="small" text @click="toggleCondxJson">
               {{ condxJsonMode ? '切回结构化编辑' : '高级（JSON）' }}
             </el-button>
@@ -80,10 +80,10 @@
               <span class="li-red-label">占位词捕获清单</span>
               <div v-for="(c, i) in captureList" :key="`${c.row}/${c.word}/${i}`" class="li-red-cap-row">
                 <span class="li-red-cap-name">第 {{ c.row }} 行 · {{ '{' + c.word + '}' }}</span>
-                <span v-if="c.repeat" class="li-red-cap-multi" title="重复段词（多值产出）：提取段可引用，暂不能用于生效条件/值校验/组合接线">多值</span>
+                <span v-if="c.repeat" class="li-red-cap-multi" title="重复段（一次取多个值）：仅提取段可引用，暂不能用于生效条件、值检查、条件表达式引用">多值</span>
               </div>
               <p class="li-red-hint">
-                {占位词}＝命名捕获槽：只负责在匹配时捕获文本，本身不识别也不产生元数据——槽名与维度同字只是习惯叫法，无绑定
+                {占位词}＝模板里的捕获组：只负责在匹配时捕获文本，本身不识别也不产生元数据——占位词与维度同名只是习惯叫法，无绑定
               </p>
             </div>
             <p v-else class="li-red-hint">
@@ -101,7 +101,7 @@
             />
             <p v-if="condxError" class="li-red-error">条件行 conditions JSON：{{ condxError }}</p>
             <p class="li-red-hint">
-              JSON 数组（行对象：connector/negated/condition 或 group 括号子组递归）；切回结构化编辑前须通过解析，
+              JSON 数组（行对象：connector/negated/condition 或 group 条件组递归）；切回结构化编辑前须通过解析，
               解析错不丢输入
             </p>
           </template>
@@ -143,14 +143,14 @@
             <span class="li-wstruct-zonenote">哪些作品归成同一个作品集</span>
           </div>
           <div class="li-wstruct-typerow">
-            <span class="li-red-label">按什么归成一集：</span>
+            <span class="li-red-label">按什么归为同一作品集：</span>
             <el-select v-model="worksetForm.grouping.mode" class="li-wstruct-type">
               <el-option v-for="g in WORKSET_GROUPING_OPTIONS" :key="g.value" :label="g.label" :value="g.value" />
             </el-select>
             <!-- ✚29 本集的值：归集依据取值长什么样（序列群键档＝成员序列行的必选
                  非序号占位词按模板序拼接，如 {作者}{作品标识}{标题}）——「说明文件」
                  的对上条件要拼出同一个串，所以先把值摆出来给作者照抄 -->
-            <span class="li-wstruct-value-note">本集的值：{{ worksetGroupingValue.text }}</span>
+            <span class="li-wstruct-value-note">当前作品集的标识：{{ worksetGroupingValue.text }}</span>
           </div>
           <!-- ✚20 成套范围行（✚20 图：灰字行首＋下拉「同目录内成套」，几何同选法行）。
                placeholder=缺省档显示词：scope 以空串承载「同目录内成套」（落档键省略，
@@ -177,10 +177,10 @@
                   @update:model-value="setWorkIdentityPartKind(worksetForm.grouping.parts, pi, $event)"
                 >
                   <el-option v-for="c in worksetMemberCandidatesOf(worksetForm.memberRows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
-                  <el-option label="字面分隔" value="__literal__" />
+                  <el-option label="固定文字" value="__literal__" />
                 </el-select>
                 <span v-else class="li-wstruct-id-lit">
-                  <span class="li-wstruct-id-lit-label">字面</span>
+                  <span class="li-wstruct-id-lit-label">固定文字</span>
                   <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
                 </span>
                 <el-button size="small" text type="danger" @click="removeWorkIdentityPart(worksetForm.grouping.parts, pi)">删</el-button>
@@ -188,7 +188,7 @@
               <el-button size="small" text class="li-wstruct-id-add" @click="addWorkIdentityPart(worksetForm.grouping.parts, worksetMemberCandidatesOf(worksetForm.memberRows))">+ 加一项</el-button>
             </div>
             <p v-if="structureIdentityAdjacentHint(worksetForm.grouping.parts)" class="li-red-hint">{{ structureIdentityAdjacentHint(worksetForm.grouping.parts) }}</p>
-            <p class="li-red-hint li-wstruct-note-end">（手动拼接时出现；候选项＝成员条件里的占位词）</p>
+            <p class="li-red-hint li-wstruct-note-end">（自定义拼接时出现；候选项＝成员条件里的占位词）</p>
           </template>
         </section>
 
@@ -209,17 +209,17 @@
                 @update:model-value="setWorkIdentityPartKind(worksetForm.name, pi, $event)"
               >
                 <el-option v-for="c in worksetMemberCandidatesOf(worksetForm.memberRows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
-                <el-option label="字面分隔" value="__literal__" />
+                <el-option label="固定文字" value="__literal__" />
               </el-select>
               <span v-else class="li-wstruct-id-lit">
-                <span class="li-wstruct-id-lit-label">字面</span>
+                <span class="li-wstruct-id-lit-label">固定文字</span>
                 <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
               </span>
               <el-button size="small" text type="danger" @click="removeWorkIdentityPart(worksetForm.name, pi)">删</el-button>
             </template>
             <el-button size="small" text class="li-wstruct-id-add" @click="addWorkIdentityPart(worksetForm.name, worksetMemberCandidatesOf(worksetForm.memberRows))">+ 加一项</el-button>
           </div>
-          <p class="li-red-hint">可任选条件里的占位词组合；取不到或不一致时，用上面归集依据的取值代替</p>
+          <p class="li-red-hint">可任选条件里的占位词组合；取不到或不一致时，用上面分组方式的取值代替</p>
           <p class="li-red-hint">{{ worksetPreviewLine }}</p>
         </section>
 
@@ -272,10 +272,10 @@
                     @update:model-value="setNoteLinkPartKind(equalRow, pi, $event)"
                   >
                     <el-option v-for="o in noteLinkSideOptions(setNote.sourceRows)" :key="o.value" :label="o.label" :value="o.value" />
-                    <el-option label="字面分隔" value="__literal__" />
+                    <el-option label="固定文字" value="__literal__" />
                   </el-select>
                   <span v-else class="li-wstruct-id-lit">
-                    <span class="li-wstruct-id-lit-label">字面</span>
+                    <span class="li-wstruct-id-lit-label">固定文字</span>
                     <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
                   </span>
                   <el-button size="small" text type="danger" @click="removeNoteLinkPart(equalRow, pi)">删</el-button>
@@ -291,11 +291,11 @@
             </div>
             <!-- ③ 内容去向：本批只有一项（标签画法同规则管理页类别标） -->
             <div class="li-wstruct-subzone-head">
-              <span class="li-wstruct-subzone-title">内容去向：</span>
+              <span class="li-wstruct-subzone-title">内容用途：</span>
               <span class="li-wstruct-content-tag">作品集简介</span>
             </div>
           </div>
-          <p class="li-red-hint li-wstruct-note-end">说明文件的文件名里取出「无题」，与本集的值相等，就属于这个集。本集的值由上面「作品集标识」的归集方式决定，不用在这里写。</p>
+          <p class="li-red-hint li-wstruct-note-end">说明文件的文件名里取出「无题」，与当前作品集的标识相等，就属于这个集。标识由上面「作品集标识」的分组方式决定，不用在这里写。</p>
           <!-- 「可加多份」入口（图只画了一张卡，加多份的入口沿用说明规则同款文案） -->
           <div class="li-wstruct-addrow">
             <span class="li-wstruct-spacer"></span>
@@ -348,10 +348,10 @@
                 @update:model-value="setWorkIdentityPartKind(worksetForm.parent, pi, $event)"
               >
                 <el-option v-for="c in worksetMemberCandidatesOf(worksetForm.memberRows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
-                <el-option label="字面分隔" value="__literal__" />
+                <el-option label="固定文字" value="__literal__" />
               </el-select>
               <span v-else class="li-wstruct-id-lit">
-                <span class="li-wstruct-id-lit-label">字面</span>
+                <span class="li-wstruct-id-lit-label">固定文字</span>
                 <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
               </span>
               <el-button size="small" text type="danger" @click="removeWorkIdentityPart(worksetForm.parent, pi)">删</el-button>
@@ -383,7 +383,7 @@
             </el-select>
           </div>
           <p v-if="workSpec" class="li-red-hint">{{ aggAvailableTracksText(workSpec) }}</p>
-          <p v-else class="li-red-error">作品类型清单不可用（查询失败或清单为空）——无法分配轨道；可关闭弹窗稍后重试</p>
+          <p v-else class="li-red-error">作品类型清单不可用（查询失败或清单为空）——无法分配各类文件；可关闭弹窗稍后重试</p>
         </section>
 
         <!-- ✚3 资源轨区（✚17：区块标题与计数合并为一行）：该类型的轨逐轨成卡——
@@ -393,8 +393,8 @@
              （阶段1 行号口径延续） -->
         <section v-if="isWorkFace" class="li-red-sec">
           <div class="li-red-zone-head">
-            <span class="li-red-zone-title li-wstruct-zone-title">资源轨（{{ workForm.tracks.length }}）</span>
-            <span class="li-wstruct-zonenote">每轨填匹配模式；可选与否和能有几份由所选作品类型决定，留空的轨不参与这件作品</span>
+            <span class="li-red-zone-title li-wstruct-zone-title">作品包含的文件（{{ workForm.tracks.length }}）</span>
+            <span class="li-wstruct-zonenote">每类文件填匹配条件；可选与否和能有几份由所选作品类型决定，留空的不参与这件作品</span>
           </div>
           <template v-for="(track, ti) in workForm.tracks" :key="track.role">
             <div v-if="!track.rows.length && !workTrackExpanded(track.role)" class="li-out-card li-wstruct-thin">
@@ -403,7 +403,7 @@
                 <span class="li-wstruct-bound">{{ workTrackBoundText(track) }}</span>
                 <span class="li-red-hint">（留空——不参与这件作品）</span>
                 <span class="li-wstruct-spacer"></span>
-                <el-button size="small" text @click="expandWorkTrack(track.role)">填匹配模式</el-button>
+                <el-button size="small" text @click="expandWorkTrack(track.role)">填匹配条件</el-button>
               </div>
             </div>
             <div v-else class="li-wstruct-track">
@@ -441,10 +441,10 @@
                     @update:model-value="setWorkIdentityPartKind(track.identity, pi, $event)"
                   >
                     <el-option v-for="c in workIdentityCandidatesOf(track.rows)" :key="c" :label="`{${structureIdentityWordOf(c)}}`" :value="c" />
-                    <el-option label="字面分隔" value="__literal__" />
+                    <el-option label="固定文字" value="__literal__" />
                   </el-select>
                   <span v-else class="li-wstruct-id-lit">
-                    <span class="li-wstruct-id-lit-label">字面</span>
+                    <span class="li-wstruct-id-lit-label">固定文字</span>
                     <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
                   </span>
                   <el-button size="small" text type="danger" @click="removeWorkIdentityPart(track.identity, pi)">删</el-button>
@@ -455,8 +455,8 @@
             </div>
           </template>
           <!-- 图两行口径小字（逐字）：主文件轨名随所选类型动态代入括注 -->
-          <p v-if="workSpec" class="li-red-hint">标识取自本轨匹配模式里的占位词，可加字面分隔，也可写 {所在目录}；各轨拼出的值相等才归为同一件作品，{{ workMainRoleWord }}的值决定是哪件作品。拼不出的轨挂不上，保存时提示。</p>
-          <p v-if="workSpec" class="li-red-hint">下拉里是本轨匹配模式里出现过的占位词和 {所在目录}；点「+ 加一项」在末尾加一项，选「字面分隔」可填 _ 这类固定字符。</p>
+          <p v-if="workSpec" class="li-red-hint">标识取自本类文件模板里的占位词，可加固定文字，也可写 {所在目录}；各类文件拼出的标识相等才归为同一件作品，{{ workMainRoleWord }}的标识值决定是哪件作品。拼不出标识的文件挂不上，保存时会提示。</p>
+          <p v-if="workSpec" class="li-red-hint">下拉里是本类文件模板里出现过的占位词和 {所在目录}；点「+ 加一项」在末尾加一项，选「固定文字」可填 _ 这类字符。</p>
         </section>
 
         <!-- ✚24 说明文件区（说明规则页·CF 决策26/27，照已审图 structure-match-target-note
@@ -468,7 +468,7 @@
         <section v-if="isNoteFace" class="li-red-sec">
           <div class="li-red-zone-head">
             <span class="li-red-zone-title li-wstruct-zone-title">说明文件（{{ noteForm.notes.length }}）</span>
-            <span class="li-wstruct-zonenote">不占轨、不导入；正文作为主文件的一条声明，送进所选的维度；可加多份</span>
+            <span class="li-wstruct-zonenote">不占用作品包含文件的名额、不导入；正文作为主文件的一条声明，送进所选的维度；可加多份</span>
           </div>
           <div v-for="(note, ni) in noteForm.notes" :key="`nnote-${ni}`" class="li-wstruct-track">
             <!-- 第一段：主文件（说明内容要落到哪个文件上） -->
@@ -489,7 +489,7 @@
             <!-- 第二段：说明文件（正文来源）＋内容去向 -->
             <div class="li-wstruct-subzone-head">
               <span class="li-wstruct-subzone-title">说明文件</span>
-              <span class="li-wstruct-cell-label">内容去向：</span>
+              <span class="li-wstruct-cell-label">内容用途：</span>
               <el-select v-model="note.content" multiple collapse-tags class="li-wstruct-dims">
                 <el-option v-for="d in CONTENT_BINDING_DIMENSIONS" :key="d.value" :label="d.label" :value="d.value" />
               </el-select>
@@ -525,10 +525,10 @@
                     @update:model-value="setNoteLinkPartKind(pair.target, ti, $event)"
                   >
                     <el-option v-for="o in noteLinkSideOptions(note.targetRows)" :key="o.value" :label="o.label" :value="o.value" />
-                    <el-option label="字面分隔" value="__literal__" />
+                    <el-option label="固定文字" value="__literal__" />
                   </el-select>
                   <span v-else class="li-wstruct-id-lit">
-                    <span class="li-wstruct-id-lit-label">字面</span>
+                    <span class="li-wstruct-id-lit-label">固定文字</span>
                     <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
                   </span>
                   <el-button size="small" text type="danger" @click="removeNoteLinkPart(pair.target, ti)">删</el-button>
@@ -547,10 +547,10 @@
                     @update:model-value="setNoteLinkPartKind(pair.source, si, $event)"
                   >
                     <el-option v-for="o in noteLinkSideOptions(note.sourceRows)" :key="o.value" :label="o.label" :value="o.value" />
-                    <el-option label="字面分隔" value="__literal__" />
+                    <el-option label="固定文字" value="__literal__" />
                   </el-select>
                   <span v-else class="li-wstruct-id-lit">
-                    <span class="li-wstruct-id-lit-label">字面</span>
+                    <span class="li-wstruct-id-lit-label">固定文字</span>
                     <el-input v-model="part.literal" size="small" class="li-wstruct-id-literal" />
                   </span>
                   <el-button size="small" text type="danger" @click="removeNoteLinkPart(pair.source, si)">删</el-button>
@@ -599,7 +599,7 @@
             </el-button>
           </div>
           <p v-if="isMetaFace" class="li-red-hint">
-            元数据只在这里产生：把匹配区某个捕获槽的值「赋给维度」才是识别——匹配命中而产出没有赋值行时，不产出任何元数据
+            元数据只在这里产生：把匹配条件里某个占位词捕获的值「赋给维度」才是识别——匹配命中而产出没有赋值行时，不产出任何元数据
           </p>
 
           <template v-if="isWorkFace || isWorksetFace || !extractionsJsonMode">
@@ -624,8 +624,8 @@
               <!-- 「来自供给方规则」分组头：置于首个供给方捕获行之前，转写提示
                    小字常驻（与镜像缺失 ⚠ 联动） -->
               <div v-if="isFirstRefCaptureRow(i)" class="li-red-ref-group">
-                <div class="li-red-ref-group-title">── 来自供给方规则 ──</div>
-                <p class="li-red-ref-group-hint">每条「供给方捕获」提取行转写供给方规则（本规则目录行作用域附件所引）一行声明的捕获值；供给方多形态（多行）时须逐行各接一条，未接线的形态取不到值</p>
+                <div class="li-red-ref-group-title">── 来自被引用的目录规则 ──</div>
+                <p class="li-red-ref-group-hint">每条「被引用规则的捕获值」提取行，取一条被引用目录规则（本规则目录行「引用目录规则」条件所引）一行声明的捕获值；被引用规则有多行形态时须逐行各接一条，未接的形态取不到值</p>
               </div>
               <!-- 产出卡（总览）：摘要行恒定一行高（维度 ← 来源摘要+角色/仅序列
                    成员小缀，纯函数派生）；〔编辑〕展开本行完整编辑器——行级校验
@@ -654,7 +654,7 @@
                   <el-select
                     :model-value="structureCardKeyOf(row)"
                     size="small"
-                    placeholder="来源卡"
+                    placeholder="取值来源"
                     class="li-red-ex-from"
                     @update:model-value="setRowStructureCard(row, $event)"
                   >
@@ -664,7 +664,7 @@
                     :model-value="row.captureName"
                     size="small"
                     :disabled="!row.cardKind"
-                    placeholder="占位词（只列所选卡声明的 {词}）"
+                    placeholder="占位词（只列所选区域声明过的 {词}）"
                     class="li-red-ex-capture"
                     @update:model-value="row.captureName = $event"
                   >
@@ -688,7 +688,7 @@
                     v-if="row.from === 'capture'"
                     :model-value="`${row.captureRow}/${row.captureName}`"
                     size="small"
-                    placeholder="占位词（只列上半声明的 行N·{词}）"
+                    placeholder="占位词（只列匹配条件声明过的 行N·{词}）"
                     class="li-red-ex-capture"
                     @update:model-value="setRowCapture(row, $event)"
                   >
@@ -703,14 +703,14 @@
                     v-else-if="row.from === 'refCapture'"
                     :model-value="`${row.refRule}/${row.captureRow}/${row.captureName}`"
                     size="small"
-                    placeholder="供给方·占位词"
+                    placeholder="被引用规则·占位词"
                     class="li-red-ex-capture"
                     @update:model-value="setRowRefCapture(row, $event)"
                   >
                     <el-option-group
                       v-for="g in refCaptureGroups"
                       :key="`${g.ruleId}/${g.index}`"
-                      :label="`${g.label}（供给方 ${g.index}）`"
+                      :label="`${g.label}（被引用规则 ${g.index}）`"
                     >
                       <el-option
                         v-for="c in g.captures"
@@ -732,7 +732,7 @@
                     v-else-if="row.from === 'constant' || row.from === 'adjudication'"
                     v-model="row.constant"
                     size="small"
-                    placeholder="常量值"
+                    placeholder="固定文本"
                     class="li-red-ex-const"
                   />
                 </template>
@@ -741,12 +741,12 @@
               <div class="li-red-ex-sub">
                 <template v-if="!isWorkFace && !isWorksetFace && row.from === 'scan'">
                   <span class="li-red-scan-note">
-                    贪婪识别=扫描候选片段（括号内/分隔符切分/整段）×库内{{ scanDimLabel(row.dimension) }}集合精确比对，查不到不提取；
+                    库内比对=扫描候选片段（括号内/分隔符切分/整段），与库内{{ scanDimLabel(row.dimension) }}已有值精确比对，查不到不填；
                     标签全收，作者歧义不填
                   </span>
                 </template>
                 <span v-if="!isWorkFace && !isWorksetFace && row.from !== 'scan' && row.from !== 'constant' && row.from !== 'adjudication'" class="li-red-strip-note">
-                  剥壳由字面括号模板承载：首组内名（[{标签}]{任意}）即多组目录名取首组内名、尾段吞掉
+                  剥壳由固定文字的括号模板承载：首组内名（[{标签}]{任意}）即目录名带多组括号时取第一组括号内的名、其余吞掉
                 </span>
                 <el-input v-model="row.roleName" size="small" placeholder="角色名（可空）" class="li-red-ex-role" />
                 <label v-if="!isWorkFace && !isWorksetFace && row.from !== 'scan'" class="li-red-cond">
@@ -888,7 +888,7 @@
         <!-- 上半「识别规则」：草稿识别形态（只读呈现——保存走 saveWorkSetRuleAdjust，形态由指派重推导） -->
         <section class="li-red-sec">
           <div class="li-red-sec-head">
-            <h4 class="li-red-sec-title">识别规则<span class="li-red-sec-note">上半 · 草稿识别形态（只读）</span></h4>
+            <h4 class="li-red-sec-title">识别规则<span class="li-red-sec-note">草稿识别形态（只读）</span></h4>
           </div>
           <p class="li-red-summary">{{ suggestion.shape || '（推导未成，无共同形态）' }}</p>
           <p v-if="suggestion.failed" class="li-red-error">{{ suggestion.failReason }}</p>
@@ -912,12 +912,12 @@
              目录段多段连续组合 / 互斥行级提示） -->
         <section class="li-red-sec">
           <div class="li-red-sec-head">
-            <h4 class="li-red-sec-title">提取规则<span class="li-red-sec-note">下半 · 线索逐项指派 · 保存即入档</span></h4>
+            <h4 class="li-red-sec-title">提取规则<span class="li-red-sec-note">线索逐项指派 · 保存即生效</span></h4>
           </div>
           <p class="li-red-hint">
-            每条线索指派到维度/集名组合/可变/目录锚定/不用之一；集名默认跟随识别形态（序列形态识别=「序列」行
-            〔群键/公共前缀〕、目录名形态识别=目录标题段）；集名组合可勾选连续多段——文件名段与目录段同语义
-            （目录段组合同样须连续、段间原文保留）；末段序号默认已指。
+            每条线索指派到维度/作品集名/逐件可变/限定目录名/不用之一；作品集名默认跟随识别形态（序列形态识别=「序列」行的公共部分、
+            目录名形态识别=目录标题段）；作品集名可勾选连续多段组合——文件名段与目录段同语义
+            （目录段组合同样须连续、段间原文保留）；末段序号默认已指派。
           </p>
           <div class="li-red-clue-table">
             <div v-for="c in suggestion.clues || []" :key="c.ref" class="li-red-clue-row">
@@ -954,7 +954,7 @@
             <p class="li-red-preview-samples-label">样例：</p>
             <p v-for="(s, i) in previewResult.samples" :key="i" class="li-red-preview-sample">{{ previewSampleLine(s) }}</p>
           </div>
-          <p class="li-red-preview-note">按最近一次识别的文件清单与现行档案（含本条草稿）求值；保存后全量识别结果与此一致</p>
+          <p class="li-red-preview-note">按最近一次识别的文件清单与现行规则档案（含本条草稿）计算；保存后全量识别结果与此一致</p>
         </div>
         <span v-if="saveError" class="li-red-save-error" :title="saveError">{{ saveError }}</span>
         <span class="li-red-footer-actions">
@@ -971,7 +971,7 @@
           <el-button v-if="mode === 'setAdjust'" size="small" @click="resetAssignDefaults">还原默认指派</el-button>
           <el-button :disabled="saving" @click="cancel">取消</el-button>
           <el-button type="primary" :loading="saving" @click="save">
-            {{ mode === 'rule' ? '保存入档案' : '保存规则' }}
+            保存规则
           </el-button>
         </span>
         <span v-if="mode === 'rule' && previewError" class="li-red-preview-error" :title="previewError">{{ previewError }}</span>
@@ -1345,7 +1345,7 @@ const worksetGroupingValue = computed(() => worksetGroupingValueOf(worksetForm.v
 const worksetGroupingLinkText = computed(() =>
   worksetGroupingValue.value.expressible
     ? worksetGroupingValue.value.text
-    : '本集的值（路径无法用占位词拼出）'
+    : '当前作品集的标识（路径无法用占位词拼出）'
 )
 
 // 留空轨的展开态（「填匹配模式」展开行编辑器；已填轨恒展开）
@@ -1369,7 +1369,7 @@ const workTypeOptions = computed(() => aggTypeOptions(props.aggTypes || []))
 // 必含轨代入；规约缺必含轨时退化为主文件轨本名）
 const workMainRoleWord = computed((): string => {
   const main = workSpec.value ? (workSpec.value.roles || []).find((r) => r && r.min >= 1) : undefined
-  return main ? `主文件轨（${aggRoleLabel(main.storeType)}）` : '主文件轨'
+  return main ? `主文件（${aggRoleLabel(main.storeType)}）` : '主文件'
 })
 
 // ✚18 拼接行的行内占位词收集（声明序去重的基组名——与内核 structureRowCaptures
@@ -1683,8 +1683,8 @@ function worksetPartsText(parts: StructureIdentityPartForm[]): string {
 // 归集依据取值代替——图第二行小字同义）
 const worksetPreviewLine = computed((): string => {
   const g = worksetForm.value.grouping
-  const basis = g.mode === 'seqKey' ? '序列群键' : g.mode === 'directory' ? '所属目录' : worksetPartsText(g.parts) || '手动拼接'
-  const name = worksetForm.value.name.length ? worksetPartsText(worksetForm.value.name) : '上面归集依据的取值'
+  const basis = g.mode === 'seqKey' ? '编号文件组' : g.mode === 'directory' ? '所在目录' : worksetPartsText(g.parts) || '自定义拼接'
+  const name = worksetForm.value.name.length ? worksetPartsText(worksetForm.value.name) : '上面分组方式的取值'
   return `预览：按 ${basis} 归到一处的命中作品 → 一个作品集，集名取 ${name}`
 })
 
@@ -1967,11 +1967,11 @@ const structureExtractionCards = computed<StructureExtractionCardOption[]>(() =>
   if (isWorkFace.value) {
     for (const track of workForm.value.tracks || []) {
       if (!track || !track.rows.length) continue
-      out.push({ kind: 'track', value: `t:${track.role}`, label: `轨卡 · ${aggRoleLabel(track.role)}` })
+      out.push({ kind: 'track', value: `t:${track.role}`, label: `「${aggRoleLabel(track.role)}」文件` })
     }
   } else if (isWorksetFace.value) {
     if ((worksetForm.value.memberRows || []).length) {
-      out.push({ kind: 'member', value: 'm:1', label: '成员条件卡（第 1 组）' })
+      out.push({ kind: 'member', value: 'm:1', label: '成员条件（第 1 组）' })
     }
   }
   return out
@@ -2013,8 +2013,8 @@ function cardCaptureOptions(row: ExtractionRow) {
 
 // 按卡引用的卡名呈现片段（产出卡摘要与占位词选项分组头共用）
 function structureCardLabelOf(row: ExtractionRow): string {
-  if (row.cardKind === 'track') return `轨卡·${aggRoleLabel(row.cardTrack)}`
-  if (row.cardKind === 'member') return `成员条件卡（第 ${row.cardGroup || 1} 组）`
+  if (row.cardKind === 'track') return `「${aggRoleLabel(row.cardTrack)}」文件`
+  if (row.cardKind === 'member') return `成员条件（第 ${row.cardGroup || 1} 组）`
   return ''
 }
 
@@ -2123,7 +2123,7 @@ function refCaptureMirrorWarn(row: ExtractionRow, index: number): string {
   const missing = declared.filter((n) => wiredUnique.indexOf(n) < 0)
   if (!wiredUnique.length || !missing.length) return ''
   const list = (nums: number[]): string => nums.join('、')
-  return `⚠ {${condxGroupWordOf(row.captureName)}}在供给方第 ${list(declared)} 行都声明，只接线了第 ${list(wiredUnique)} 行——第 ${list(missing)} 行形态命中时取不到值`
+  return `⚠ {${condxGroupWordOf(row.captureName)}}在被引用规则的第 ${list(declared)} 行都声明，只接了第 ${list(wiredUnique)} 行——第 ${list(missing)} 行形态命中时取不到值`
 }
 
 // —— 产出卡展开态与摘要 ——
@@ -2317,14 +2317,14 @@ function extractionDriftWarn(row: ExtractionRow): string {
   if (!drift.length) return ''
   if (row.from === 'capture' && row.captureName) {
     const hit = drift.find((d) => d.row === row.captureRow && d.group === row.captureName)
-    if (hit) return `⚠ 第 ${hit.row} 行模板位次已变化：{${hit.word}} 的指向可能已漂移，请复核本行引用`
+    if (hit) return `⚠ 第 ${hit.row} 行模板里占位词的出现顺序已变化：{${hit.word}} 的指向可能已改变，请复核本行引用`
   }
   if (row.when != null) {
     const text = JSON.stringify(row.when)
     for (const d of drift) {
       const re = new RegExp(`(^|[^A-Za-z0-9_])${d.group.replace(/[$()*+.?[\\\]^{|}]/g, (s) => `\\${s}`)}(?![A-Za-z0-9_])`)
       if (re.test(text)) {
-        return `⚠ 生效条件/接线引用的占位词位次已漂移（第 ${d.row} 行 {${d.word}}），请复核本行条件`
+        return `⚠ 生效条件（when）/条件表达式引用的占位词出现位置已变化（第 ${d.row} 行 {${d.word}}），请复核本行条件`
       }
     }
   }
@@ -2383,33 +2383,33 @@ function extractionRowHint(row: ExtractionRow): string {
     if (!row.dimension) return '须选择维度'
     if (row.when != null) return '结构规则的提取动作不支持生效条件（when）——请删除本行的条件'
     if (row.from !== 'capture') return '结构规则的提取来源只支持占位词（capture）——请改回占位词来源'
-    if (row.cardKind === '') return '须选择来源卡（轨卡/成员条件卡）'
+    if (row.cardKind === '') return '须选择取值来源（文件类别/成员条件）'
     if (!row.captureName) return '须选择占位词'
     if (!cardCaptureOptions(row).some((option) => option.value === row.captureName)) {
-      return '引用的占位词已不在所选卡的匹配模式声明面内'
+      return '引用的占位词已不在所选区域的模板里'
     }
     return ''
   }
   if (!row.dimension) return '须选择维度'
   if (row.from === 'capture') {
     if (!row.captureName) return '须选择占位词'
-    if (!declaredCaptures.value.has(`${row.captureRow}/${row.captureName}`)) return '引用的占位词已不在上半声明'
+    if (!declaredCaptures.value.has(`${row.captureRow}/${row.captureName}`)) return '引用的占位词已不在匹配条件里声明'
   }
   if (row.from === 'refCapture') {
-    if (!row.refRule || !row.captureName) return '须选择供给方·占位词'
-    if (refScopeProviderIds.value.indexOf(row.refRule) < 0) return '供给方规则不在本规则目录行的作用域附件中'
-    // 失效＝供给方改过模板/供给方悬空——行级标红锚文案
+    if (!row.refRule || !row.captureName) return '须选择被引用规则·占位词'
+    if (refScopeProviderIds.value.indexOf(row.refRule) < 0) return '被引用规则不在本规则目录行的「引用目录规则」条件中'
+    // 失效＝被引用规则改过模板/被引用规则悬空——行级标红锚文案
     if (!declaredRefCaptures.value.has(`${row.refRule}/${row.captureRow}/${row.captureName}`)) {
-      return '引用的占位词已不在供给方规则声明'
+      return '引用的占位词已不在被引用规则里声明'
     }
   }
   if (row.from === 'scan') {
     // 帧五可裁点①：仅库内集合维度可扫描（作者/标签/作品集）。
-    if (!SCAN_DIMENSIONS.includes(row.dimension)) return '贪婪识别仅支持 作者/标签（无库内集合的维度不适用）'
+    if (!SCAN_DIMENSIONS.includes(row.dimension)) return '库内比对仅支持 作者/标签（无库内集合的维度不适用）'
     if (!SCAN_SCOPE_OPTIONS.some((s) => s.value === (row.scanScope || 'path'))) return '须选择扫描范围'
   }
   if ((row.from === 'constant' || row.from === 'adjudication') && !row.constant.trim()) {
-    return '常量来源须填写常量值'
+    return '常量来源须填写固定文本'
   }
   return ''
 }
@@ -2512,7 +2512,7 @@ function destOptionsOf(c: ClueView): { value: Dest; label: string }[] {
   if (c.kind === 'setSeqKey') {
     return [
       { value: '', label: '不用' },
-      { value: 'collection', label: '集名' },
+      { value: 'collection', label: '作品集名' },
       { value: 'author', label: '作者' },
       { value: 'title', label: '作品名' },
       { value: 'tag', label: '标签' }
@@ -2521,8 +2521,8 @@ function destOptionsOf(c: ClueView): { value: Dest; label: string }[] {
   if (c.kind === 'setSeg') {
     return [
       { value: '', label: '不用' },
-      { value: 'collection', label: '集名组合' },
-      { value: 'variable', label: '可变' },
+      { value: 'collection', label: '作品集名（可多段组合）' },
+      { value: 'variable', label: '逐件可变' },
       { value: 'author', label: '作者' },
       { value: 'title', label: '作品名' },
       { value: 'tag', label: '标签' }
@@ -2531,8 +2531,8 @@ function destOptionsOf(c: ClueView): { value: Dest; label: string }[] {
   if (c.kind === 'setDirSeg') {
     return [
       { value: '', label: '不用' },
-      { value: 'collection', label: '集名组合' },
-      { value: 'variable', label: '可变' },
+      { value: 'collection', label: '作品集名（可多段组合）' },
+      { value: 'variable', label: '逐件可变' },
       { value: 'author', label: '作者' }
     ]
   }
@@ -2542,7 +2542,7 @@ function destOptionsOf(c: ClueView): { value: Dest; label: string }[] {
       { value: 'author', label: '作者' },
       { value: 'title', label: '作品名' },
       { value: 'tag', label: '标签' },
-      { value: 'anchor', label: '目录锚定' }
+      { value: 'anchor', label: '限定目录名' }
     ]
   }
   return [
@@ -2842,7 +2842,7 @@ function buildExtractionsPayload(): { ok: true; value: unknown } | { ok: false }
         const rowNo = action.row || 1
         const inProviders = refScopeProviderIds.value.indexOf(action.refRule || '') >= 0
         if (!action.refRule || !action.captureName || !inProviders || !declaredRefCaptures.value.has(`${action.refRule}/${rowNo}/${action.captureName}`)) {
-          problems.push(`第 ${i + 1} 行：引用的占位词已不在供给方规则声明`)
+          problems.push(`第 ${i + 1} 行：引用的占位词已不在被引用规则里声明`)
         }
       }
     })
@@ -2991,11 +2991,11 @@ function save(): void {
 // 可用（setAdjust 模式不渲染按钮，无消费面）。
 const previewEnabled = computed((): boolean => props.previewAvailable !== false)
 
-// 预览按钮文案（帧1/帧3 逐字）：等待态「预览中…」；禁用态「预览命中（不可用）」；
-// 常态「预览命中」。
+// 预览按钮文案（帧1/帧3 逐字）：等待态「预览中…」；禁用态「预览匹配（不可用）」；
+// 常态「预览匹配」。
 const previewButtonLabel = computed((): string => {
   if (props.previewing) return '预览中…'
-  return previewEnabled.value ? '预览命中' : '预览命中（不可用）'
+  return previewEnabled.value ? '预览匹配' : '预览匹配（不可用）'
 })
 
 // 预览触发（帧1）：载荷走与保存同一条草稿构造路径（同一闸门与 {公共段}/{作品标识} 旧词归一）；

@@ -52,7 +52,7 @@
             <!-- 一、档案规则列表（元数据、作品、作品集、说明四类同列；✚8/✚23 类别标四态） -->
             <section class="li-rules-card">
               <div class="li-rules-card-head">
-                <h3 class="li-rules-card-title">档案规则 <span class="li-rules-card-note">{{ rules.length }} 条 · 元数据、作品、作品集、说明四类同列<template v-if="skipped.length"> · 载入失败 {{ skipped.length }} 条</template></span></h3>
+                <h3 class="li-rules-card-title">规则列表 <span class="li-rules-card-note">{{ rules.length }} 条 · 元数据、作品、作品集、说明四类同列<template v-if="skipped.length"> · 载入失败 {{ skipped.length }} 条</template></span></h3>
                 <!-- 恢复预置（帧1）：缺席的预置种子按稳定 ID 补回（在场条目不覆写，
                      误删/改坏兜底——改坏的先删除再恢复即回出厂形态） -->
                 <el-button size="small" :disabled="acting" @click="doRestorePreset">恢复预置</el-button>
@@ -60,7 +60,7 @@
               </div>
               <!-- 排序（剧本一帧1）：卡头顺序语义说明小字 -->
               <p class="li-rules-order-note">顺序＝识别优先级：靠前的规则先被采用</p>
-              <p v-if="!rules.length && !skipped.length" class="li-rules-empty">档案为空：可从手动解析页泛化生成，或在此新建手写规则</p>
+              <p v-if="!rules.length && !skipped.length" class="li-rules-empty">规则列表为空：可在解析视图从解析结果生成规则，或在此新建手写规则</p>
               <div v-for="(r, i) in rules" :key="r.id" class="li-rules-row">
                 <span class="li-rules-row-pos">{{ `第${i + 1}位` }}</span>
                 <el-switch
@@ -130,7 +130,7 @@
                 <h3 class="li-rules-card-title">例子模板 <span class="li-rules-card-note">{{ examples.length }} 词条 · 格式写法参考</span></h3>
               </div>
               <p v-pre class="li-rules-hint">
-                点同名例子可预填「匹配模板」。用 {作者} 等占位词取值，用 {A|B} 选择候选，用 {{作者}?} 省略一段。
+                点同名例子可预填「格式模板」。用 {作者} 等占位词取值，用 {A|B} 选择候选，用 {{作者}?} 省略一段。
                 标签、作者和集名可重复。{[{标签}]+} 至少匹配一个方括号组，{{标签}*;_} 允许零个标签，多个标签用下划线分隔。
                 字面花括号写作 \{ 和 \}。
               </p>
@@ -146,12 +146,12 @@
             <!-- 四、档案备份（写前单代备份 · 回退一代） -->
             <section class="li-rules-card">
               <div class="li-rules-card-head">
-                <h3 class="li-rules-card-title">档案备份 <span class="li-rules-card-note">单代 · 每次覆写前自动留存</span></h3>
+                <h3 class="li-rules-card-title">档案备份 <span class="li-rules-card-note">每次保存前自动留存一代</span></h3>
                 <el-button size="small" :disabled="!backupAvailable || acting" @click="doRollback">回退一代</el-button>
               </div>
               <p class="li-rules-hint">
-                每次覆写档案前，现行档案自动存为备份——误删规则、禁用错内置或覆写中断均可回退一代；
-                回退时当前档案换位进备份（再点一次即撤销回退）。回退后既有识别会话会在恢复时提示档案已变更，建议重新识别。
+                每次保存规则前，现行规则档案自动存为备份——误删规则、改坏规则或保存中断都可回退一代找回；
+                回退时当前规则档案本身也会存入备份（再点一次「回退一代」即可撤销）。回退后既有解析会话会在恢复时提示规则已变更，建议重新识别。
               </p>
             </section>
           </template>
@@ -189,7 +189,7 @@
         append-to-body
       >
         <p class="li-rules-confirm-body" v-if="skippedConfirmTarget">
-          『{{ skippedConfirmTarget.description || skippedConfirmTarget.id }}』载入即被拒（已跳过、不参与求值）：{{ skippedConfirmTarget.reason }}。
+          『{{ skippedConfirmTarget.description || skippedConfirmTarget.id }}』载入即被拒（已跳过、不参与识别）：{{ skippedConfirmTarget.reason }}。
           删除后该条目从档案移除，可在下方「档案备份」回退一代找回。
         </p>
         <template #footer>
@@ -571,7 +571,7 @@ async function doMoveRule(index: number, delta: -1 | 1): Promise<void> {
     return
   }
   applyRulesView(resp.rulesView)
-  notice.value = '顺序已保存（可在识别全景页重新识别查看效果）'
+  notice.value = '顺序已保存（可在解析视图重新识别查看效果）'
 }
 
 // —— 二、单条编辑（两段式弹窗 · 剧本F，共用组件 RuleEditDialog） ——
@@ -680,7 +680,7 @@ function hitCountOf(rule: RuleEntryView): number | null {
 // 退役（带这些键的条目载入即跳过、不进列表）。
 function shapeSummaryOf(rule: RuleEntryView): string {
   const shape = condxShapeSummary(rule.conditions)
-  return shape.count > 0 ? `${shape.label} · ${shape.count} 形态` : ''
+  return shape.count > 0 ? `${shape.label} · ${shape.count} 行条件` : ''
 }
 
 // 新建：空载荷入弹窗（v4 缺省样例〔【{作者}】{标题} 行 + 作者/标题提取行〕
@@ -757,8 +757,8 @@ async function onDialogSave(payload: Record<string, unknown>): Promise<void> {
   applyRulesView(resp.rulesView)
   const ruleId = typeof payload.id === 'string' ? payload.id : ''
   notice.value = ruleId
-    ? `规则「${ruleId}」已保存（可在识别全景页重新识别查看效果）`
-    : '规则已新建并入档案（可在识别全景页重新识别查看效果）'
+    ? `规则「${ruleId}」已保存（可在解析视图重新识别查看效果）`
+    : '规则已新建并入档案（可在解析视图重新识别查看效果）'
   dialogVisible.value = false
 }
 
@@ -793,7 +793,7 @@ async function doRestorePreset(): Promise<void> {
   applyRulesView(resp.rulesView)
   notice.value = resp.restoredCount
     ? `已恢复 ${resp.restoredCount} 条预置规则（在场条目不覆写；改坏的条目先删除再恢复即回出厂形态）`
-    : '预置规则均在档，未补任何条目'
+    : '预置规则均已保存，未补任何条目'
 }
 
 onMounted(() => {

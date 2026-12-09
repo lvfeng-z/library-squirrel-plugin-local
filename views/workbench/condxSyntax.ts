@@ -55,7 +55,7 @@ function signature(expr: Expr, base = 0, repeated = false): SyntaxSlot[] {
     const slots = signature(children[0], base, repeated)
     for (const branch of children.slice(1)) {
       const other = signature(branch, base, repeated)
-      const message = '候选的取值字段及单值或多值类别必须一致'
+      const message = '候选各分支须取同一个占位词，且单值或多值的类别一致'
       if (slots.length !== other.length) fail(branch.pos, message)
       for (const [index, slot] of slots.entries()) {
         const candidate = other[index]
@@ -66,20 +66,20 @@ function signature(expr: Expr, base = 0, repeated = false): SyntaxSlot[] {
     return slots
   }
   if (kind === 'quantifier') {
-    if (repeated) fail(pos, '重复单位内不能再使用量词')
+    if (repeated) fail(pos, '要重复的内容里不能再使用量词')
     const slots = signature(children[0], base, text !== '?')
     if (text !== '?') {
-      if (!slots.length) fail(pos, '重复单位须含可重复取值词')
+      if (!slots.length) fail(pos, '要重复的内容须含可重复的占位词（标签/作者/集名）')
       for (const slot of slots) {
         if (!['标签', '作者', '集名'].includes(slot.word)) fail(slot.pos, `占位词 {${slot.word}} 不允许重复`)
       }
       const edges = repeatEdges(children[0], [{ count: 0, closer: '', bare: false, closed: false }])
       if (edges.some((edge) => !edge.bare && !(edge.count === 3 && edge.closed))) {
-        fail(pos, '重复单位须由成对括号包裹，或为带分隔参数的裸取值词')
+        fail(pos, '要重复的内容须由成对方括号包裹（如 [{作者}+]），或为带分隔文字的单个占位词（如 {{标签}+;_}）')
       }
       if (edges.some((edge) => edge.bare)) {
-        if (edges.some((edge) => !edge.bare)) fail(pos, '重复单位的候选须统一使用裸取值或成对括号')
-        if (!expr.separator) fail(pos, '裸取值重复须指定分隔参数')
+        if (edges.some((edge) => !edge.bare)) fail(pos, '同一处重复的各候选须统一写法：都用单个占位词加分隔文字，或都用成对方括号')
+        if (!expr.separator) fail(pos, '占位词重复须指定分隔文字（分隔参数），如 {{标签}+;_}')
       }
     }
     if (text !== '+') for (const slot of slots) slot.required = false
@@ -107,7 +107,7 @@ function boundaries(expr: Expr, pending: boolean): boolean {
   switch (expr.kind) {
     case 'literal': return false
     case 'value':
-      if (pending) fail(expr.pos, '相邻取值词缺少必选切分边界')
+      if (pending) fail(expr.pos, '相邻的占位词之间缺少切分边界——请加入分隔文字')
       return true
     case 'sequence': return expr.children.reduce((state, child) => boundaries(child, state), pending)
     case 'choice': return expr.children.map((child) => boundaries(child, pending)).some(Boolean)
@@ -129,7 +129,7 @@ export function parseSyntaxSegment(tpl: string, offset: number, vocabulary: (wor
       if (item.kind !== 'marker') continue
       if (item.text === '|') bars.push(index)
       else if (item.text === ';') {
-        if (separator >= 0) fail(item.pos, '分隔参数中的结构字符须转义')
+        if (separator >= 0) fail(item.pos, '分隔文字中的结构字符须转义')
         separator = index
       } else {
         if (quant >= 0) fail(item.pos, '同层花括号只能使用一个量词')
@@ -137,7 +137,7 @@ export function parseSyntaxSegment(tpl: string, offset: number, vocabulary: (wor
       }
     }
     if (bars.length) {
-      if (quant >= 0 || separator >= 0) fail(pos, '同层花括号不能混用候选、量词或分隔参数')
+      if (quant >= 0 || separator >= 0) fail(pos, '同层花括号不能混用候选、量词或分隔文字')
       let begin = 0
       const branches = [...bars, body.length].map((end) => {
         if (begin === end) fail(pos, '候选内容不能为空')
@@ -157,7 +157,7 @@ export function parseSyntaxSegment(tpl: string, offset: number, vocabulary: (wor
     if (separator >= 0) {
       if (mark === '?' || separator !== quant + 1) fail(body[separator].pos, '分号只能紧跟重复量词 + 或 *')
       param = literal(body.slice(separator + 1))
-      if (!param) fail(body[separator].pos, '分隔参数须为非空字面串，结构字符须转义')
+      if (!param) fail(body[separator].pos, '分隔文字须为非空固定文本，结构字符须转义')
     }
     if (quant === 0 || quant !== (separator < 0 ? body.length : separator) - 1) {
       fail(body[quant].pos, '量词须位于完整内容之后')

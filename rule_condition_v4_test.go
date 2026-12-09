@@ -340,7 +340,7 @@ func TestValidateCondx(t *testing.T) {
 		{
 			name:    "小标名单维度无效",
 			c:       Condx{Target: CondxTargetFile, Format: condxTpl("{作者}"), Badges: []CondxBadge{{Placeholder: "作者", Kind: CondxBadgeLibrary, Dim: "title"}}},
-			wantErr: "名单维度无效",
+			wantErr: "维度无效",
 		},
 		{
 			name:    "文件目标挂目录谓词",
@@ -1616,7 +1616,7 @@ func TestMultiOccurBadges(t *testing.T) {
 	// 位次为负：显式拒绝不静默归位1。
 	cNeg := &Condx{Target: CondxTargetFile, Format: condxTpl("{作者}"),
 		Badges: []CondxBadge{{Placeholder: "作者", Occur: -1, Kind: CondxBadgeConstant, Value: "x"}}}
-	if err := validateCondx(cNeg); err == nil || !strings.Contains(err.Error(), "位次") {
+	if err := validateCondx(cNeg); err == nil || !strings.Contains(err.Error(), "出现序号") {
 		t.Fatalf("负位次应显式拒绝，得到 %v", err)
 	}
 }

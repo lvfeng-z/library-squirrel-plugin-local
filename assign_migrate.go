@@ -222,7 +222,7 @@ func (m *SessionManager) RollbackAssignMigrateBackup(root string) error {
 		return fmt.Errorf("读取赋值迁移备份（键 %q）失败: %w", key, err)
 	}
 	if backup == nil || backup.Value == "" {
-		return errors.New("无可回退的赋值迁移备份（该库根未曾压实）")
+		return errors.New("没有可回退的赋值迁移备份（该库根尚未执行过赋值迁移）")
 	}
 	if err := m.store.SetValue(workbenchSessionKey(root), backup.Value); err != nil {
 		return fmt.Errorf("回写会话信封（键 %q）失败: %w", workbenchSessionKey(root), err)

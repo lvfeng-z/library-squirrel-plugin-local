@@ -35,7 +35,7 @@
           v-if="snapshot"
           size="small"
           @click="fusionDialogVisible = true"
-        >⚑ 待裁决·决策态 {{ pendingCount }}</el-button>
+        >⚑ 待裁决 {{ pendingCount }}</el-button>
         <el-button size="small" @click="goSub('workbench-rules')">规则管理</el-button>
         <el-button size="small" @click="goSub('workbench-observation')">解析观测</el-button>
       </span>
@@ -102,11 +102,11 @@
     <template v-if="session || sessionRestoring">
       <!-- 重识别差异行（单行小字，验证轮提示语并入同行，不占独立卡片） -->
       <p v-if="snapshot && diff && diffTotal > 0" class="li-ws-diffline">
-        重识别差异（生成规则后的验证轮）：
+        重识别差异（保存规则后自动核对）：
         <span class="li-ws-diff-chip is-changed">变更 {{ diff.changed ? diff.changed.length : 0 }}</span>
         <span class="li-ws-diff-chip is-added">新增 {{ diff.added ? diff.added.length : 0 }}</span>
         <span class="li-ws-diff-chip is-removed">消失 {{ diff.removed ? diff.removed.length : 0 }}</span>
-        <span>过窄＝差异里仍有未覆盖、过泛＝差异里错套——请在清单核对标色行</span>
+        <span>仍有该识别而没识别的文件＝规则偏窄；识别了不该识别的文件＝规则偏宽——请在清单核对标色行</span>
       </p>
 
       <!-- 双栏主从主体（视口锁定）：左=资源清单卡 flex 自适应（min-width:0），右=解析面板卡
@@ -218,7 +218,7 @@
                   type="button"
                   class="li-ws-filter-btn"
                   :class="{ 'is-active': hideIdentifiedCandidates }"
-                  :title="hideIdentifiedCandidates ? `已隐藏 ${identifiedCandidateCount} 条成员均已识别出作品集（集维度结论在档）的候选` : '隐藏成员均已识别出作品集（集维度结论在档）的候选'"
+                  :title="hideIdentifiedCandidates ? `已隐藏 ${identifiedCandidateCount} 条成员均已识别出作品集的候选` : '隐藏成员均已识别出作品集的候选'"
                   @click="hideIdentifiedCandidates = !hideIdentifiedCandidates"
                 >隐藏已识别{{ identifiedCandidateCount ? ` ${identifiedCandidateCount}` : '' }}</button>
                 <button
@@ -306,7 +306,7 @@
                         class="li-ws-dir-cb"
                         :model-value="dirTreeChecked(row.dir.relKey)"
                         :indeterminate="dirTreeIndeterminate(row.dir.relKey)"
-                        :title="`子树递选（按作品聚合）· 已选 ${dirTreeSelectedText(row.dir.relKey)}`"
+                        :title="`勾选整个目录（连同子目录，按作品并入已选）· 已选 ${dirTreeSelectedText(row.dir.relKey)}`"
                         @change="(v) => setDirTreeSelected(row.dir.relKey, !!v)"
                       />
                       <span class="li-ws-tree-name" :title="`${row.dir.relKey || '（库根）'}（点开目录解析面板）`" @click="showDirCard(row.dir.relKey)">{{ row.dir.name }}</span>
@@ -397,7 +397,7 @@
                     <span class="li-ws-cand-dir">{{ c.dir || '根目录' }}</span>
                     <span class="li-ws-cand-size">{{ c.size }} 成员</span>
                     <span class="li-ws-cand-src">{{ candSourceLabel(c) }}</span>
-                    <span v-if="c.crossMatch" class="li-ws-cand-cross" title="库内已有同名作品集（集名互证）">集名互证</span>
+                    <span v-if="c.crossMatch" class="li-ws-cand-cross" title="库内已有同名的作品集">库内同名集</span>
                   </div>
                   <p v-if="c.reason" class="li-ws-cand-reason">{{ c.reason }}</p>
                   <div class="li-ws-cand-members">
@@ -434,7 +434,7 @@
                         type="button"
                         class="li-ws-chip"
                         :class="{ 'is-shelled': chip.shelled }"
-                        :title="chip.shelled ? '插入带壳形态' : '插入剥壳形态'"
+                        :title="chip.shelled ? '插入原文写法（含括号）' : '插入去掉括号的写法'"
                         :disabled="candBusy"
                         @click="insertChip(chip)"
                       >{{ chip.label }}</button>
@@ -545,7 +545,7 @@
               <div v-if="creating" class="li-ws-create-progress">
                 <template v-if="createCancelling">
                   <!-- 帧3→帧4 转场：取消已受理，等待在途回滚清理与终态事件 -->
-                  <p class="li-ws-progress-phase">正在清理在途任务…</p>
+                  <p class="li-ws-progress-phase">正在删除已创建的任务…</p>
                 </template>
                 <template v-else>
                   <div v-if="createVerify && !createVerifyFinished" class="li-ws-progress-head">
@@ -565,9 +565,9 @@
               </div>
               <!-- 创建终态横幅（剧本1·帧4/帧5/帧6）：文案优先消费后端 createDone Message
                    ——帧6 完成（✔）「已创建任务「名」：N 件作品，共 M 个子任务，用时
-                   X 分钟」（含归属附注）、帧4 取消（✔）「已取消创建：在途任务已清理
-                   （已删 N 个子任务）…」、帧5 失败（✖）「任务创建失败：…；在途任务
-                   已清理…，可重试」；失败/取消后选择集保留（重试走帧1） -->
+                   X 分钟」（含归属附注）、帧4 取消（✔）「已取消创建：已删除已创建
+                   的 N 个子任务…」、帧5 失败（✖）「任务创建失败：…。已创建 X/Y 个
+                   子任务…已勾选的作品仍保留…」；失败/取消后选择集保留（重试走帧1） -->
               <el-alert
                 v-if="createDoneMessage"
                 class="li-ws-banner"
@@ -585,7 +585,7 @@
                 :title="createError"
               />
               <p v-if="danglingSelection > 0" class="li-ws-stale-hint">
-                选择集中 {{ danglingSelection }} 项已不在当前识别全景内（可能已重识别），创建前请刷新重选
+                选择集中 {{ danglingSelection }} 项已不在当前识别结果内（可能已重识别），创建前请刷新重选
               </p>
             </template>
             <!-- 载入态（大载荷分页方案·剧本1·帧1/帧2）：分节分页拉取进行中/中断——
@@ -593,7 +593,7 @@
                  分节就绪前不呈现任何清单数据，解析面板等其余区域空置） -->
             <div v-else-if="panoLoading || panoLoadFailed" class="li-ws-pano-load">
               <template v-if="panoLoading">
-                <p class="li-ws-pano-load-title">正在载入识别全景…</p>
+                <p class="li-ws-pano-load-title">{{ panoRestarting ? '识别结果已更新，正在重新加载' : '正在载入识别结果…' }}</p>
                 <div class="li-ws-progress-track">
                   <div class="li-ws-progress-bar" :style="{ width: panoProgressPercent }"></div>
                 </div>
@@ -603,14 +603,20 @@
                 </p>
               </template>
               <template v-else>
-                <p class="li-ws-pano-load-title is-failed">载入中断</p>
-                <p class="li-ws-pano-load-count">第 {{ panoFailedPage }}/{{ panoEstPages }} 页失败</p>
+                <template v-if="panoRestartExhausted">
+                  <p class="li-ws-pano-load-title is-failed">请重新加载识别结果</p>
+                  <p class="li-ws-pano-load-count">识别过程中识别结果已更新，自动重新加载没有完成</p>
+                </template>
+                <template v-else>
+                  <p class="li-ws-pano-load-title is-failed">载入中断</p>
+                  <p class="li-ws-pano-load-count">第 {{ panoFailedPage }}/{{ panoEstPages }} 页失败</p>
+                </template>
                 <el-button
                   size="small"
                   type="primary"
                   :loading="panoResuming"
                   @click="resumePanoLoad"
-                >从断点继续</el-button>
+                >{{ panoRestartExhausted ? '重新载入识别结果' : '从断点继续' }}</el-button>
               </template>
             </div>
             <!-- 会话恢复中（2026-11-06 BA / 样式修订）：占位落在资源清单卡内——与随后
@@ -623,11 +629,10 @@
             <!-- 边界：未识别会话（无快照）→ 引导说明 + 空态占位（干跑 = 纯求值，零任务产出、零弹问） -->
             <div v-else-if="!recognizing" class="li-ws-nosnap">
               <p class="li-ws-desc">
-                对库根做全量识别干跑：按「规则档案 ∪ 会话赋值」合并求值全部文件，产出
-                识别全景（目录结构含义、已识别资源、有价值未识别、序列群、待裁决项、
-                规则命中与决策态）。识别不创建任何任务。
+                扫描整个目录并更新识别结果，包括已识别文件、有线索但未识别的文件和
+                待裁决项。本操作不会创建导入任务。
               </p>
-              <el-empty description="尚未生成识别全景" />
+              <el-empty description="尚未生成识别结果" />
             </div>
           </section>
         </div>
@@ -692,7 +697,7 @@
                     <a
                       class="li-ws-hit-pill"
                       :href="ruleEditRoute(selectedRecognizedSet.ruleId)"
-                      :title="`跳规则管理子页并打开「${ruleNameOf(selectedRecognizedSet.ruleId)}」编辑`"
+                      :title="`打开规则「${ruleNameOf(selectedRecognizedSet.ruleId)}」并编辑`"
                     >{{ ruleNameOf(selectedRecognizedSet.ruleId) }}</a>
                   </div>
                 </div>
@@ -803,7 +808,7 @@
                            truncated=采集超限截断标注 -->
                       <span v-if="d.source === 'content'" class="li-ws-decl-origin">（来源：{{ contentOriginText(d) }}）</span>
                       <span v-else class="li-ws-decl-src">
-                        <span class="li-ws-decl-src-text">{{ sourceLabel(d.source) }}<template v-if="d.ruleId"> · <a class="li-ws-rule-link" :href="ruleEditRoute(d.ruleId)" :title="`跳规则管理子页并打开「${ruleNameOf(d.ruleId)}」编辑`">{{ ruleNameOf(d.ruleId) }}</a></template></span>
+                        <span class="li-ws-decl-src-text">{{ sourceLabel(d.source) }}<template v-if="d.ruleId"> · <a class="li-ws-rule-link" :href="ruleEditRoute(d.ruleId)" :title="`打开规则「${ruleNameOf(d.ruleId)}」并编辑`">{{ ruleNameOf(d.ruleId) }}</a></template></span>
                         <button
                           v-if="(d.alsoRuleIds || []).length"
                           type="button"
@@ -812,7 +817,7 @@
                         >{{ sameToggleLabel((d.alsoRuleIds || []).length, isSameExpanded(i)) }}</button>
                       </span>
                       <div v-if="(d.alsoRuleIds || []).length && isSameExpanded(i)" class="li-ws-same-list">
-                        <p v-for="rid in d.alsoRuleIds" :key="rid" class="li-ws-same-item">· <a class="li-ws-rule-link" :href="ruleEditRoute(rid)" :title="`跳规则管理子页并打开「${ruleNameOf(rid)}」编辑`">{{ ruleNameOf(rid) }}</a></p>
+                        <p v-for="rid in d.alsoRuleIds" :key="rid" class="li-ws-same-item">· <a class="li-ws-rule-link" :href="ruleEditRoute(rid)" :title="`打开规则「${ruleNameOf(rid)}」并编辑`">{{ ruleNameOf(rid) }}</a></p>
                       </div>
                     </div>
                   </template>
@@ -831,7 +836,7 @@
                     <span v-if="selectedSetAttrib.parentMissing" class="li-ws-row-incomplete" title="父集标识取值在本次识别结果里对不上任何集——导入后不会建立父子关系">父集未在本次识别中出现</span>
                     <span v-if="selectedSetAttrib.noteFileCount > 1" class="li-ws-row-incomplete" title="有多份说明文件配到本集——集的简介按成员序取第一份">有多份说明文件配到本集</span>
                     <span class="li-ws-decl-src">
-                      <span class="li-ws-decl-src-text">作品集规则 · <a v-if="selectedSetAttrib.ruleId" class="li-ws-rule-link" :href="ruleEditRoute(selectedSetAttrib.ruleId)" :title="`跳规则管理子页并打开「${selectedSetAttrib.ruleText}」编辑`">{{ selectedSetAttrib.ruleText }}</a><template v-else>{{ selectedSetAttrib.ruleText }}</template></span>
+                      <span class="li-ws-decl-src-text">作品集规则 · <a v-if="selectedSetAttrib.ruleId" class="li-ws-rule-link" :href="ruleEditRoute(selectedSetAttrib.ruleId)" :title="`打开规则「${selectedSetAttrib.ruleText}」并编辑`">{{ selectedSetAttrib.ruleText }}</a><template v-else>{{ selectedSetAttrib.ruleText }}</template></span>
                     </span>
                   </div>
                 </div>
@@ -845,7 +850,7 @@
                       :key="rid"
                       class="li-ws-hit-pill"
                       :href="ruleEditRoute(rid)"
-                      :title="`跳规则管理子页并打开「${ruleNameOf(rid)}」编辑`"
+                      :title="`打开规则「${ruleNameOf(rid)}」并编辑`"
                     >{{ ruleNameOf(rid) }}</a>
                   </div>
                   <p v-else class="li-ws-empty">无命中规则</p>
@@ -912,7 +917,7 @@
              员计）、另附「另有说明文件 N」（剧本1 帧6/剧本2 帧5/剧本3 帧4）；无
              说明成员维持「N 个文件」现状形态（剧本2 帧2「2 个文件」无附注承诺） -->
         <template v-if="aggregatedSelectedWorks.length > 0">将创建 {{ selectedWorks.size }} 件作品（{{ createDialogFileText }}）为 {{ selectedWorks.size }} 个子任务：</template>
-        <template v-else>一次创建为一个父任务，包含全部 {{ selectedWorks.size }} 件作品（{{ selectedImportedFileCount }} 个文件）；识别出站点归属的文件按站点分组为额外父行（罕见）。创建前经磁盘对账核验；创建后任务为「已创建」状态，需在任务管理里手动开始</template>
+        <template v-else>一次创建为一个父任务，包含全部 {{ selectedWorks.size }} 件作品（{{ selectedImportedFileCount }} 个文件）；识别出站点归属的文件按站点分组为额外父行（罕见）。创建前会核对文件仍在上次识别时的状态；创建后任务为「已创建」状态，需在任务管理里手动开始</template>
       </p>
       <ul v-if="aggregatedSelectedWorks.length > 0" class="li-ws-create-dialog-tracks">
         <li v-for="w in aggregatedSelectedWorks" :key="w.workId">{{ aggregatedWorkLabel(w) }}（{{ aggregatedTrackSummary(w) }}）</li>
@@ -946,7 +951,7 @@
 
     <!-- 取消创建确认对话框（剧本1·帧3 逐字文案）：「继续创建」= 关窗回到进行中
          形态（无副作用）；「确定取消」= cancelCreate 请求 → cancelling（横幅转
-         「正在清理在途任务…」帧3→帧4）/ completed（刚好已完成，未执行取消——
+         「正在删除已创建的任务…」帧3→帧4）/ completed（刚好已完成，未执行取消——
          风险10，照常收帧6 完成通知）/ idle（无在途创建，终态横幅已先行呈现） -->
     <el-dialog
       v-model="cancelDialogVisible"
@@ -954,7 +959,7 @@
       width="420px"
       append-to-body
     >
-      <p class="li-ws-cancel-dialog-text">将删除本次已创建的全部在途任务，选择集保留、可重新发起。确定取消？</p>
+      <p class="li-ws-cancel-dialog-text">将删除本次已创建、尚未完成的任务；已勾选的作品仍保留，可重新发起。确定取消？</p>
       <template #footer>
         <el-button @click="cancelDialogVisible = false">继续创建</el-button>
         <el-button type="danger" :loading="createCancelPending" @click="confirmCancelCreate">确定取消</el-button>
@@ -966,7 +971,7 @@
          清单行、右栏走既有 selectFile 链路；裁决动作仍在右栏解析面板就地完成 -->
     <AutoHeightDialog v-model:state="fusionDialogVisible" width="min(720px, 94vw)">
       <template #header>
-        <span class="li-ws-fusion-title">待裁决 · 决策态</span>
+        <span class="li-ws-fusion-title">待裁决</span>
       </template>
       <div class="li-ws-fusion">
         <div class="li-ws-decisions">
@@ -980,19 +985,19 @@
           </div>
           <div class="li-ws-decision">
             <span class="li-ws-decision-count">{{ selectedWorks.size }}</span>
-            <span class="li-ws-decision-label">已选定为任务</span>
+            <span class="li-ws-decision-label">已选中，待创建任务</span>
           </div>
         </div>
         <div v-if="snapshot && snapshot.staleAssignments && snapshot.staleAssignments.length" class="li-ws-stale">
-          <p class="li-ws-stale-title">失效赋值 {{ snapshot.staleAssignments.length }}（引用的路径已不存在）：</p>
+          <p class="li-ws-stale-title">手动填写值指向的文件已不存在 {{ snapshot.staleAssignments.length }} 条：</p>
           <span v-for="s in snapshot.staleAssignments" :key="s" class="li-ws-stale-item">{{ s }}</span>
         </div>
         <div v-if="snapshot && snapshot.unresolved && snapshot.unresolved.length" class="li-ws-stale">
-          <p class="li-ws-stale-title">路径识别失败的候选 {{ snapshot.unresolved.length }}（按具体源路径处理）：</p>
-          <span v-for="u in snapshot.unresolved" :key="u.candidateKey" class="li-ws-stale-item">{{ u.mainFile }}：源路径 {{ u.sourcePath }}（{{ u.reason }}）</span>
+          <p class="li-ws-stale-title">无法确定作品身份的文件 {{ snapshot.unresolved.length }} 个（按完整路径处理）：</p>
+          <span v-for="u in snapshot.unresolved" :key="u.candidateKey" class="li-ws-stale-item">{{ u.mainFile }}：完整路径 {{ u.sourcePath }}（{{ u.reason }}）</span>
         </div>
         <h4 class="li-ws-fusion-sec">待裁决项（{{ pendingCount }}）</h4>
-        <p v-if="pendingCount === 0" class="li-ws-empty">无声明冲突</p>
+        <p v-if="pendingCount === 0" class="li-ws-empty">没有待裁决项</p>
         <div v-for="(p, i) in (snapshot && snapshot.pending) || []" :key="i" class="li-ws-pending">
           <div class="li-ws-pending-head">
             <span
@@ -1005,7 +1010,7 @@
           </div>
           <div class="li-ws-pending-cands">
             <span v-for="(c, j) in p.candidates || []" :key="j" class="li-ws-pending-cand">
-              {{ dimLabel(c.dimension) }}={{ c.value }}（{{ sourceLabel(c.source) }}<template v-if="c.ruleId"> · <a class="li-ws-rule-link" :href="ruleEditRoute(c.ruleId)" :title="`跳规则管理子页并打开「${ruleNameOf(c.ruleId)}」编辑`">{{ ruleNameOf(c.ruleId) }}</a></template>）
+              {{ dimLabel(c.dimension) }}={{ c.value }}（{{ sourceLabel(c.source) }}<template v-if="c.ruleId"> · <a class="li-ws-rule-link" :href="ruleEditRoute(c.ruleId)" :title="`打开规则「${ruleNameOf(c.ruleId)}」并编辑`">{{ ruleNameOf(c.ruleId) }}</a></template>）
             </span>
           </div>
           <p class="li-ws-pending-reason">{{ p.reason }}</p>
@@ -1024,7 +1029,7 @@
           <template v-if="conflictTab === 'pending'">
             <p v-if="pendingConflictCount === 0" class="li-ws-empty">无待裁决冲突组</p>
             <div v-for="g in pendingConflictGroups" :key="g.identityKey" class="li-ws-ca-group">
-              <p class="li-ws-ca-group-title">主导文件冲突 · {{ conflictGroupName(g) }}</p>
+              <p class="li-ws-ca-group-title">多个作品共用了同一主文件 · {{ conflictGroupName(g) }}</p>
               <label v-for="(key, i) in g.candidateKeys" :key="key" class="li-ws-ca-cand">
                 <input v-model="pendingPick[g.identityKey]" type="radio" :name="`ca-${g.identityKey}`" :value="key" />
                 <span class="li-ws-ca-cand-label">
@@ -1061,7 +1066,7 @@
           </template>
           <p v-if="conflictError" class="li-ws-ca-error">{{ conflictError }}</p>
         </div>
-        <p class="li-ws-fusion-note">主导文件冲突在本弹窗内逐组裁决；元数据裁决在右栏解析面板就地操作</p>
+        <p class="li-ws-fusion-note">多个作品共用了同一主文件时，在本弹窗内逐组选择保留哪个作品；作者、作品名等元数据的裁决在右栏解析面板就地操作</p>
       </div>
     </AutoHeightDialog>
     <CandidateRuleEditor
@@ -2127,8 +2132,8 @@ async function adjudicateCandidate(p: SnapPending, idx: number): Promise<void> {
   if (!resp.ok) {
     const err = resp.error || ''
     adjudicateError.value = err.indexOf('可能已被处置或规则已变化') >= 0
-      ? '该待裁决项可能已被处置或规则已变化，请刷新识别全景'
-      : err || '快裁未记录，请重试'
+      ? '该待裁决项可能已被处置或规则已变化，请刷新识别结果'
+      : err || '这次选择没有保存成功，请重试'
     return
   }
   adjudicationMemo.set(`${p.relPath}|${p.dimension}`, {
@@ -2162,7 +2167,7 @@ const createError = ref('')
 // 更新、可并存（null=该道未出现）。创建发起即预点亮 verify 道（计数待首事件 0/N）
 const createVerify = ref<{ done: number; total: number; bytesPerSec: number } | null>(null)
 const createEmit = ref<{ done: number } | null>(null)
-// 取消受理态（甲3/剧本帧3→帧4）：cancelling=横幅转「正在清理在途任务…」待终态；
+// 取消受理态（甲3/剧本帧3→帧4）：cancelling=横幅转「正在删除已创建的任务…」待终态；
 // raceNote=取消×完成竞态附注（应答 completed=风险10「刚好已完成，未执行取消」）
 const createCancelling = ref(false)
 const createCancelRaceNote = ref('')
@@ -2414,6 +2419,11 @@ const panoReceivedCount = ref(0)
 const panoTotalCount = ref(0)
 const panoFailedPage = ref(0)
 const panoEstPages = ref(0)
+// 世代失效自动重拉的呈现位：重拉中=载入标题转「识别结果已更新，正在重新加载」；
+// 自动重拉额度用尽=中断态转「请重新加载识别结果」（仍走「重新载入识别结果」按钮
+// 整轮拉取，后端报错原文不再直出）
+const panoRestarting = ref(false)
+const panoRestartExhausted = ref(false)
 
 // 一轮装载的累积数据与簿记（非响应式；跨断点暂停保留，供「从断点继续」续拉）
 interface PanoLoadRun {
@@ -2659,6 +2669,8 @@ async function drivePanoLoad(
       panoLoadFailed.value = false
       panoRun = null
       panoResumeFrom.value = null
+      panoRestarting.value = false
+      panoRestartExhausted.value = false
       return
     }
     if (result.outcome === 'restart') {
@@ -2668,9 +2680,12 @@ async function drivePanoLoad(
         next = null
         resetPanoRun(run)
         syncPanoProgress(run)
+        panoRestarting.value = true
         continue
       }
       panoResumeFrom.value = null
+      panoRestarting.value = false
+      panoRestartExhausted.value = true
     } else {
       panoResumeFrom.value = result.resume
     }
@@ -2696,6 +2711,8 @@ function finishPanoLoad(run: PanoLoadRun): void {
   panoLoadFailed.value = false
   panoRun = null
   panoResumeFrom.value = null
+  panoRestarting.value = false
+  panoRestartExhausted.value = false
 }
 
 // 装载全景（分节分页整轮：overview → files 逐页 → domain 逐页 → 一次性呈现）；
@@ -2703,6 +2720,8 @@ function finishPanoLoad(run: PanoLoadRun): void {
 async function loadPanorama(root: string): Promise<void> {
   const run = freshPanoRun()
   panoRun = run
+  panoRestarting.value = false
+  panoRestartExhausted.value = false
   // 载入态先行：清旧呈现（决策3——就绪前不呈现部分数据，清单区转专用载入态）
   snapshot.value = null
   decisions.value = null
@@ -2718,6 +2737,8 @@ async function resumePanoLoad(): Promise<void> {
   const run = panoRun
   if (!root || !run || panoResuming.value) return
   panoResuming.value = true
+  panoRestarting.value = false
+  panoRestartExhausted.value = false
   try {
     await drivePanoLoad(root, run, panoResumeFrom.value, 2)
   } finally {
@@ -2861,11 +2882,11 @@ const recognizedTreeInset = `${TREE_INDENT + TREE_DIR_INSET}px`
 const fileFilters = [
   { key: 'all', label: '全部' },
   { key: 'identified', label: '已识别' },
-  { key: 'clueful', label: '有线索' },
+  { key: 'clueful', label: '有线索，未识别' },
   { key: 'plain', label: '无线索' },
   { key: 'pending', label: '待裁决' },
   { key: 'assigned', label: '已赋值' },
-  { key: 'diff', label: '差异标' }
+  { key: 'diff', label: '有重识别差异' }
 ]
 const fileFilter = ref('all')
 
@@ -3153,14 +3174,14 @@ const workHintOf = (rel: string): string => {
     const f = fileByRel.value.get(rel)
     const note = f && f.structNote
     if (note && !note.inImportScope) return '不在单文件作品范围，也未被规则纳入——要导入请写规则'
-    return '不在可选作品域'
+    return '不在可导入的作品范围内'
   }
   const companions = list.filter((w) => workPlacementOf(rel, w.workId) === 'companion').length
   if (companions > 0) {
     const f = fileByRel.value.get(rel)
     const role = f && f.structNote && f.structNote.trackRole ? AGG_TRACK_LABELS[f.structNote.trackRole] || f.structNote.trackRole : ''
     if (role) return `${role}成员；同时是 ${companions} 件作品的说明文件（勾选所在作品即随任务并入）`
-    if (list.length > 1) return `说明文件·扇出到 ${companions} 件作品（勾选任一目标作品即随任务并入）`
+    if (list.length > 1) return `这份说明文件关联 ${companions} 件作品。导入其中任意一件时，会一并导入这份说明文件`
   }
   const imported = importWorkOf(rel)
   if (imported) return imported.selectable ? '' : `${workStateLabel(imported.state)}（整体不可选）`
@@ -3170,7 +3191,7 @@ const workHintOf = (rel: string): string => {
 const workStateLabel = (state: string): string => {
   switch (state) {
     case 'identified': return '已识别'
-    case 'clueful': return '有价值未识别'
+    case 'clueful': return '有线索，未识别'
     case 'plain': return '未识别'
     case 'pending': return '待裁决'
     case 'ignored': return '已忽略'
@@ -3410,7 +3431,7 @@ const incompleteTagsOf = (rel: string, workKey?: string): string[] => {
       const label = structRoleLabel(inc.role)
       const text = inc.kind === 'missing'
         ? `不完整：缺少 ${label}`
-        : `不完整：${label} ${inc.count} 份（上界 ${inc.bound}）`
+        : `不完整：${label} ${inc.count} 份（最多 ${inc.bound} 份）`
       if (!seen.has(text)) {
         seen.add(text)
         out.push(text)
@@ -3510,7 +3531,7 @@ function rowStructTags(f: SnapFile, workKey?: string): RowStructTag[] {
     for (const key of (f.structNote && f.structNote.workKeys) || []) {
       const w = structWorkByKey.value.get(key)
       if (w && w.mainFile !== f.relPath) {
-        out.push({ key: 'note-offmain', kind: 'note-offmain', text: '声明落在非主文件上', title: '本文件带着内容声明但不是这件作品的主文件——主文件上的同类声明作终选，本文件上的只作候补' })
+        out.push({ key: 'note-offmain', kind: 'note-offmain', text: '内容声明不在主文件上', title: '本文件带有内容声明，但不是这件作品的主文件——以主文件上的同类声明为准，本文件上的声明只作备选' })
         break
       }
     }
@@ -4418,8 +4439,8 @@ function openCancelConfirm(): void {
   cancelDialogVisible.value = true
 }
 
-// 帧3「确定取消」：cancelCreate 三态应答——cancelling=已受理（横幅转「正在清理
-// 在途任务…」，帧4 终态经 createDone 事件）；completed=恰好已完成（原子提交点
+// 帧3「确定取消」：cancelCreate 三态应答——cancelling=已受理（横幅转「正在删除
+// 已创建的任务…」，帧4 终态经 createDone 事件）；completed=恰好已完成（原子提交点
 // 已过、未执行取消——风险10，附注呈现并照常收帧6 完成通知）；idle（ok=false 无
 // 在途创建）=终态已先行到达，界面随终态横幅呈现
 async function confirmCancelCreate(): Promise<void> {
@@ -4443,7 +4464,7 @@ async function confirmCancelCreate(): Promise<void> {
 const stateLabel = (state: string): string => {
   switch (state) {
     case 'identified': return '已识别'
-    case 'clueful': return '有价值未识别'
+    case 'clueful': return '有线索，未识别'
     case 'pending': return '待裁决'
     case 'ignored': return '已忽略'
     default: return '未识别'
@@ -4471,9 +4492,9 @@ const sourceLabel = (source: string): string => {
     case 'dir': return '目录'
     case 'filename': return '文件名'
     case 'constant': return '常量'
-    case 'group': return '群组前缀'
-    case 'predicate': return '库内命中'
-    case 'assignment': return '手工赋值'
+    case 'group': return '序列群前缀'
+    case 'predicate': return '库内匹配'
+    case 'assignment': return '手动填写'
     case 'adjudication': return '裁决'
     case 'content': return '伴随说明'
     case 'qna': return '泛化'
@@ -4488,7 +4509,7 @@ const clueLabel = (clue: { kind: string; detail: string }): string => {
     case 'predicate-tag': return `库内标签：${clue.detail}`
     case 'pixiv-id': return `pixiv 形态：${clue.detail}`
     case 'group-prefix': return `集名候选：${clue.detail}`
-    case 'set-name-match': return `集名互证：${clue.detail}`
+    case 'set-name-match': return `与库内作品集同名：${clue.detail}`
     default: return clue.detail
   }
 }
@@ -4918,7 +4939,7 @@ onUnmounted(() => {
   gap: 6px;
 }
 
-/* 转场行（「正在清理在途任务…」在 progress-head 之外，自带字号与配色） */
+/* 转场行（「正在删除已创建的任务…」在 progress-head 之外，自带字号与配色） */
 .li-ws-create-progress .li-ws-progress-phase {
   margin: 0;
   font-size: 13px;

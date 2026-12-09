@@ -55,17 +55,18 @@ export const DIMENSION_OPTIONS: { value: string; label: string }[] = [
 // 查不到不提取（确认非线索）。
 export const FROM_OPTIONS: { value: string; label: string }[] = [
   { value: 'capture', label: '捕获组' },
-  { value: 'scan', label: '贪婪识别（库内确认）' },
+  { value: 'scan', label: '库内比对（查到才采用）' },
   { value: 'parentDir', label: '目录名（父目录）' },
-  { value: 'ancestorDir', label: '目录名（锚定命中层）' },
-  { value: 'groupPrefix', label: '群组前缀' },
+  { value: 'ancestorDir', label: '目录名（匹配条件命中的那层）' },
+  { value: 'groupPrefix', label: '序列群公共前缀' },
   { value: 'constant', label: '常量' },
-  { value: 'predicate', label: '谓词命中' },
-  { value: 'adjudication', label: '裁决常量' },
-  // 作用域附件捕获（剧本2·裁决②）：值取自本规则目录行供给方（refScope 附件
-  // 所引纯目录规则）上半声明的捕获槽；选中后出现「供给方·占位词」下拉——
-  // 选项按供给方顺序分组列出
-  { value: 'refCapture', label: '供给方捕获' }
+  { value: 'predicate', label: '匹配条件命中' },
+  { value: 'adjudication', label: '裁决常量',
+    // 作用域附件捕获（剧本2·裁决②）：值取自本规则目录行「引用目录规则」所引
+    // 目录规则（refScope 附件）上半声明的捕获值；选中后出现「被引用规则·占位词」
+    // 下拉——选项按被引用规则顺序分组列出
+  },
+  { value: 'refCapture', label: '被引用规则的捕获值' }
 ]
 
 // 贪婪识别（帧-05 收敛）：可扫描维度（LibraryIndex 有集合者）与扫描范围。
@@ -73,16 +74,16 @@ export const FROM_OPTIONS: { value: string; label: string }[] = [
 export const SCAN_DIMENSIONS = ['author', 'tag']
 export const SCAN_SCOPE_OPTIONS: { value: string; label: string }[] = [
   { value: 'path', label: '文件名+各级目录名' },
-  { value: 'uncovered', label: '仅上半未覆盖片段' }
+  { value: 'uncovered', label: '仅模板未覆盖的片段' }
 ]
 
 // 合成策略：角色绑定的来源类别（sourceKinds）与维度策略。
 export const SOURCE_KIND_OPTIONS: { value: string; label: string }[] = [
-  { value: 'dir', label: '目录策展' },
+  { value: 'dir', label: '目录规则声明' },
   { value: 'filename', label: '文件名解析' },
   { value: 'constant', label: '常量声明' },
-  { value: 'group', label: '群组分析' },
-  { value: 'predicate', label: '谓词命中' },
+  { value: 'group', label: '序列群分析' },
+  { value: 'predicate', label: '匹配条件命中' },
   { value: 'assignment', label: '会话赋值' },
   { value: 'adjudication', label: '裁决声明' }
 ]
@@ -243,17 +244,17 @@ export interface CondxRowForm {
 // 标签、作者和集名可以在重复单位中取多值，例如 {{标签}+;_}。
 // 多值位置只供提取动作引用。
 export const CONDX_VOCAB: { word: string; group: string; cls: 'lazy' | 'digit' | 'alnum'; refable: boolean; note: string }[] = [
-  { word: '作者', group: 'author', cls: 'lazy', refable: true, note: '贪婪取词（.+），相邻须有分隔文字；可带量词 +/*（{{作者}+;_} 一类重复段）' },
-  { word: '集名', group: 'setname', cls: 'lazy', refable: true, note: '贪婪取词；{集名} 一位盖段组合；可带量词 +/*（{{集名}*;_} 一类重复段）' },
-  { word: '标题', group: 'title', cls: 'lazy', refable: true, note: '贪婪取词' },
-  { word: '标签', group: 'tag', cls: 'lazy', refable: true, note: '贪婪取词；可带量词 +/*（{{标签}+;_} 一类重复段）' },
-  { word: '作品标识', group: 'work', cls: 'lazy', refable: true, note: '聚合标识专用取值词根（普通命名捕获槽，旧词 {作品} 为别名书写）：聚合条件行模板用它捕获标识值，如 {作品标识}.{任意} 配扩展名谓词 .srt；不可与 {作品号} 同模板并用' },
+  { word: '作者', group: 'author', cls: 'lazy', refable: true, note: '取到段内最长的文字（.+）；相邻须有分隔文字；可带量词 +/*，如 {{作者}+;_}（重复段一次取多值）' },
+  { word: '集名', group: 'setname', cls: 'lazy', refable: true, note: '取到段内最长的文字；写 {集名} 一位即可整段概括；可带量词 +/*，如 {{集名}*;_}（重复段一次取多值）' },
+  { word: '标题', group: 'title', cls: 'lazy', refable: true, note: '取到段内最长的文字' },
+  { word: '标签', group: 'tag', cls: 'lazy', refable: true, note: '取到段内最长的文字；可带量词 +/*，如 {{标签}+;_}（重复段一次取多值）' },
+  { word: '作品标识', group: 'work', cls: 'lazy', refable: true, note: '作品标识取值占位词（普通占位词，旧词 {作品} 为别名书写）：作品规则的轨行模板用它捕获作品标识，如 {作品标识}.{任意} 配「扩展名是」条件 .srt；不可与 {作品号} 同模板并用' },
   { word: '序号', group: 'seq', cls: 'alnum', refable: true, note: '字母数字类（[0-9A-Za-z]+）：纯数字照常命中，字母序号（1a/1b）整词命中' },
   { word: '作品号', group: 'workid', cls: 'alnum', refable: true, note: '字母数字类（[0-9A-Za-z]+）：pixiv 作品号/BV 号等编号段整词捕获' },
   { word: '日期', group: 'date', cls: 'digit', refable: true, note: '数字类（[0-9]+，YYYYMMDD 等）' },
-  { word: '描述', group: 'description', cls: 'lazy', refable: true, note: '作品描述维度取值词（贪婪取词）：提取动作接「描述」维度（多值时创建期取首个）' },
-  { word: '公共段', group: 'key', cls: 'lazy', refable: true, note: '公共部分白段词：不接元数据维度、只圈住公共部分文本；成套键=全部非序号必选捕获按序拼接；仅序列模板、单次、不可带问号' },
-  { word: '任意', group: 'any', cls: 'lazy', refable: false, note: '吞位词：不产出声明、可重复出现' }
+  { word: '描述', group: 'description', cls: 'lazy', refable: true, note: '作品描述的取值占位词（取到段内最长的文字）：提取动作接「描述」维度（多值时创建期取首个）' },
+  { word: '公共段', group: 'key', cls: 'lazy', refable: true, note: '公共部分占位词：不接元数据维度，只圈住各件公共相同的文本；归组键=除 {序号} 外全部必选占位词按顺序拼接；仅用于序列模板、只能出现一次、不可带问号' },
+  { word: '任意', group: 'any', cls: 'lazy', refable: false, note: '只匹配不取值：不产出声明、可重复出现' }
 ]
 
 // 旧词别名（旧词 → 英文组名）：{键} 为 {公共段}、{作品} 为 {作品标识} 的旧
@@ -276,9 +277,9 @@ export function condxVocabOf(word: string): { word: string; group: string; cls: 
 // 目标三分三卡（R3）：note=范围语义说明小字（卡片小字与悬停提示同源消费——
 // 卡片与 title 用同一常量）。
 export const CONDX_TARGETS: { value: 'file' | 'dir' | 'seq'; label: string; note: string }[] = [
-  { value: 'file', label: '文件名', note: '按格式匹配文件名(不含扩展名)命中的满足格式的每个文件' },
-  { value: 'dir', label: '目录名', note: '按格式匹配任一层祖先目录名——整个子树都算(不限直接父目录)；层级表达属目录行：段间「/」=下一级目录、「//」=之下任意层、「/{2}」=隔2级（如 Artist[{作者}]/{集名} 自上而下逐级）' },
-  { value: 'seq', label: '序列', note: '文件名按模板成套—成套键=全部非序号捕获按序拼接（可选词位不进键）；同键≥2才算、落单不算、不跨目录' }
+  { value: 'file', label: '文件名', note: '按「文件名格式」匹配文件名（不含扩展名），符合条件的每个文件都命中' },
+  { value: 'dir', label: '目录名', note: '按「目录名格式」匹配任意一层目录名——整个子树都参与（不限直接父目录）；层级写在目录行里：段间「/」=下一级目录、「//」=之下任意层、「/{2}」=隔 2 级（如 Artist[{作者}]/{集名} 自上而下逐级）' },
+  { value: 'seq', label: '序列', note: '编号文件组成一套——归组键=除 {序号} 外全部占位词按顺序拼接（可缺席的片段不进键）；同键 ≥2 个文件才算一套、落单不算、不跨目录' }
 ]
 
 // 终结谓词封闭集（与内核 attachAllowed 镜像）：needs 列出必填字段族。
@@ -289,22 +290,22 @@ export const CONDX_ATTACH_OPTIONS: Record<string, { value: string; label: string
   file: [
     { value: 'fileExt', label: '扩展名是', needs: ['value'] },
     { value: 'fileSizeMin', label: '文件大小 ≥N KB', needs: ['count'] },
-    { value: 'parentFormat', label: '父目录名按模板', needs: ['tpl'] },
+    { value: 'parentFormat', label: '父目录名按格式匹配', needs: ['tpl'] },
     { value: 'parentContains', label: '父目录名含词', needs: ['word'] }
   ],
   dir: [
-    { value: 'childrenAllFormat', label: '里面全部子女按模板', needs: ['tpl', 'count'] },
-    { value: 'childrenAtLeastN', label: '里面至少 N 个子女按模板', needs: ['tpl', 'count'] },
+    { value: 'childrenAllFormat', label: '里面全部文件按格式匹配', needs: ['tpl', 'count'] },
+    { value: 'childrenAtLeastN', label: '里面至少 N 个文件按格式匹配', needs: ['tpl', 'count'] },
     { value: 'childDirCount', label: '子目录数 ≥N', needs: ['count'] },
-    { value: 'childTypeIs', label: '子女类型是', needs: ['types'] },
-    { value: 'parentFormat', label: '父目录名按模板', needs: ['tpl'] },
+    { value: 'childTypeIs', label: '里面文件的类型是', needs: ['types'] },
+    { value: 'parentFormat', label: '父目录名按格式匹配', needs: ['tpl'] },
     { value: 'parentContains', label: '父目录名含词', needs: ['word'] },
-    { value: 'refScope', label: '位于此目录下', needs: ['refRule', 'gap'] }
+    { value: 'refScope', label: '引用目录规则', needs: ['refRule', 'gap'] }
   ],
   seq: [
     { value: 'seqMinLength', label: '序列长度 ≥N', needs: ['count'] },
     { value: 'seqMemberType', label: '成员类型是', needs: ['types'] },
-    { value: 'parentFormat', label: '父目录名按模板', needs: ['tpl'] },
+    { value: 'parentFormat', label: '父目录名按格式匹配', needs: ['tpl'] },
     { value: 'parentContains', label: '父目录名含词', needs: ['word'] }
   ]
 }
@@ -343,9 +344,9 @@ export const CONDX_TYPE_OPTIONS = ['image', 'video', 'document', 'archive']
 
 // 值校验类别（R6 三选一）与 library 名单维度。
 export const CONDX_BADGE_KINDS: { value: 'library' | 'equal' | 'constant'; label: string; needs: string[] }[] = [
-  { value: 'library', label: '在库名单', needs: ['dim'] },
+  { value: 'library', label: '库内已有值', needs: ['dim'] },
   { value: 'equal', label: '与另一行的占位词相等', needs: ['againstRow', 'againstPh'] },
-  { value: 'constant', label: '= 常量', needs: ['value'] }
+  { value: 'constant', label: '等于固定值', needs: ['value'] }
 ]
 export const CONDX_BADGE_DIMS = ['author', 'tag', 'collection']
 
@@ -355,19 +356,19 @@ export const CONDX_EXAMPLES: { name: string; template: string; target: 'file' | 
   { name: '【作者】标题', template: '【{作者}】{标题}', target: 'file', description: '方括号命名惯例' },
   { name: '作者 - 标题', template: '{作者} - {标题}', target: 'file', description: '连字符分隔（惰性取首个分隔位）' },
   { name: 'pixiv 页级', template: '{作品号}_p{序号}', target: 'file', description: '作品号字母数字类（[0-9A-Za-z]+）+ _p 页号' },
-  { name: '序列成套', template: '{公共段}_{序号}', target: 'seq', description: '{公共段} 为公共部分白段词（不接元数据维度，只圈住公共部分文本）；成套判定键=全部非序号捕获按序拼接，同键 ≥2 件即归入同一作品集。{序号} 为序号位（序号词字母数字类）' },
-  { name: '序列成套·可选变化段', template: '{集名} - {序号}.{{标题}?}(Av{作品号},P{序号})', target: 'seq', description: '序列主体行的可选词位：{{标题}?} 逐件变化（如分P 标题）、不进成套键——成套键=集名+作品号（{序号} 两写时位2 也不进键）；该段缺席的成员照常入套（标题无声明）。须保留至少一个必选的非序号取值词（或 {公共段}），全部可选的序列模板会被拒绝' },
+  { name: '序列成套', template: '{公共段}_{序号}', target: 'seq', description: '{公共段} 为公共部分的占位词（不接元数据维度，只圈住各件公共相同的文本）；归组键=除 {序号} 外的全部必选占位词按顺序拼接，同键 ≥2 件即归入同一作品集——{序号} 与可缺席的片段不参与比较。{序号} 为编号位（字母数字类）' },
+  { name: '序列成套·可选变化段', template: '{集名} - {序号}.{{标题}?}(Av{作品号},P{序号})', target: 'seq', description: '序列主体行的可选片段：{{标题}?} 逐件变化（如分P 标题）、不参与比较——归组键=集名+作品号（{序号} 第二次出现也不参与）；该片段缺席的成员照常归入同一作品集（标题不取值）。须保留至少一个必选的非序号占位词（或 {公共段}），全部可缺的序列模板会被拒绝' },
   { name: '目录层作者', template: 'Artist[{作者}]', target: 'dir', description: '剥壳惯例：字面括号 + 作者词' },
   { name: '首组内名', template: '[{标签}]{任意}', target: 'dir', description: '多组括号目录名取首组内名、尾段吞掉（单组整名同样命中）' },
   { name: '括号标签×N', template: '{[{标签}]+; }', target: 'file', description: '方括号组连续出现一至多组、每组内名各取一标签（示例 [中国翻訳] [DL版] 两组双值；{[{标签}]*; } 形态零组亦命中）。每组各取一值用本词条、只取第一组内名其余吞掉用「首组内名」' },
   { name: '连写标签×N（指定分隔）', template: '{{标签}+;_}', target: 'file', description: '下划线分隔连写标签各取一值（a_b_c 三值、ab 不拆）。方括号包裹的标签组请用『括号标签×N』词条' },
-  { name: '任意段吞位', template: '{标题}_{任意}', target: 'file', description: '{任意} 吞掉标题之后的一切' },
-  { name: '可选分隔', template: '[{作者}]{ ?}{集名}', target: 'file', description: '可选分隔字面 { ?} 表示可缺席的字面空格：一条规则通吃 [{作者}]{集名} 与 [{作者}] {集名} 两形态（两侧至少一侧须有字面锚）' },
-  { name: '可选作者组', template: '{[{作者}]?} {集名}', target: 'file', description: '可选词位：{[{作者}]?} 的方括号组整组可缺席、在场时单值可引用；缺席形态需保留包裹组后的字面空格' },
+  { name: '任意段吞位', template: '{标题}_{任意}', target: 'file', description: '{任意} 只匹配不取值（不产出声明、可重复出现）：标题之后的一切（如尾部码）整体忽略，不影响其他占位词取值' },
+  { name: '可选分隔', template: '[{作者}]{ ?}{集名}', target: 'file', description: '可选分隔：{ ?} 表示可缺席的一个空格——一条规则同时匹配 [{作者}]{集名} 与 [{作者}] {集名} 两形态（两侧至少一侧要有固定文字）。? 作用于花括号内的完整片段；省略空格后，作者和集名仍由右方括号分开' },
+  { name: '可选作者组', template: '{[{作者}]?} {集名}', target: 'file', description: '可选片段：{[{作者}]?} 的方括号组整组可缺席、在场时取一个作者；缺席时需保留组后的那个空格' },
   { name: '多处标签', template: '({标签})[{作者}]{集名}{ ?}{[{标签}]+; }', target: 'file', description: '同占位词多次出现（位次分立）：圆括号内为位1「标签」、尾部方括号组为位2「标签·第2处」（重复段多值），各处独立产出与引用' },
-  { name: '分P 双标题', template: '{标题} - {序号}.{标题}(Av{作品号},P{序号})', target: 'file', description: 'bilibili 分P 形态：投稿标题（位1 标题）与 P标题（位2 标题）各自独立取值、序号双写同理；作品号为字母数字类，Av 前缀后的编号整词捕获（BV 号形态同理，无需拆字面前缀）' },
-  { name: '描述括号段', template: '{标题}({描述})', target: 'file', description: '{描述} 为作品描述维度取值词：括号内简介段整词捕获，提取动作接「描述」维度（多值时创建期取首个）' },
-  { name: '聚合标识（带锚形态）', template: '{作品标识}.{任意}', target: 'file', description: '聚合规则的条件行示例：{作品标识} 为聚合标识专用取值词根（命名捕获槽可用词，旧词 {作品} 为其别名、书写合法），`.` 字面锚+{任意} 吞掉语言段——配扩展名谓词 .srt 时 ep01.zh.srt 的标识取 ep01。须写带锚形态而非裸 {作品标识}（无锚时语言段并进标识、同作不同名不可并组）；扩展名由扩展名谓词承载、不写进模板（{作品标识}.srt 一类把扩展名写进模板的形态不命中）' }
+  { name: '分P 双标题', template: '{标题} - {序号}.{标题}(Av{作品号},P{序号})', target: 'file', description: 'bilibili 分P 形态：投稿标题（{标题} 第 1 次出现）与 P标题（{标题} 第 2 次出现）各自独立取值、{序号} 写两次同理；作品号为字母数字类，Av 前缀后的编号整词捕获（BV 号形态同理，无需额外拆分前缀）' },
+  { name: '描述括号段', template: '{标题}({描述})', target: 'file', description: '{描述} 为作品描述的取值占位词：括号内简介段整段捕获，提取动作接「描述」维度（多值时创建期取首个）' },
+  { name: '作品标识（带固定文字锚）', template: '{作品标识}.{任意}', target: 'file', description: '作品规则的条件行示例：{作品标识} 捕获作品标识（普通占位词，旧词 {作品} 为其别名、书写合法），`.` 固定文字+{任意} 吞掉语言段——配「扩展名是」条件 .srt 时 ep01.zh.srt 的标识取 ep01。须写成 {作品标识}.{任意} 这类带固定文字锚的形态而非裸 {作品标识}（无锚时语言段并进标识、同一作品的不同文件名归不到一起）；扩展名由「扩展名是」条件承载、不写进模板（{作品标识}.srt 一类把扩展名写进模板的形态不命中）' }
 ]
 
 export interface TemplateChip {
@@ -403,7 +404,7 @@ export function parseCondxFormSyntax(tpl: string, target?: 'file' | 'dir' | 'seq
       let reason = ''
       if ((target === 'file' || target === 'dir') && group === 'key') reason = `占位词 {${slot.word}} 仅可用于序列模板`
       else if (target === 'seq' && !slot.required && (group === 'key' || (group === 'seq' && n === 1))) {
-        reason = `占位词 {${slot.word}} 必须在所有候选路径上参与匹配`
+        reason = `占位词 {${slot.word}} 必须在所有候选路径（「|」的每一条分支）上都参与匹配`
       } else if (target === 'seq' && slot.repeat) reason = '序列模板不支持重复取值'
       else if ((group === 'work' && counts.has('workid')) || (group === 'workid' && counts.has('work'))) {
         reason = '{作品标识} 与 {作品号} 不可在同一模板使用'
@@ -416,7 +417,7 @@ export function parseCondxFormSyntax(tpl: string, target?: 'file' | 'dir' | 'seq
       if (!counts.has('seq')) return { error: '匹配模板第 1 个字符：序列模板须包含 {序号}' }
       const optional = slots.find((slot) => !slot.required)
       if (optional && !slots.some((slot) => slot.required && condxVocabOf(slot.word)!.group !== 'seq')) {
-        return { error: `匹配模板第 ${optional.pos} 个字符：序列成员格式的成套键为空：可选词位不参与成套键，{序号} 之外须至少保留一个必选取值词（或 {公共段}）` }
+        return { error: `匹配模板第 ${optional.pos} 个字符：序列成员格式的成套键为空：可缺席的片段不参与比较，{序号} 之外须至少保留一个必选占位词（或 {公共段}）` }
       }
     }
     return { slots, groups }
@@ -506,7 +507,7 @@ export function splitDirTplSegments(tpl: string): DirTplSegmentsForm {
         const digits = text.slice(j + 1, m)
         const n = Number(digits)
         if (n < 1 || BigInt(digits) > 9223372036854775807n) {
-          return invalid(`目录模板层距记号 /{${digits}} 无效：层距须为 ≥1 的整数（紧邻写 /、之下任意层写 //）`)
+          return invalid(`目录模板「/{${digits}}」写法无效：N 须为 ≥1 的整数（紧邻写 /、之下任意层写 //）`)
         }
         gap = { any: false, n }
         k = m + 1
@@ -566,9 +567,9 @@ export function refScopeGapWord(minCount: number | undefined): string {
 //「位于规则 X 之下（…）」——与后端 refScopeAssertPhrase 同源。
 export function refScopeAssertPhrase(attach: CondxAttachForm, labelOf?: (ruleId: string) => string): string {
   const gap = refScopeGapWord(attach.minCount)
-  if ((attach.value || '') === REFSCOPE_LIBRARY_ROOT) return `位于库根之下（${gap}）`
+  if ((attach.value || '') === REFSCOPE_LIBRARY_ROOT) return `须位于库根之下（${gap}）`
   const id = attach.value || '?'
-  return labelOf ? `位于「${labelOf(id)}」之下（${gap}）` : `位于规则 ${id} 之下（${gap}）`
+  return labelOf ? `须位于「${labelOf(id)}」匹配到的目录之下（${gap}）` : `须位于规则 ${id} 匹配到的目录之下（${gap}）`
 }
 
 // 一条目录行的全部作用域附件直译句（按附加条件序以「 · 」并列；非目录行恒空）。
@@ -965,8 +966,8 @@ export function condxMoveBlockReason(root: CondxRowForm[], list: CondxRowForm[],
       const selfNo = map[f.row]
       if (refNo !== undefined && selfNo !== undefined && refNo >= selfNo) {
         return dir === 'up'
-          ? '上移会使"与另一行相等"校验引用的行晚于本行——请先调整该值校验'
-          : '下移会使"与另一行相等"校验引用的行晚于本行——请先调整该值校验'
+          ? '上移会使「与另一行的占位词相等」检查引用的行晚于本行——请先调整这条检查'
+          : '下移会使「与另一行的占位词相等」检查引用的行晚于本行——请先调整这条检查'
       }
     }
   }
@@ -976,7 +977,7 @@ export function condxMoveBlockReason(root: CondxRowForm[], list: CondxRowForm[],
 // 摘要段带计数的行概要（值校验/附加条数缀于内容概要后；内容概要内已含
 // 多段直译句与作用域附件句）。
 function condxSummaryBrief(condx: CondxForm, labelOf?: (ruleId: string) => string): string {
-  const badges = (condx.badges || []).length ? ` ·${(condx.badges || []).length} 项值校验` : ''
+  const badges = (condx.badges || []).length ? ` ·${(condx.badges || []).length} 项值检查` : ''
   const attach = (condx.attach || []).length ? ` ·${(condx.attach || []).length} 条附加` : ''
   return `${condxRowBrief(condx, labelOf)}${badges}${attach}`
 }
@@ -1030,10 +1031,10 @@ function condxRowsShapeErrorAt(rows: CondxRowForm[], base: number): string {
     const group = Array.isArray(row.group) ? row.group : null
     if (group) {
       if (row.condition || group.length === 0) {
-        return `第 ${i + 1} 行须为条件行或括号子组之一（非空）`
+        return `第 ${i + 1} 行须为条件行或条件组之一（非空）`
       }
       const inner = condxRowsShapeErrorAt(group, base + prefix)
-      if (inner) return `第 ${base + prefix + 1} 行子组: ${inner}`
+      if (inner) return `第 ${base + prefix + 1} 行条件组: ${inner}`
       prefix += condxFlatRows(group).length
     }
   }
@@ -1164,22 +1165,22 @@ export function condxRowError(rowNum: number, condx: CondxForm | null | undefine
   const allowed = (CONDX_ATTACH_OPTIONS[target] || []).map((o) => o.value)
   const placeholders = condxRowPlaceholders(condx)
   for (const a of condx.attach || []) {
-    if (allowed.indexOf(a.kind) < 0) return `终结谓词「${a.kind}」不适用于${target === 'file' ? '文件名' : target === 'dir' ? '目录名' : '序列'}目标`
+    if (allowed.indexOf(a.kind) < 0) return `附加条件「${a.kind}」不适用于${target === 'file' ? '文件名' : target === 'dir' ? '目录名' : '序列'}目标`
     // 作用域附件（refScope）：来源值（供给方规则 ID 或库根 sentinel）非空 +
     // 层距值域（0=任意深度、1=紧邻、N≥2 显式隔 N 级——与内核 validateCondx
     // 同口径同文案方向）。缺省=库根后不再有未选态（sentinel 恒合法），空值
     // 仅为 JSON 手写兜底。
     if (a.kind === 'refScope') {
-      if (!(a.value || '').trim()) return '附加条件「位于此目录下」须选择来源'
+      if (!(a.value || '').trim()) return '附加条件「引用目录规则」须先选择要引用的目录规则'
       const n = a.minCount == null ? 1 : a.minCount
-      if (!(n === 0 || n === 1 || n >= 2)) return '附加条件「位于此目录下」（refScope）的层距无效（0=任意深度、1=紧邻、N≥2=隔 N 级）'
+      if (!(n === 0 || n === 1 || n >= 2)) return '附加条件「引用目录规则」（refScope）的层距无效（0=之下任意层、1=紧邻下一级、N≥2=隔 N 级）'
       continue
     }
     const opt = (CONDX_ATTACH_OPTIONS[target] || []).find((o) => o.value === a.kind)
     for (const need of opt ? opt.needs : []) {
       if (need === 'tpl') {
         const error = condxTemplateError(a.tpl || '')
-        if (error) return `附加条件的迷你模板：${error}`
+        if (error) return `附加条件的模板片段：${error}`
       }
       if (need === 'word' && !(a.word || '').trim()) return `附加条件的包含词为空`
       if (need === 'count' && !(a.minCount && a.minCount > 0)) return `附加条件的数量门槛须 ≥1`
@@ -1189,18 +1190,18 @@ export function condxRowError(rowNum: number, condx: CondxForm | null | undefine
   }
   for (const b of condx.badges || []) {
     if (!badgePlaceholderInRow(placeholders, b.placeholder, b.occur)) {
-      return `值校验占位词「{${b.placeholder || '?'}${b.occur && b.occur > 1 ? `·第${b.occur}处` : ''}}」不在本行模板中`
+      return `值检查引用的占位词「{${b.placeholder || '?'}${b.occur && b.occur > 1 ? `·第${b.occur}处` : ''}}」不在本行模板中`
     }
     if (b.kind === 'library') {
-      if (CONDX_BADGE_DIMS.indexOf(b.dim || '') < 0) return '在库名单值校验须选择维度（作者/标签/作品集）'
+      if (CONDX_BADGE_DIMS.indexOf(b.dim || '') < 0) return '「库内已有值」检查须选择维度（作者/标签/作品集）'
     } else if (b.kind === 'equal') {
       const against = flat.find((f) => f.row === b.againstRow)
-      if (!against || against.row >= rowNum) return '相等值校验须引用更早的行'
+      if (!against || against.row >= rowNum) return '「与另一行的占位词相等」检查须引用更早的行'
       if (!badgePlaceholderInRow(condxRowPlaceholders(against.condx), b.againstPh, b.againstOccur)) {
-        return `相等值校验的对方占位词「{${b.againstPh || '?'}${b.againstOccur && b.againstOccur > 1 ? `·第${b.againstOccur}处` : ''}}」不在第 ${b.againstRow} 行模板中`
+        return `「与另一行的占位词相等」检查的另一行占位词「{${b.againstPh || '?'}${b.againstOccur && b.againstOccur > 1 ? `·第${b.againstOccur}处` : ''}}」不在第 ${b.againstRow} 行模板中`
       }
     } else if (b.kind === 'constant') {
-      if (!(b.value || '').trim()) return '常量值校验的值为空'
+      if (!(b.value || '').trim()) return '「等于固定值」检查的值为空'
     }
   }
   return ''
@@ -1559,16 +1560,16 @@ export function aggRoleDisplay(spec: AggTypeSpec, role: string): string {
   return aggRoleRequired(spec, role) ? `${aggRoleLabel(role)}（必含）` : aggRoleLabel(role)
 }
 
-// 类型可用轨清单行：「类型「X」的可用轨：a（必含）· b · c」（角色按规约序）。
+// 类型可包含的文件清单行：「类型「X」可包含的文件：a（必含）· b · c」（角色按规约序）。
 export function aggAvailableTracksText(spec: AggTypeSpec): string {
   const roles = (spec.roles || []).map((r) => (r ? aggRoleDisplay(spec, r.storeType) : '')).filter((s) => s)
-  return `类型「${aggTypeLabel(spec.resourceType)}」的可用轨：${roles.join(' · ')}`
+  return `类型「${aggTypeLabel(spec.resourceType)}」可包含的文件：${roles.join(' · ')}`
 }
 
 // 标识部分的下拉显示词：群键保留名显示「群键」，其余按组名反查词条（含位次化
 // 组名「词·第N处」）。
 export function aggIdentityWordOf(capture: string): string {
-  return capture === AGG_GROUP_KEY_CAPTURE ? '群键' : condxGroupWordOf(capture)
+  return capture === AGG_GROUP_KEY_CAPTURE ? '旧版序列标识' : condxGroupWordOf(capture)
 }
 
 // 常见扩展名集（小写带点形）：文件轨行「模板尾部误写扩展名」识别白名单的基底
@@ -1709,8 +1710,8 @@ export function structureIdentityAdjacentHint(parts: StructureIdentityPartForm[]
 // 轨卡只读出现约束徽标（✚3，图三种形态；由类型规约 min/max 推导——max=0 表示
 // 不限，主程序规约口径）。
 export function structureTrackBoundText(min: number, max: number): string {
-  if (min >= 1) return max === 1 ? '必须在场 · 恰一' : '必须在场 · 一到多'
-  return max === 1 ? '可选 · 零或一' : '可选 · 零到多'
+  if (min >= 1) return max === 1 ? '必须包含 · 恰好一份' : '必须包含 · 一份或更多'
+  return max === 1 ? '可选 · 至多一份' : '可选 · 数量不限'
 }
 
 // 轨行声明面内的裸捕获组名集（与内核 structureRowCaptures 同口径：逐叶行收集
@@ -1797,7 +1798,7 @@ export function workStructureToSave(form: WorkStructureForm): WorkStructureSave 
 export function workStructureFormErrors(form: WorkStructureForm, types: AggTypeSpec[]): string[] {
   const errs: string[] = []
   if (!form.workType) {
-    errs.push('作品类型未选择（类型先行：类型规约决定可用轨与角色基数）')
+    errs.push('作品类型未选择（先选类型：类型决定可包含哪些文件及各需几份）')
     return errs
   }
   const spec = aggTypeSpecOf(types, form.workType)
@@ -1811,20 +1812,20 @@ export function workStructureFormErrors(form: WorkStructureForm, types: AggTypeS
     const roleSpec = (spec.roles || []).find((r) => r && r.storeType === track.role)
     const required = !!roleSpec && roleSpec.min >= 1
     if (required && !track.rows.length) {
-      errs.push(`必含轨「${label}」必须填匹配模式`)
+      errs.push(`必含的「${label}」文件须至少写一行匹配条件`)
       continue
     }
     // 留空轨不参与：标识有否不论（落档不收该轨）
     if (!track.rows.length) continue
     const rowErr = condxRowsError(track.rows)
-    if (rowErr) errs.push(`轨「${label}」${rowErr}`)
+    if (rowErr) errs.push(`「${label}」文件${rowErr}`)
     // 模板尾内联扩展名守卫（与元数据/聚合两面同口径——结构行的后端保存校验不查
     // 此形态，前端闸补齐防静默死行）
     const extErr = condxFileRowInlineExtError(track.rows)
-    if (extErr) errs.push(`轨「${label}」${extErr}`)
+    if (extErr) errs.push(`「${label}」文件${extErr}`)
     // 参与的轨标识非空（自决校验口径：留空=挂不上，保存拦截）
     if (!(track.identity || []).length) {
-      errs.push(`轨「${label}」没有标识，挂不上任何作品（标识取本轨模板里的占位词拼接，可含字面项与{所在目录}）`)
+      errs.push(`「${label}」文件没有标识，挂不上任何作品（标识取本类文件模板里的占位词拼接，可含固定文字与{所在目录}）`)
     } else {
       structureIdentityPartFormErrors(`轨「${label}」的标识`, track.identity, errs)
       // 占位词须在本轨模板里声明过、{所在目录} 保留名免声明（决策19；与内核
@@ -1870,9 +1871,9 @@ export type WorksetGroupingMode = 'seqKey' | 'directory' | 'manual'
 
 // 「按什么归成一集」下拉三选一（✚19 图逐字：序列群键 · 所属目录 · 手动拼接）。
 export const WORKSET_GROUPING_OPTIONS: { value: WorksetGroupingMode; label: string }[] = [
-  { value: 'seqKey', label: '序列群键' },
-  { value: 'directory', label: '所属目录' },
-  { value: 'manual', label: '手动拼接' }
+  { value: 'seqKey', label: '编号文件组' },
+  { value: 'directory', label: '所在目录' },
+  { value: 'manual', label: '自定义拼接' }
 ]
 
 // 成套范围（✚20 决策24，seqKey 选法专属落档——内核 StructureGrouping.Scope
@@ -2272,7 +2273,7 @@ function worksetCeFormErrors(form: WorksetStructureForm, declared: Set<string>, 
     const equal = ((note.link && note.link.equal) || []).filter((row) => (row || []).length > 0)
     const sameDirectory = !!(note.link && note.link.sameDirectory)
     if (!equal.length && !sameDirectory) {
-      errs.push(`${label}缺少对上条件（link）：至少写一条拼接行（说明文件这侧拼出的值＝本集的值），或勾「还要求与集的成员在同一目录」`)
+      errs.push(`${label}缺少对上条件（link）：至少写一条拼接行（说明文件这侧拼出的值＝当前作品集的标识），或勾「还要求与集的成员在同一目录」`)
     } else {
       const caps = structureRowCaptureCountsOf(note.sourceRows)
       equal.forEach((parts, ei) => {
@@ -2342,7 +2343,7 @@ export function worksetStructureFormErrors(form: WorksetStructureForm): string[]
   const errs: string[] = []
   const rows = form.memberRows || []
   if (!rows.length) {
-    errs.push('作品集规则缺少成员条件：先在「成员作品」区给成员作品的主文件写至少一行匹配模式')
+    errs.push('作品集规则缺少成员条件：先在「成员作品」区给成员作品的主文件写至少一行匹配条件')
     return errs
   }
   const rowErr = condxRowsError(rows)
@@ -2360,25 +2361,25 @@ export function worksetStructureFormErrors(form: WorksetStructureForm): string[]
   }
   if (mode === 'seqKey') {
     const haveSeq = condxFlatRows(rows).some((f) => f.condx && f.condx.target === 'seq')
-    if (!haveSeq) errs.push('归集依据选了序列群键（seqKey），成员条件里没有序列行（须含序列行才能取这一套的群键）')
+    if (!haveSeq) errs.push('分组方式选了编号文件组（seqKey），成员条件里没有序列行（须含序列行才能取分组键）')
     // 成套范围「跨目录成套」而序列行模板只有 {序号} 时键恒空，保存拦（✚20 决策24
     // ——文案照内核拒绝文案，去规则名前缀；编辑面单一成员条件组=第 1 组）
     const scope = form.grouping ? form.grouping.scope || '' : ''
     if (scope === 'crossDir') {
       for (const f of condxFlatRows(rows)) {
         if (f.condx && f.condx.target === 'seq' && structureSeqRowKeyless(f.condx)) {
-          errs.push(`第 1 个成员条件的第 ${f.row} 行序列行模板只有 {序号}（除 {序号} 外无必选取值词），选「跨目录成套」没有可用的键：请在序列行模板里保留 {序号} 以外的必选取值词，或改选缺省的「同目录内成套」`)
+          errs.push(`第 1 个成员条件的第 ${f.row} 行序列行模板只有 {序号}（除 {序号} 外无必选占位词），选「跨目录成套」没有可用的键：请在序列行模板里保留 {序号} 以外的必选占位词，或改选缺省的「同目录内成套」`)
         }
       }
     }
   } else if (mode === 'manual') {
     const parts = structureIdentityPartsOf(form.grouping.parts)
     if (!parts.length) {
-      errs.push('归集依据选了手动拼接（manual），缺少拼接项（parts）：点「+ 加一项」从成员条件里的占位词拼起')
+      errs.push('分组方式选了自定义拼接（manual），缺少拼接项（parts）：点「+ 加一项」从成员条件里的占位词拼起')
     } else {
-      // 归集依据的占位词不豁免 {所在目录}（保留名的目录取值由「所属目录」选法
+      // 归集依据的占位词不豁免 {所在目录}（保留名的目录取值由「所在目录」选法
       // 承担——决策20），声明面=成员条件行
-      structureIdentityPartFormErrors('归集依据', parts, errs)
+      structureIdentityPartFormErrors('分组方式', parts, errs)
       for (const p of parts) {
         if (p && p.capture && !declared.has(p.capture)) {
           errs.push(`归集依据占位词 {${structureIdentityWordOf(p.capture)}} 未在成员条件中声明过（候选项只列成员条件里出现过的占位词）`)
@@ -2393,7 +2394,7 @@ export function worksetStructureFormErrors(form: WorksetStructureForm): string[]
     structureIdentityPartFormErrors('集名', name, errs)
     const hasCapture = name.some((p) => p && p.capture)
     if (!hasCapture) {
-      errs.push('集名组合至少含一个占位词项（集名只认占位词，不设手打名字；想留空走兜底就删掉集名组合）')
+      errs.push('集名至少含一个占位词项（集名只认占位词，不设手打名字；想留空走兜底就删掉集名）')
     }
     for (const p of name) {
       if (p && p.capture && !declared.has(p.capture)) {
@@ -2728,5 +2729,5 @@ export function noteLinkPairLiteralOnlyHint(pair: NoteLinkPairForm | null | unde
   const tHas = (pair.target || []).some((p) => !!p && !!p.capture)
   const sHas = (pair.source || []).some((p) => !!p && !!p.capture)
   if (tHas === sHas) return ''
-  return '这一对只有一边用了占位词：含义是纯字面一边拼出的固定字符必须与另一边拼出的那一段相等'
+  return '这一对只有一边用了占位词：含义是固定文字一边拼出的内容，必须与另一边占位词取到的那一段相等'
 }
