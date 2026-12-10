@@ -28,12 +28,10 @@
                 placeholder="输入或粘贴文件夹路径"
                 clearable
               />
-              <el-button :loading="selecting" @click="doSelectDirectory">选择文件夹</el-button>
-            </div>
-            <p v-if="selectError" class="li-wb-error">{{ selectError }}</p>
-            <div class="li-wb-new-actions">
+              <el-button icon="FolderOpened" :loading="selecting" @click="doSelectDirectory" />
               <el-button type="primary" :disabled="isRootBlank" :loading="creating" @click="doCreate">新建解析会话</el-button>
             </div>
+            <p v-if="selectError" class="li-wb-error">{{ selectError }}</p>
             <el-alert
               v-if="conflict"
               class="li-wb-conflict"
@@ -374,8 +372,9 @@ onMounted(() => {
   color: var(--app-text-primary);
 }
 
-.li-wb-new-actions {
-  display: flex;
+/* 行内按钮不参与宽度压缩，标签恒保单行；行宽收缩由输入框吸收 */
+.li-wb-new-row .el-button {
+  flex-shrink: 0;
 }
 
 .li-wb-conflict-actions {
