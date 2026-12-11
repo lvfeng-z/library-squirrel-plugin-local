@@ -9,6 +9,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func ceDeclare(t *testing.T, rel, hash string, sw *SnapStructWork, ws *SnapStruc
 		t.Fatalf("序列化测试 PluginData 失败: %v", err)
 	}
 	pd := string(data)
-	resp, err := (&LocalImportWorkFetcher{}).CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+	resp, err := (&LocalImportWorkFetcher{}).CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 	if err != nil {
 		t.Fatalf("CreateWorkInfo 不应报错: %v", err)
 	}
@@ -308,7 +309,7 @@ func ceCreateFrom(t *testing.T, fp *FilePluginData) *sdkdto.WorkResponse {
 		t.Fatalf("序列化子行 PluginData 失败: %v", err)
 	}
 	pd := string(data)
-	resp, err := (&LocalImportWorkFetcher{}).CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+	resp, err := (&LocalImportWorkFetcher{}).CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 	if err != nil {
 		t.Fatalf("CreateWorkInfo 不应报错: %v", err)
 	}

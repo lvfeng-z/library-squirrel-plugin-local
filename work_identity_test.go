@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -203,7 +204,7 @@ func TestCreateWorkInfoPayloadWorkIDVersionRules(t *testing.T) {
 
 	// v8 local：应答取载荷作品 ID（与内容哈希解耦）
 	v8 := `{"schemaVersion":8,"fullPath":"C:/lib/photo.png","relPath":"photo.png","hash":"abc123","size":10,"workId":"lp1-aa64"}`
-	resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &v8})
+	resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &v8})
 	if err != nil {
 		t.Fatalf("v8 载荷 CreateWorkInfo 不应报错: %v", err)
 	}
@@ -214,7 +215,7 @@ func TestCreateWorkInfoPayloadWorkIDVersionRules(t *testing.T) {
 	// v8 真实域：载荷 ID=创建时固化的页级作品 ID，应答同值
 	v8Site := `{"schemaVersion":8,"fullPath":"C:/lib/12345678_p0.jpg","relPath":"12345678_p0.jpg","hash":"abc123","size":10,` +
 		`"siteKey":"pixiv","siteWorkId":"12345678_p0","workId":"12345678_p0"}`
-	resp, err = h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &v8Site})
+	resp, err = h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &v8Site})
 	if err != nil {
 		t.Fatalf("v8 真实域载荷 CreateWorkInfo 不应报错: %v", err)
 	}
@@ -224,7 +225,7 @@ func TestCreateWorkInfoPayloadWorkIDVersionRules(t *testing.T) {
 
 	// v8 载荷缺作品 ID：按无效载荷拒绝（新载荷缺 ID 被拒绝）
 	v8Missing := `{"schemaVersion":8,"fullPath":"C:/lib/photo.png","relPath":"photo.png","hash":"abc123","size":10}`
-	if _, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &v8Missing}); err == nil {
+	if _, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &v8Missing}); err == nil {
 		t.Fatalf("v8 载荷缺作品 ID 应拒绝执行")
 	} else if !strings.Contains(err.Error(), "缺少作品 ID") {
 		t.Fatalf("拒绝文案应说明缺少作品 ID，实得 %v", err)
@@ -233,7 +234,7 @@ func TestCreateWorkInfoPayloadWorkIDVersionRules(t *testing.T) {
 	// 旧版本载荷（0/5/7，无 workId）：local 按旧规则=内容哈希（旧任务走旧 ID）
 	for _, v := range []int{0, 5, 7} {
 		pd := `{"schemaVersion":` + itoa(v) + `,"fullPath":"C:/lib/photo.png","relPath":"photo.png","hash":"legacyhash","size":10}`
-		resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+		resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 		if err != nil {
 			t.Fatalf("旧载荷 schemaVersion=%d 不应报错: %v", v, err)
 		}
@@ -245,7 +246,7 @@ func TestCreateWorkInfoPayloadWorkIDVersionRules(t *testing.T) {
 	// 旧版本载荷真实域：页级作品 ID（既有归属语义）
 	v7Site := `{"schemaVersion":7,"fullPath":"C:/lib/12345678_p0.jpg","relPath":"12345678_p0.jpg","hash":"abc123","size":10,` +
 		`"siteKey":"pixiv","siteWorkId":"12345678_p0"}`
-	resp, err = h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &v7Site})
+	resp, err = h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &v7Site})
 	if err != nil {
 		t.Fatalf("旧载荷真实域不应报错: %v", err)
 	}

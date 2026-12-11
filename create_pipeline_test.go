@@ -1,10 +1,12 @@
 // 大选择集创建链（阶段4）单元测试：乙1 verify 并行化+爬坡控制器（决策1 三层：
 // 会话内自适应/按盘记忆/偏好钉死）、乙3 发射流水线化与双计数进度、甲1 进度首
 // 反馈与时间节流、甲3/决策3 取消通路、甲4 verify 期心跳、风险5/6/7/10 锚定与
-// 阶段3 磁盘对账语义在并行/取消路径下的等价保持。
+// 阶段3 磁盘对账语义在并行/取消路径下的等价保持；决策5/契约 24（插件RPC超时与
+// 取消贯通·阶段5）：宿主放弃本次调用（调用上下文取消）后核对哈希循环停止。
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -96,8 +98,15 @@ func newParallelEmitFixture(t *testing.T, dirs, files int, cfg emitDirectCfg) (s
 	return root, h, m, ctx, &WorkbenchSession{Snapshot: &RecognitionSnapshot{}}, works
 }
 
-// runEmitDirect 直驱 emitSelectedWorks 并收卷全部发射条目（同步收尾）。
+// runEmitDirect 直驱 emitSelectedWorks 并收卷全部发射条目（同步收尾；调用
+// 上下文取 Background——既有用例无宿主取消面）。
 func runEmitDirect(t *testing.T, h *LocalImportWorkFetcher, root string, sess *WorkbenchSession, works []*SelectableWork, reporter sdkdto.HeartbeatReporter) ([]*sdkdto.CreateStreamItem, string, bool) {
+	return runEmitDirectCtx(t, context.Background(), h, root, sess, works, reporter)
+}
+
+// runEmitDirectCtx 直驱 emitSelectedWorks（调用上下文可注入——契约 24 宿主
+// 放弃〔决策5〕用例）并收卷全部发射条目（同步收尾）。
+func runEmitDirectCtx(t *testing.T, ctx context.Context, h *LocalImportWorkFetcher, root string, sess *WorkbenchSession, works []*SelectableWork, reporter sdkdto.HeartbeatReporter) ([]*sdkdto.CreateStreamItem, string, bool) {
 	t.Helper()
 	ch := make(chan *sdkdto.CreateStreamItem, 64)
 	var items []*sdkdto.CreateStreamItem
@@ -107,7 +116,7 @@ func runEmitDirect(t *testing.T, h *LocalImportWorkFetcher, root string, sess *W
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		reason, cancelled = h.emitSelectedWorks(root, sess, works, "直驱批次", ch, reporter)
+		reason, cancelled = h.emitSelectedWorks(ctx, root, sess, works, "直驱批次", ch, reporter)
 		close(ch)
 	}()
 	for item := range ch {
@@ -537,7 +546,7 @@ func (c *hookedHostCtx) CreateTask(url string) (*sdkdto.CreateTaskResult, error)
 	if c.preConsume != nil {
 		c.preConsume()
 	}
-	result, err := c.fetcher.Create(url)
+	result, err := c.fetcher.Create(context.Background(), url)
 	if err != nil {
 		return nil, err
 	}
@@ -780,6 +789,107 @@ func TestCancelAfterCommitPointAnswerCompleted(t *testing.T) {
 	waitForRunGateOpen(t, m, root)
 }
 
+// 退出标准（验收9·决策5/契约 24）：宿主放弃本次创建调用（调用上下文取消——
+// 超时或主动取消，取消信号经 SDK 服务端透传到达插件）后核对哈希循环停止——
+// 及时收尾、以 error 收流（文案携带 ctx.Err() 语义；主程序按既有异常收流统一
+// 回滚未提交的任务，插件侧不回退已发射批次）、不再继续核对（进度定格）、
+// 无末批 last。
+func TestCreateCtxCancelStopsVerifyLoop(t *testing.T) {
+	t.Run("前置取消：不进核对、零发射、error 收流", func(t *testing.T) {
+		root, h, _, _, sess, works := newParallelEmitFixture(t, 6, 2, emitDirectCfg{})
+		callCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		items, reason, cancelled := runEmitDirectCtx(t, callCtx, h, root, sess, works, sdkdto.NoopHeartbeat{})
+		if cancelled {
+			t.Fatalf("宿主放弃应为 error 收流而非取消意图收尾")
+		}
+		if reason == "" || !strings.Contains(reason, "context canceled") {
+			t.Fatalf("中止原因应携带 ctx.Err() 语义，实际 %q", reason)
+		}
+		if len(items) != 0 {
+			t.Fatalf("前置取消应零发射，实际 %d 条", len(items))
+		}
+	})
+	t.Run("核对中途取消：停止核对、进度定格、及时收尾", func(t *testing.T) {
+		// 100 目录 × 1MB、钉死并发 1：串行核对拉长相（取消信号落地时剩余量
+		// 不应跑完）；步进时钟让逐件核对进度事件全量放行（取消时机观测面）；
+		// 单子行成批让部分发射尽早出现（无 last 的部分批次形态）。
+		const dirs, files = 100, 1
+		const worksTotal = dirs * files
+		root, h, _, evtCtx, sess, works := newParallelEmitFixture(t, dirs, files,
+			emitDirectCfg{pinned: 1, batchCount: 1, fileBytes: 1 << 20, clockStep: 3 * time.Second})
+		callCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		ch := make(chan *sdkdto.CreateStreamItem, 64)
+		var items []*sdkdto.CreateStreamItem
+		var reason string
+		var cancelled bool
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			reason, cancelled = h.emitSelectedWorks(callCtx, root, sess, works, "宿主放弃批次", ch, sdkdto.NoopHeartbeat{})
+			close(ch)
+		}()
+		// 核对已在跑（进度事件 Done≥3）即取消——宿主放弃信号到达
+		waitForVerifyProgress(t, evtCtx, 3)
+		cancel()
+		for item := range ch {
+			items = append(items, item)
+		}
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("宿主放弃后核对循环应及时收尾（5s 超时）")
+		}
+		if cancelled {
+			t.Fatalf("宿主放弃应为 error 收流而非取消意图收尾，实际 reason=%q", reason)
+		}
+		if reason == "" || !strings.Contains(reason, "context canceled") {
+			t.Fatalf("中止原因应携带 ctx.Err() 语义，实际 %q", reason)
+		}
+		// 部分发射在场且无末批 last（主程序按未收批统一回滚）
+		if len(items) == 0 {
+			t.Fatalf("流水线下早放行单元应已有部分发射（非平凡路径）")
+		}
+		for _, batch := range emittedBatches(items) {
+			if batch.Last {
+				t.Fatalf("宿主放弃收流不得发射末批 last（主程序按未收批统一回滚），实得 last 已发")
+			}
+		}
+		// 不再继续核对：收尾时核对相进度停在半途低位（钉死并发 1：观察位 3
+		// +至多 1 件在途），且等待后事件数不再增长——核对已停不是暂停
+		verify := phaseEvents(t, evtCtx, createPhaseVerify)
+		doneCount := 0
+		if len(verify) > 0 {
+			doneCount = verify[len(verify)-1].Done
+		}
+		if doneCount >= worksTotal || doneCount > 8 {
+			t.Fatalf("取消后核对应停在半途低位（≤8 且 <%d），实际 %d", worksTotal, doneCount)
+		}
+		time.Sleep(200 * time.Millisecond)
+		if after := len(phaseEvents(t, evtCtx, createPhaseVerify)); after != len(verify) {
+			t.Fatalf("收尾后不应再出现核对相事件（%d → %d）——核对仍在继续", len(verify), after)
+		}
+	})
+}
+
+// waitForVerifyProgress 轮询等待核对相进度达到指定位（Done≥want）——宿主放弃
+// 用例的取消时机注入面（确认核对已在跑再取消）。
+func waitForVerifyProgress(t *testing.T, ctx *workbenchTestCtx, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, evt := range phaseEvents(t, ctx, createPhaseVerify) {
+			if evt.Done >= want {
+				return
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("等待核对相进度达到 %d 超时（5s）", want)
+}
+
 // 退出标准⑧：磁盘对账等价保持（阶段3 语义在并行/取消路径下不回退）——多单元
 // 并行下后位单元 Stat 失败：早放行单元已发射的批次无 last 末批（宿主未收批
 // 统一回滚=用户可见结局与整次中断一致）、对账文案收流、零簿记。
@@ -1005,7 +1115,7 @@ func TestEmitHeartbeatSurvivesChannelBackpressure(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		reason, cancelled = h.emitSelectedWorks(root, sess, works, "背压批次", ch, reporter)
+		reason, cancelled = h.emitSelectedWorks(context.Background(), root, sess, works, "背压批次", ch, reporter)
 		close(ch)
 	}()
 	<-ch // 首件（父块内联批）到达即停摆消费方，通道填满后释放环阻塞
@@ -1454,7 +1564,7 @@ func TestCreateRuleWorkPayloadDeclIsolation(t *testing.T) {
 			t.Fatalf("构造 PluginData 失败: %v", err)
 		}
 		pd := string(data)
-		resp, err := consumer.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+		resp, err := consumer.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 		if err != nil {
 			t.Fatalf("CreateWorkInfo 不应报错: %v", err)
 		}

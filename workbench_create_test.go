@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -55,7 +56,7 @@ func newTestFetcher(t *testing.T, waitLimit, tick time.Duration) (*LocalImportWo
 // 显性失败，不静默走入旧扫描路径）。
 func TestCreateRequiresSessionManager(t *testing.T) {
 	h := &LocalImportWorkFetcher{}
-	if _, err := h.Create(`D:\库`); err == nil || !strings.Contains(err.Error(), "会话管理器未装配") {
+	if _, err := h.Create(context.Background(), `D:\库`); err == nil || !strings.Contains(err.Error(), "会话管理器未装配") {
 		t.Fatalf("未装配会话管理器应报错，实际: %v", err)
 	}
 }
@@ -73,7 +74,7 @@ func TestCreateBranchWorkbenchInitiatedPlaceholder(t *testing.T) {
 		t.Fatalf("置位发起标记失败: %v", err)
 	}
 
-	result, err := h.Create(`local://D:\库甲`)
+	result, err := h.Create(context.Background(), `local://D:\库甲`)
 	if err != nil {
 		t.Fatalf("工作台发起创建不应报错: %v", err)
 	}
@@ -105,7 +106,7 @@ func TestCreateBranchSessionHitIntentToParse(t *testing.T) {
 		t.Fatalf("建立会话失败: %v", err)
 	}
 
-	result, err := h.Create(`local://d:/库乙/`)
+	result, err := h.Create(context.Background(), `local://d:/库乙/`)
 	if err != nil {
 		t.Fatalf("命中既有会话的创建不应报错: %v", err)
 	}
@@ -138,7 +139,7 @@ func TestCreateBranchConfirmAccept(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		result, err := h.Create(`D:\库丙`)
+		result, err := h.Create(context.Background(), `D:\库丙`)
 		done <- outcome{result, err}
 	}()
 
@@ -177,7 +178,7 @@ func TestCreateBranchConfirmCancel(t *testing.T) {
 
 	done := make(chan *sdkdto.TaskCreateResult, 1)
 	go func() {
-		result, err := h.Create(`D:\库丁`)
+		result, err := h.Create(context.Background(), `D:\库丁`)
 		if err != nil {
 			t.Errorf("取消路径的创建不应报错: %v", err)
 		}
@@ -216,7 +217,7 @@ func TestCreateBranchConfirmTimeout(t *testing.T) {
 
 	done := make(chan *sdkdto.TaskCreateResult, 1)
 	go func() {
-		result, err := h.Create(`D:\库戊`)
+		result, err := h.Create(context.Background(), `D:\库戊`)
 		if err != nil {
 			t.Errorf("超时路径的创建不应报错: %v", err)
 		}
@@ -253,7 +254,7 @@ func TestCreateConfirmHeartbeatDuringWait(t *testing.T) {
 	reporter := &countingStubReporter{}
 
 	go func() {
-		_, _ = h.CreateWithHeartbeat(`D:\库己`, reporter)
+		_, _ = h.CreateWithHeartbeat(context.Background(), `D:\库己`, reporter)
 	}()
 
 	waitForWorkbenchEvent(t, ctx, workbenchEventEntryConfirm)

@@ -295,7 +295,7 @@ func TestCreateWorkInfoLocalAttributionFieldsUnchanged(t *testing.T) {
 		`"metadata":[{"type":"localAuthor","id":"5"},{"type":"siteAuthor","name":"作者甲"},` +
 		`{"type":"localTag","id":"6"},{"type":"siteTag","name":"标签乙"},{"type":"workSet","name":"含义链集"}],` +
 		`"setName":"合集"}`
-	resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+	resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 	if err != nil {
 		t.Fatalf("CreateWorkInfo 不应报错: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestCreateWorkInfoRealAttribution(t *testing.T) {
 	pd := `{"schemaVersion":2,"fullPath":"C:/lib/12345678-abcdef_p0.jpg","relPath":"12345678-abcdef_p0.jpg",` +
 		`"hash":"abc123","size":10,"siteKey":"pixiv","siteWorkId":"12345678-abcdef_p0",` +
 		`"metadata":[{"type":"siteAuthor","name":"作者甲"},{"type":"siteTag","name":"标签乙"},{"type":"workSet","name":"合集"}]}`
-	resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+	resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 	if err != nil {
 		t.Fatalf("CreateWorkInfo 不应报错: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestCreateWorkInfoLegacyPseudoFormDataConvertsByName(t *testing.T) {
 	for _, version := range []int{0, 1} {
 		pd := `{"schemaVersion":` + itoa(version) + `,"fullPath":"C:/lib/photo.png","relPath":"photo.png","hash":"legacyhash","size":10,` +
 			`"metadata":[{"type":"siteAuthor","name":"旧作者"},{"type":"siteTag","name":"旧标签"}]}`
-		resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+		resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 		if err != nil {
 			t.Fatalf("schemaVersion=%d 不应报错: %v", version, err)
 		}
@@ -457,7 +457,7 @@ func TestCreateWorkInfoDescriptionDeclaration(t *testing.T) {
 	create := func(t *testing.T, h *LocalImportWorkFetcher, fileName string) *sdkdto.WorkResponse {
 		t.Helper()
 		pd := `{"schemaVersion":2,"fullPath":"C:/lib/` + fileName + `","relPath":"` + fileName + `","hash":"abc123","size":10}`
-		resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+		resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 		if err != nil {
 			t.Fatalf("CreateWorkInfo 不应报错: %v", err)
 		}
@@ -538,7 +538,7 @@ func TestCreateWorkInfoCompanionContentMerge(t *testing.T) {
 			t.Fatalf("构造 PluginData 失败: %v", err)
 		}
 		pd := string(data)
-		resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+		resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 		if err != nil {
 			t.Fatalf("CreateWorkInfo 不应报错: %v", err)
 		}
@@ -730,7 +730,7 @@ func TestStartDeclaresExpectedSha256(t *testing.T) {
 	if main.ExpectedSha256 == nil || *main.ExpectedSha256 != hash {
 		t.Fatalf("①Start 主资源轨 ExpectedSha256 应声明 PluginData.Hash(%q)，实得 %v", hash, main.ExpectedSha256)
 	}
-	if err := h.Stop(&sdkdto.TaskResParam{Task: task}); err != nil {
+	if err := h.Stop(context.Background(), &sdkdto.TaskResParam{Task: task}); err != nil {
 		t.Fatalf("关闭源文件句柄失败: %v", err)
 	}
 
@@ -747,7 +747,7 @@ func TestStartDeclaresExpectedSha256(t *testing.T) {
 	if main.ExpectedSha256 != nil {
 		t.Fatalf("④Hash 为空时不应声明期望哈希(nil)，实得 %q", *main.ExpectedSha256)
 	}
-	if err := h.Stop(&sdkdto.TaskResParam{Task: emptyTask}); err != nil {
+	if err := h.Stop(context.Background(), &sdkdto.TaskResParam{Task: emptyTask}); err != nil {
 		t.Fatalf("关闭源文件句柄失败: %v", err)
 	}
 }
@@ -782,7 +782,7 @@ func TestResumeDeclaresExpectedSha256(t *testing.T) {
 	if main.ExpectedSha256 == nil || *main.ExpectedSha256 != hash {
 		t.Fatalf("②Resume 主资源轨 ExpectedSha256 应声明 PluginData.Hash(%q)，实得 %v", hash, main.ExpectedSha256)
 	}
-	if err := h.Stop(&sdkdto.TaskResParam{Task: task}); err != nil {
+	if err := h.Stop(context.Background(), &sdkdto.TaskResParam{Task: task}); err != nil {
 		t.Fatalf("关闭源文件句柄失败: %v", err)
 	}
 }
@@ -1307,7 +1307,7 @@ func TestWorkFetchAggregatedStartMultiTrackSpecs(t *testing.T) {
 	if specs[3].ExpectedSha256 == nil || *specs[3].ExpectedSha256 != hex.EncodeToString(sum[:]) {
 		t.Fatalf("缩略图轨应为生成字节 sha256，实际 %v", specs[3].ExpectedSha256)
 	}
-	if err := h.Stop(&sdkdto.TaskResParam{Task: task}); err != nil {
+	if err := h.Stop(context.Background(), &sdkdto.TaskResParam{Task: task}); err != nil {
 		t.Fatalf("关闭成员文件句柄失败: %v", err)
 	}
 
@@ -1319,7 +1319,7 @@ func TestWorkFetchAggregatedStartMultiTrackSpecs(t *testing.T) {
 	if len(subSpecs) != 2 || subSpecs[0].Role != contract.StoreTypeSubtitle || subSpecs[1].Role != contract.StoreTypeSubtitle {
 		t.Fatalf("仅选 subtitle 应产两条字幕轨，实际 %d 条", len(subSpecs))
 	}
-	if err := h.Stop(&sdkdto.TaskResParam{Task: task}); err != nil {
+	if err := h.Stop(context.Background(), &sdkdto.TaskResParam{Task: task}); err != nil {
 		t.Fatalf("关闭成员文件句柄失败: %v", err)
 	}
 }
@@ -1370,7 +1370,7 @@ func TestWorkFetchStartSkipsThumbnailWhenTrackPresent(t *testing.T) {
 		specs[0].Generation != sdkdto.GenerationDownloaded {
 		t.Fatalf("封面在场应只发封面轨本身（downloaded）且零派生缩略图，实际 %+v", specs)
 	}
-	if err := h.Stop(&sdkdto.TaskResParam{Task: skipTask}); err != nil {
+	if err := h.Stop(context.Background(), &sdkdto.TaskResParam{Task: skipTask}); err != nil {
 		t.Fatalf("关闭句柄失败: %v", err)
 	}
 
@@ -1389,7 +1389,7 @@ func TestWorkFetchStartSkipsThumbnailWhenTrackPresent(t *testing.T) {
 	if derived != 1 {
 		t.Fatalf("标记缺席应照常产出派生缩略图轨（恰 1 条 derived），实际 %+v", specs)
 	}
-	if err := h.Stop(&sdkdto.TaskResParam{Task: plainTask}); err != nil {
+	if err := h.Stop(context.Background(), &sdkdto.TaskResParam{Task: plainTask}); err != nil {
 		t.Fatalf("关闭句柄失败: %v", err)
 	}
 }
@@ -1469,7 +1469,7 @@ func TestWorkFetchAggregatedResumePerRoleOffset(t *testing.T) {
 			t.Fatalf("续传轨 %d 应自偏移 %d 处续读（余段 %q），实际 %q", i, want.offset, want.rest, string(rest))
 		}
 	}
-	if err := h.Stop(&sdkdto.TaskResParam{Task: task}); err != nil {
+	if err := h.Stop(context.Background(), &sdkdto.TaskResParam{Task: task}); err != nil {
 		t.Fatalf("关闭成员文件句柄失败: %v", err)
 	}
 

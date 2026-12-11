@@ -262,7 +262,8 @@ var _ sdkdto.HeartbeatCreateFetcher = (*LocalImportWorkFetcher)(nil)
 //  1. 工作台发起（会话带发起标记）→ 过滤产出分支：按会话识别快照推导选择域、
 //     只产出所选作品（集父行按所选成员生成、任务级赋值快照固化），零弹问；
 //     verify 哈希循环按 reporter 心跳保活（20s 节拍，甲4——工作台长创建不再
-//     误触宿主 60s 空闲窗），取消位经 cancelCreate 工作台动作置位（甲3）；
+//     误触宿主 60s 空闲窗），取消位经 cancelCreate 工作台动作置位（甲3），
+//     宿主放弃本次调用的取消信号经 ctx 派生传导进核对循环（决策5/契约 24）；
 //  2. 库根命中既有会话 → 不重问，意图信号「转入解析」收尾（零任务）；
 //  3. 无会话 → Create 流内弹确认（二选：开始解析〔默认〕/取消），等待期心跳
 //     保活 + 插件侧 5 分钟超时（超时=取消）；采纳即建会话并以「转入解析」收尾，
@@ -271,16 +272,18 @@ var _ sdkdto.HeartbeatCreateFetcher = (*LocalImportWorkFetcher)(nil)
 // 全量扫描直出的旧创建路径已随工作台过滤产出接线退役删除（决策6：localImport
 // 创建唯一路径=工作台会话模式）；目录问答分类（ClassifyDir）在会话模式下结构性
 // 不可达——过滤产出分支只消费识别快照内规则回放结论，不经问答取含义。
-func (h *LocalImportWorkFetcher) CreateWithHeartbeat(url string, reporter sdkdto.HeartbeatReporter) (*sdkdto.TaskCreateResult, error) {
+// ctx 为调用上下文（契约 24）：宿主超时或主动取消本次调用时随之取消——核对
+// 哈希循环据此停止（决策5）；Start 流内入口确认等待期（分支 3）不在本批接入面。
+func (h *LocalImportWorkFetcher) CreateWithHeartbeat(ctx context.Context, url string, reporter sdkdto.HeartbeatReporter) (*sdkdto.TaskCreateResult, error) {
 	if h.sessions == nil {
 		return nil, fmt.Errorf("会话管理器未装配，无法处理创建: %s", url)
 	}
 	root := localImportPathOf(url)
 
-	// 分支 1：工作台发起的创建（会话+选择集在）→ 过滤产出（reporter 随传：
-	// verify 循环心跳接线，声明7 的两参调用缺口在此闭合）
+	// 分支 1：工作台发起的创建（会话+选择集在）→ 过滤产出（ctx 与 reporter
+	// 随传：verify 循环取消信号与心跳接线，声明7 的两参调用缺口在此闭合）
 	if h.sessions.ConsumeWorkbenchCreateMarker(root) {
-		return h.createWorkbenchFiltered(url, root, reporter)
+		return h.createWorkbenchFiltered(ctx, url, root, reporter)
 	}
 
 	// 分支 2：库根命中既有活动会话 → 直接进既有会话，不重问
@@ -315,11 +318,12 @@ func (h *LocalImportWorkFetcher) CreateWithHeartbeat(url string, reporter sdkdto
 // 对账核验磁盘与档案/赋值修订一致）；最终元数据在执行期重算（recomputeFileDecision
 // 注入同一索引与赋值快照）产出——三点同一谓词与合并基面（风险12/13 闭环）。
 // 流式逐组产出（内容哈希只对所选作品计算，未选资源零哈希零任务）；verify 并行
-// 化、取消收流与心跳保活在 emitSelectedWorks（reporter 随传）。
+// 化、取消收流与心跳保活在 emitSelectedWorks（ctx 与 reporter 随传——宿主放弃
+// 本次调用〔决策5/契约 24〕与工作台用户取消〔甲3〕都在循环内收流）。
 // 取消收尾形态（甲3/决策3）：取消位置位后发射循环提前收流（末批 last 不发），
 // 宿主未收批统一回滚在途行，本流以意图块「已取消」收尾（零任务意图先例 :205
 // 同款）；零发射阶段取消则无开批父无行可删、直接终态。
-func (h *LocalImportWorkFetcher) createWorkbenchFiltered(url, root string, reporter sdkdto.HeartbeatReporter) (*sdkdto.TaskCreateResult, error) {
+func (h *LocalImportWorkFetcher) createWorkbenchFiltered(ctx context.Context, url, root string, reporter sdkdto.HeartbeatReporter) (*sdkdto.TaskCreateResult, error) {
 	sess, err := h.sessions.SessionOf(root)
 	if err != nil {
 		return nil, fmt.Errorf("读取解析会话失败: %w", err)
@@ -372,7 +376,7 @@ func (h *LocalImportWorkFetcher) createWorkbenchFiltered(url, root string, repor
 	ch := make(chan *sdkdto.CreateStreamItem, 16)
 	result := sdkdto.StreamItemsResult(ch)
 	go func() {
-		reason, cancelled := h.emitSelectedWorks(root, sess, works, taskName, ch, reporter)
+		reason, cancelled := h.emitSelectedWorks(ctx, root, sess, works, taskName, ch, reporter)
 		switch {
 		case cancelled:
 			result.SetIntent(sdkdto.CreateIntentCancelled,
@@ -486,6 +490,20 @@ const (
 // errCreateCancelled 取消位在哈希单元内被观察到的中止哨兵（甲3：verify 循环
 // 作品间与 4MB 分块处的检查点统一映射为本哨兵，放行循环据此转取消收尾）。
 var errCreateCancelled = errors.New("创建已取消")
+
+// createCancelOutcome 取消观察点的收尾形态（reason, cancelled）：宿主放弃本次
+// Create 调用（契约 24——超时或主动取消，取消信号随调用上下文到达插件，决策 5）
+// 时按 error 块收流，文案携带 ctx.Err() 语义（context.Canceled /
+// DeadlineExceeded——主程序按既有异常收流统一回滚未提交的任务，插件侧不再回退
+// 已发射批次）；否则回落既有取消收尾形态（意图块「已取消」，甲3/决策3——工作台
+// 用户取消与宿主流撤回）。核对哈希循环的各取消观察点（放行循环 select、哈希
+// 单元结论映射、发射流水线中止、降级形态收尾窗口）统一经本函数分流。
+func createCancelOutcome(ctx context.Context) (string, bool) {
+	if err := ctx.Err(); err != nil {
+		return fmt.Sprintf("主程序已中止本次创建调用（%v）：停止文件核对并提前收流，未提交的任务由主程序统一回滚", err), false
+	}
+	return "", true
+}
 
 // hostContractVersion 宿主契约版本（Activate 协商值，SDK 进程级记录；
 // hostContractFn 缺省即取访问器——未 Activate 时为 0，按保守降级处理）。
@@ -760,7 +778,10 @@ func (h *LocalImportWorkFetcher) childrenBatchBounds() (byteTarget, countLimit i
 //   - 取消通路：cancelCreate 工作台动作置位（经运行态登记表传播为本循环 runCtx
 //     取消）——verify 循环作品间与 4MB 分块处（ComputeFileHashCtx）检查、发射
 //     批间检查，取消即提前收流（末批 last 不发→宿主未收批统一回滚，决策3/4）、
-//     意图块「已取消」收尾；零发射阶段取消则无开批父无行可删、直接终态；
+//     意图块「已取消」收尾；宿主放弃本次调用（ctx 取消，契约 24/决策5）经
+//     runCtx 派生传导进同一检查点族——核对哈希循环即时停止、以 error 块收流
+//     （createCancelOutcome 分流，主程序按既有异常收流回滚未提交的任务）；
+//     零发射阶段取消则无开批父无行可删、直接终态；
 //   - 挂死检测：放行循环按 20s 节拍上报心跳（甲4）——配合宿主 60s 空闲窗，插件
 //     读挂起 60s 内失败终态（残余已知：挂起读的单 goroutine 无法中断，泄漏至
 //     进程重启，闸门与终态不受影响）；
@@ -780,10 +801,10 @@ func (h *LocalImportWorkFetcher) childrenBatchBounds() (byteTarget, countLimit i
 // 数据源——宿主 CreateTask RPC 同步消费完整产出流后才返回，记录必先于编排
 // 读取）；降级超限中止与取消中止时不产出、零簿记。
 //
-// 返回 (reason, cancelled)：reason 非空=中止原因（error 块收流）；cancelled 真=
-// 取消收尾（意图块收尾）；两者皆空=正常收尾（哈希缓存按流见集合压实回写，
-// 其余收尾形态合并保留——见函数内 defer）。
-func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchSession, works []*SelectableWork, taskName string, ch chan<- *sdkdto.CreateStreamItem, reporter sdkdto.HeartbeatReporter) (reason string, cancelled bool) {
+// 返回 (reason, cancelled)：reason 非空=中止原因（error 块收流——含宿主放弃
+// 本次调用的决策 5 形态）；cancelled 真=取消收尾（意图块收尾）；两者皆空=正常
+// 收尾（哈希缓存按流见集合压实回写，其余收尾形态合并保留——见函数内 defer）。
+func (h *LocalImportWorkFetcher) emitSelectedWorks(ctx context.Context, root string, sess *WorkbenchSession, works []*SelectableWork, taskName string, ch chan<- *sdkdto.CreateStreamItem, reporter sdkdto.HeartbeatReporter) (reason string, cancelled bool) {
 	chains := dirMeaningChains(sess.Snapshot)
 	// 快照反查表（两张清单为唯一来源）：作品清单条目（SnapStructWork）供创建
 	// 链的作品形态（哈希面=主文件+轨道成员、声明作品类型、成员轨角色、缩略图
@@ -955,12 +976,16 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		}
 	}
 
-	// 取消通路（甲3/决策3）：runCtx 的取消源有两个——cancelCreate 工作台动作经
-	// 运行态登记表传播取消（requestCreateCancel 置位即调用登记的 cancelFn），与
-	// 宿主创建流提前终结后编排侧的撤回（haltCreateRunEmission 直接调用同一
-	// cancelFn，不置取消位）；原子提交点（末批 last 已发，markCreateCommitted）
-	// 后的用户取消在请求侧即应答「已完成」，本循环不再回退已收批产出（风险10）
-	runCtx, runCancel := context.WithCancel(context.Background())
+	// 取消通路（甲3/决策3 + 决策5/契约 24）：runCtx 的取消源有三个——cancelCreate
+	// 工作台动作经运行态登记表传播取消（requestCreateCancel 置位即调用登记的
+	// cancelFn），宿主创建流提前终结后编排侧的撤回（haltCreateRunEmission 直接
+	// 调用同一 cancelFn，不置取消位），与宿主放弃本次 Create 调用的取消信号
+	//（ctx——超时或主动取消，经 WithCancel 派生直接传导：feeder/worker 的取消
+	// 检查点与发射通道背压阻塞点全部随取消信号即时收流，收尾形态经
+	// createCancelOutcome 与用户取消分流）；原子提交点（末批 last 已发，
+	// markCreateCommitted）后的用户取消在请求侧即应答「已完成」，本循环不再
+	// 回退已收批产出（风险10）
+	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
 	armCreateRunCancel(root, runCancel)
 	defer disarmCreateRunCancel(root)
@@ -1126,7 +1151,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		}
 		if out.err != nil {
 			if errors.Is(out.err, errCreateCancelled) || errors.Is(out.err, context.Canceled) {
-				return "", true
+				return createCancelOutcome(ctx)
 			}
 			return out.err.Error(), false
 		}
@@ -1197,7 +1222,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 					if pipelined {
 						pipeline.add(child) // 双界满批即发（内部含取消检查）
 						if pipeline.aborted {
-							return "", true
+							return createCancelOutcome(ctx)
 						}
 					} else {
 						degradedChildren = append(degradedChildren, child)
@@ -1237,7 +1262,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				for _, child := range children {
 					pipeline.add(child) // 双界满批即发（内部含取消检查）
 					if pipeline.aborted {
-						return "", true
+						return createCancelOutcome(ctx)
 					}
 				}
 			} else {
@@ -1261,15 +1286,17 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 		case out, ok := <-results:
 			if !ok {
 				// 结果通道关闭而放行未齐：仅取消路径可达（feeder/worker 因取消
-				// 早退）——按取消收尾
-				return "", true
+				// 早退）——按取消收尾（宿主放弃时改按决策 5 的 error 收流）
+				return createCancelOutcome(ctx)
 			}
 			buffered[out.idx] = out
 		case <-runCtx.Done():
-			// 取消源收流（cancelCreate 工作台动作或宿主创建流提前终结的撤回）：
-			// 核对相/发射相（含重叠期）均在此收流——不发末批 last，宿主未收批
-			// 统一回滚（决策3/4）；心跳节拍在独立 goroutine，随本返回关闭
-			return "", true
+			// 取消源收流（cancelCreate 工作台动作、宿主创建流提前终结的撤回或
+			// 宿主放弃本次调用的取消信号）：核对相/发射相（含重叠期）均在此收流
+			// ——不发末批 last，宿主未收批统一回滚（决策3/4）；宿主放弃按决策 5
+			// 以 error 收流、用户取消走意图块；心跳节拍在独立 goroutine，随本
+			// 返回关闭
+			return createCancelOutcome(ctx)
 		}
 		for {
 			next, ok := buffered[released]
@@ -1296,8 +1323,9 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 	plannedTotal = totalBuilt
 	if pipelined {
 		// 末批收尾（last=true）；取消在场（收尾窗口内置位）则中止=未收批回滚
+		//（宿主放弃时经 createCancelOutcome 转 error 收流）
 		if !pipeline.finish() {
-			return "", true
+			return createCancelOutcome(ctx)
 		}
 		if pipeline.batchMs > 0 {
 			// 原子提交点（风险10）：末批 last 已发——其后到达的取消请求由请求
@@ -1321,7 +1349,7 @@ func (h *LocalImportWorkFetcher) emitSelectedWorks(root string, sess *WorkbenchS
 				float64(totalBytes)/(1<<20), degradeChildrenInlineLimit>>20), false
 		}
 		if runCtx.Err() != nil {
-			return "", true
+			return createCancelOutcome(ctx)
 		}
 		batchMs := time.Now().UnixMilli()
 		parentID := fmt.Sprintf("local-batch-%d", batchMs)
@@ -1404,9 +1432,10 @@ func (h *LocalImportWorkFetcher) hashWorkFilesAllOrNothing(ctx context.Context, 
 
 // Create WorkFetcher 接口原方法：委托 CreateWithHeartbeat 的同一分派路径，上报器
 // 传空实现（等待期不上报心跳）。SDK 服务端对实现了心跳接入接口的拉取器调用
-// CreateWithHeartbeat，本方法保留接口完整性与进程内直调路径。
-func (h *LocalImportWorkFetcher) Create(url string) (*sdkdto.TaskCreateResult, error) {
-	return h.CreateWithHeartbeat(url, sdkdto.NoopHeartbeat{})
+// CreateWithHeartbeat，本方法保留接口完整性与进程内直调路径。ctx 为调用上下文
+// （契约 24）随委托透传——宿主取消/超时的收流在核对循环内（决策5）。
+func (h *LocalImportWorkFetcher) Create(ctx context.Context, url string) (*sdkdto.TaskCreateResult, error) {
+	return h.CreateWithHeartbeat(ctx, url, sdkdto.NoopHeartbeat{})
 }
 
 // buildScanFiles 把扫描条目转为流水线输入：文件名含扩展名，目录层级取相对路径的
@@ -1785,7 +1814,9 @@ func (h *LocalImportWorkFetcher) logPendingSynthesis(fullPath string, pending []
 // 归属裁决按内置 pixiv 规则重算：命中即真实域键
 // （捕获值=页级作品 ID），未命中走非 pixiv 路径（PluginData 携带的创建期归属，
 // 无归属=载荷作品 ID——v8 起为创建时确定的本地身份；旧载荷=文件内容哈希）。
-func (h *LocalImportWorkFetcher) CreateWorkInfo(task *sdkdto.TaskDTO) (*sdkdto.WorkResponse, error) {
+// ctx 为调用上下文（契约 24 首参）：本入口为单文件重算的快路径（无长等待点），
+// 不设取消检查点；宿主取消的收流由调用侧处置。
+func (h *LocalImportWorkFetcher) CreateWorkInfo(ctx context.Context, task *sdkdto.TaskDTO) (*sdkdto.WorkResponse, error) {
 	if task.PluginData == nil {
 		return nil, fmt.Errorf("pluginData 为空")
 	}
@@ -2187,18 +2218,19 @@ func (h *LocalImportWorkFetcher) startAggregated(ctx context.Context, task *sdkd
 	return specs, resp, nil
 }
 
-// Retry 委托到 Start
-func (h *LocalImportWorkFetcher) Retry(task *sdkdto.TaskDTO) (*sdkdto.WorkResponse, error) {
+// Retry 委托到 Start（ctx 为调用上下文——契约 24 首参；本实现不支持重试即直拒）
+func (h *LocalImportWorkFetcher) Retry(ctx context.Context, task *sdkdto.TaskDTO) (*sdkdto.WorkResponse, error) {
 	return nil, fmt.Errorf("retry 不支持，请使用 start")
 }
 
-// Pause 关闭文件句柄
-func (h *LocalImportWorkFetcher) Pause(param *sdkdto.TaskResParam) error {
+// Pause 关闭文件句柄（ctx 为调用上下文——契约 24 首参；句柄回收为快操作，
+// 不设取消检查点）
+func (h *LocalImportWorkFetcher) Pause(ctx context.Context, param *sdkdto.TaskResParam) error {
 	return h.closeReader(param)
 }
 
-// Stop 关闭文件句柄
-func (h *LocalImportWorkFetcher) Stop(param *sdkdto.TaskResParam) error {
+// Stop 关闭文件句柄（ctx 语义同 Pause）
+func (h *LocalImportWorkFetcher) Stop(ctx context.Context, param *sdkdto.TaskResParam) error {
 	return h.closeReader(param)
 }
 

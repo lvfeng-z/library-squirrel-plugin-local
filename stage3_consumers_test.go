@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -176,7 +177,7 @@ func TestWorkSetAggCreateChainSetNameSource(t *testing.T) {
 	}
 	create := func(t *testing.T, h *LocalImportWorkFetcher, pd string) *sdkdto.WorkResponse {
 		t.Helper()
-		resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &pd})
+		resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &pd})
 		if err != nil {
 			t.Fatalf("CreateWorkInfo 不应报错: %v", err)
 		}

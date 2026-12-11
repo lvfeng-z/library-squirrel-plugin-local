@@ -7,6 +7,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -553,7 +554,7 @@ func collectWorkbenchCreate(t *testing.T, m *SessionManager, ctx *workbenchTestC
 	if err := m.BeginWorkbenchCreate(root); err != nil {
 		t.Fatalf("置位发起标记失败: %v", err)
 	}
-	result, err := h.Create("local://" + root)
+	result, err := h.Create(context.Background(), "local://"+root)
 	if err != nil {
 		t.Fatalf("工作台发起创建不应报错: %v", err)
 	}
@@ -717,7 +718,7 @@ func emitFixture(t *testing.T, relPaths []string) (string, *LocalImportWorkFetch
 func collectEmittedWithReason(t *testing.T, h *LocalImportWorkFetcher, root string, sess *WorkbenchSession, works []*SelectableWork, taskName string) ([]*sdkdto.CreateStreamItem, string, bool) {
 	t.Helper()
 	ch := make(chan *sdkdto.CreateStreamItem, 16)
-	reason, cancelled := h.emitSelectedWorks(root, sess, works, taskName, ch, sdkdto.NoopHeartbeat{})
+	reason, cancelled := h.emitSelectedWorks(context.Background(), root, sess, works, taskName, ch, sdkdto.NoopHeartbeat{})
 	close(ch)
 	var out []*sdkdto.CreateStreamItem
 	for item := range ch {
@@ -1204,7 +1205,7 @@ func (c *recursiveCreateTaskCtx) CreateTask(url string) (*sdkdto.CreateTaskResul
 	if c.transportFail {
 		return nil, fmt.Errorf("宿主连接中断（测试注入）")
 	}
-	result, err := c.fetcher.Create(url)
+	result, err := c.fetcher.Create(context.Background(), url)
 	if err != nil {
 		return nil, err
 	}
@@ -1554,7 +1555,7 @@ func TestAssignmentSnapshotSelfContainedAfterSessionDeletion(t *testing.T) {
 		t.Fatalf("删除会话失败: %v", err)
 	}
 	h := &LocalImportWorkFetcher{ctx: ctx}
-	resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &target.PluginData})
+	resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &target.PluginData})
 	if err != nil {
 		t.Fatalf("删除会话后 CreateWorkInfo 失败: %v", err)
 	}
@@ -1589,7 +1590,7 @@ func TestPredicateConsistencyAcrossDryRunCreateAndRecompute(t *testing.T) {
 		t.Fatalf("删除会话失败: %v", err)
 	}
 	h := &LocalImportWorkFetcher{ctx: ctx}
-	resp, err := h.CreateWorkInfo(&sdkdto.TaskDTO{PluginData: &leaf.PluginData})
+	resp, err := h.CreateWorkInfo(context.Background(), &sdkdto.TaskDTO{PluginData: &leaf.PluginData})
 	if err != nil {
 		t.Fatalf("删除会话后 CreateWorkInfo 失败: %v", err)
 	}
@@ -1772,7 +1773,7 @@ type streamDeathCreateTaskCtx struct {
 // CreateTask 宿主泵收流桩：等发射通道缓冲填满（释放环阻塞在通道发送处、进度槽
 // 已落账 16 批）后不消费即回告空闲收流失败。
 func (c *streamDeathCreateTaskCtx) CreateTask(url string) (*sdkdto.CreateTaskResult, error) {
-	result, err := c.fetcher.Create(url)
+	result, err := c.fetcher.Create(context.Background(), url)
 	if err != nil {
 		return nil, err
 	}
